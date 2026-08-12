@@ -6,7 +6,7 @@
 
 **Architecture:** A single Node.js package owns deterministic configuration, provider discovery, subprocess invocation, model selection, workflow orchestration, and privacy-preserving records. Codex, Claude Code, and Gemini-compatible manifests package one shared skill that delegates to the CLI; provider differences stay behind adapter interfaces.
 
-**Tech Stack:** Node.js 22+, TypeScript 7, npm, Commander, Inquirer, Zod, Execa, Vitest, tsup, GitHub Actions, Agent Skills, Codex plugins, Claude Code plugins, Gemini CLI extensions.
+**Tech Stack:** Node.js 22+, TypeScript 6, npm, Commander, Inquirer, Zod, Execa, Vitest, tsup, GitHub Actions, Agent Skills, Codex plugins, Claude Code plugins, Gemini CLI extensions.
 
 ## Global Constraints
 
@@ -178,7 +178,7 @@ describe("three-aimigos CLI", () => {
     "@types/node": "^22.20.1",
     "eslint": "^10.8.1",
     "tsup": "^8.5.1",
-    "typescript": "^7.0.2",
+    "typescript": "^6.0.3",
     "typescript-eslint": "^8.67.0",
     "vitest": "^4.1.10"
   }

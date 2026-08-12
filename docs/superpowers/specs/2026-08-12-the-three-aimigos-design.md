@@ -3,7 +3,7 @@
 **Date:** 2026-08-12
 **Status:** Approved design
 **Product:** The Three AIMigos
-**Distribution:** Public GitHub repository and npm package `the-three-aimigos`
+**Distribution:** Public GitHub repository at `https://github.com/iambigd60/The-Three-AImigos` and npm package `the-three-aimigos`
 **CLI command:** `three-aimigos`
 **Skill name:** `the-three-aimigos`
 
@@ -11,7 +11,7 @@
 
 The Three AIMigos is an IDE-terminal orchestration tool that lets a user assign models from Anthropic, OpenAI, and Google to three distinct roles: the Architect, the Auditor, and the Visionary. xAI/Grok is an optional fourth provider. A terminal wizard validates the local environment, presents models the current user can reasonably access, records project-level role assignments, and coordinates bounded handoffs between provider-owned command-line tools.
 
-The product consists of a TypeScript CLI and a cross-runtime agent skill. The CLI owns configuration, model discovery, subprocess execution, safety limits, and durable run summaries. The skill recognizes appropriate user requests and calls the CLI. Credentials remain with provider-owned authentication, no hosted service is required, and version 1 collects no telemetry.
+The product is distributed as a multi-host plugin containing a shared Agent Skill and a TypeScript CLI. Host manifests let Codex, Claude Code, and Gemini-compatible runtimes discover the same skill. The CLI owns configuration, model discovery, subprocess execution, safety limits, and durable run summaries; the skill recognizes appropriate user requests and calls the CLI. Credentials remain with provider-owned authentication, no hosted service is required, and version 1 collects no telemetry.
 
 This is a clean implementation. No prior skill text, fixed model assumptions, auto-routing rules, output layout, or role names are carried into the product.
 
@@ -23,6 +23,28 @@ This is a clean implementation. No prior skill text, fixed model assumptions, au
 - Honest availability states prevent documented models from being presented as usable when the account cannot access them.
 - Provider-owned authentication avoids creating another credential store or account system.
 - Bounded workflows expose context sharing, retries, and likely provider usage before costs grow.
+
+## Product Form: Plugin Containing a Skill
+
+The public product is called a plugin because it is a versioned, installable package intended for community distribution. Its behavioral component is an Agent Skill, and its execution component is the CLI.
+
+- **Plugin manifests** provide installation, metadata, namespacing, and updates for supported hosts.
+- **The shared Agent Skill** teaches each host when to initialize or invoke Three AIMigos.
+- **The CLI** performs deterministic setup, validation, model discovery, orchestration, and recording.
+
+A skill alone would be adequate for a personal prompt workflow, but not for this product's wizard, subprocess control, cross-platform tests, versioned distribution, or public installation experience. The shared skill remains independently installable as a compatibility fallback when a host does not support the repository's plugin manifest.
+
+The repository carries host-specific manifests around one shared implementation:
+
+```text
+.codex-plugin/plugin.json
+.claude-plugin/plugin.json
+gemini-extension.json
+skills/the-three-aimigos/SKILL.md
+src/
+```
+
+The manifests must not fork the role rules or orchestration behavior. All hosts load the same skill, and the skill delegates to the same `three-aimigos` CLI.
 
 ## Objectives
 
@@ -148,6 +170,7 @@ The system is divided into focused modules:
 - **Orchestrator:** constructs bounded role requests, controls concurrency, enforces permissions, and terminates review loops.
 - **Run recorder:** stores privacy-preserving execution summaries and optional user-approved full records.
 - **Skill package:** defines activation conditions and delegates execution to the CLI.
+- **Host manifests:** package the shared skill for Codex, Claude Code, and Gemini extension discovery without duplicating its instructions.
 
 No provider-specific behavior may leak into the wizard or orchestrator. Provider differences remain behind adapter contracts.
 
@@ -369,7 +392,7 @@ Provider installation remains an explicit user action. The guide links to offici
 The public repository includes:
 
 - `README.md`: product purpose, advantages, quick start, and concise example.
-- `docs/installation.md`: prerequisites, provider-specific setup, operating-system instructions, updates, and uninstall.
+- `docs/installation.md`: prerequisites, provider-specific setup, Codex/Claude/Gemini plugin installation, operating-system instructions, updates, and uninstall.
 - `docs/usage.md`: initialization, role assignment, profiles, reconfiguration, and recovery.
 - `docs/roles.md`: Architect, Auditor, Visionary, and coordinator contracts.
 - `docs/model-catalog.md`: discovery sources, status meanings, capability filtering, and lifecycle policy.
@@ -466,19 +489,21 @@ A failed release is deprecated in npm and replaced with the last known-good vers
 
 ## Approved Decisions
 
-- Product form: IDE skill plus setup wizard.
+- Interaction model: IDE Agent Skill plus terminal setup wizard.
+- Public product form: multi-host plugin containing one shared Agent Skill and the orchestration CLI.
 - Interface: terminal-based interactive wizard.
 - Required providers: Anthropic, OpenAI, and Google.
 - Optional provider: xAI/Grok.
 - Catalog behavior: verified catalog with honest availability states and refresh support.
 - Initialization: first-use bootstrap with persistent project configuration.
-- Architecture: TypeScript orchestration CLI plus cross-runtime skill.
+- Architecture: TypeScript orchestration CLI plus Codex, Claude, and Gemini manifests around one cross-runtime skill.
 - Roles: Architect, Auditor, and Visionary.
 - Default workflow: Standard.
 - Review independence: cross-provider Auditor required by default.
 - Storage: commit-safe project configuration plus ignored machine state and run summaries.
 - Telemetry: none in version 1.
 - Hosted services: none in version 1.
+- Source repository: `https://github.com/iambigd60/The-Three-AImigos`, public before the first prerelease.
 
 ## Official Compatibility References
 
@@ -490,3 +515,5 @@ A failed release is deprecated in npm and replaced with the last known-good vers
 - Antigravity CLI: https://github.com/google-antigravity/antigravity-cli
 - xAI CLI reference: https://docs.x.ai/build/cli/reference
 - xAI model API: https://docs.x.ai/developers/rest-api-reference/inference/models
+- Claude Code plugins: https://code.claude.com/docs/en/plugins
+- Gemini CLI extensions: https://github.com/google-gemini/gemini-cli/blob/main/docs/extensions/index.md

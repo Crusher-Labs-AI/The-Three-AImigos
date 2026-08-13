@@ -22,12 +22,26 @@ if (environment.PROVIDER_FIXTURE_MALFORMED === "1") {
 } else if (operation === "auth") {
   write(JSON.stringify({ auth: environment.PROVIDER_FIXTURE_AUTH ?? "authenticated" }));
 } else if (operation === "models") {
-  write(environment.PROVIDER_FIXTURE_MODELS ?? '[{"id":"fixture-model","availability":"verified"}]');
+  write(environment.PROVIDER_FIXTURE_MODELS ?? JSON.stringify([{
+    provider: environment.PROVIDER_FIXTURE_PROVIDER ?? "anthropic",
+    id: "fixture-model",
+    displayName: "Fixture model",
+    availability: "verified",
+    capabilities: ["reasoning"]
+  }]));
+} else if (operation === "validate") {
+  write(JSON.stringify({
+    modelId: modelId ?? "fixture-model",
+    availability: "verified",
+    recovery: [],
+    allowBillableProbe: environment.PROVIDER_FIXTURE_ALLOW_BILLABLE_PROBE === "true"
+  }));
 } else if (operation === "invoke") {
   write(JSON.stringify({
     output: environment.PROVIDER_FIXTURE_INVOKE ?? "fixture response",
     role: role ?? "architect",
-    modelId: modelId ?? "fixture-model"
+    modelId: modelId ?? "fixture-model",
+    readOnly: environment.PROVIDER_FIXTURE_READ_ONLY === "true"
   }));
 } else {
   write(JSON.stringify({ error: "unknown operation" }));

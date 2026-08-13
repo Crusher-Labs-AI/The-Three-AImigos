@@ -473,9 +473,9 @@ it("never exposes Anthropic account fields from auth status", async () => {
 });
 
 it("invokes Codex in read-only mode for the Auditor", async () => {
-  const invocation = await adapter.invoke(auditorRequest);
-  expect(invocation.debugArgs).toContain("read-only");
-  expect(invocation.debugArgs).toContain(auditorRequest.modelId);
+  await adapter.invoke(auditorRequest);
+  expect(processRunner.lastRequest?.args).toContain("read-only");
+  expect(processRunner.lastRequest?.args).toContain(auditorRequest.modelId);
 });
 ```
 

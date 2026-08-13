@@ -5,14 +5,17 @@ export type { ProviderId, RoleId } from "../config/schema.js";
 
 export type ModelAvailability = "verified" | "known" | "unavailable" | "deprecated";
 export type ProviderAuthentication = "authenticated" | "unauthenticated" | "unknown";
-export type RecoveryState =
-  | "install-provider"
-  | "authenticate"
-  | "retry"
-  | "choose-model"
-  | "reconfigure-role"
-  | "continue-without-role"
-  | "stop";
+export const recoveryStates = [
+  "install-provider",
+  "authenticate",
+  "retry",
+  "choose-model",
+  "reconfigure-role",
+  "reconfigure-google-backend",
+  "continue-without-role",
+  "stop"
+] as const;
+export type RecoveryState = (typeof recoveryStates)[number];
 
 export type ProviderProcessRunner = (request: ProcessRequest) => Promise<ProcessResult>;
 
@@ -56,6 +59,7 @@ export interface ProviderInvocation {
   prompt: string;
   timeoutMs: number;
   readOnly: boolean;
+  cancelSignal?: AbortSignal;
 }
 
 export type ProviderInvocationState = "completed" | "failed" | "timed-out" | "malformed-response" | "canceled";

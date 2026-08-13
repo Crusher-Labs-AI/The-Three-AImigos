@@ -71,6 +71,12 @@ const osc = 0x9D;
 const sos = 0x98;
 const pm = 0x9E;
 const apc = 0x9F;
+const standaloneEscapeCommands = new Set<number>([
+  0x36, 0x37, 0x38, 0x39, // DEC index and cursor commands
+  0x3C, 0x3D, 0x3E, // VT/DEC mode and keypad commands
+  0x63, // RIS
+  0x6E, 0x6F, 0x7C, 0x7D, 0x7E // ISO 2022 locking shifts
+]);
 
 type TerminalParserState = "ground" | "escape" | "escape-intermediate" | "csi" | "osc" | "string";
 
@@ -91,6 +97,11 @@ function stateForEscapeIntroducer(code: number): TerminalParserState | undefined
 
 function isResidualControl(code: number): boolean {
   return (code >= 0 && code <= 0x1F) || (code >= 0x7F && code <= 0x9F);
+}
+
+function isRecognizedSingleByteEscapeCommand(code: number): boolean {
+  // ESC @ through ESC _ are the 7-bit representation of C1 controls.
+  return (code >= 0x40 && code <= 0x5F) || standaloneEscapeCommands.has(code);
 }
 
 export function sanitizeTerminalText(value: string): string {
@@ -158,6 +169,7 @@ export function sanitizeTerminalText(value: string): string {
         continue;
       }
       state = "ground";
+      if (isRecognizedSingleByteEscapeCommand(code)) continue;
       if (!isResidualControl(code)) sanitized += String.fromCharCode(code);
       continue;
     }

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -83,6 +83,90 @@ describe("project configuration", () => {
     })).rejects.toThrow(/different provider/i);
 
     await expect(readFile(configPath(root), "utf8")).resolves.toBe(savedConfig);
+  });
+
+  it("preserves a competing config created immediately before initialization publishes", async () => {
+    const competing = { ...validConfig, profile: "focused" as const };
+    const store = createConfigStore({
+      beforeProjectConfigCommit: async (operation) => {
+        if (operation === "create") {
+          await writeFile(configPath(root), `${JSON.stringify(competing, null, 2)}\n`, { flag: "wx" });
+        }
+      }
+    });
+
+    await expect(store.createProjectConfig(root, validConfig)).rejects.toThrow("Configuration conflict");
+    await expect(store.loadProjectConfig(root)).resolves.toEqual(competing);
+    await expect(readdir(configDirectory(root))).resolves.toEqual(["config.json"]);
+  });
+
+  it("coordinates save with an update so neither committed write is silently lost", async () => {
+    let releaseUpdate!: () => void;
+    const updateBlocked = new Promise<void>((resolve) => { releaseUpdate = resolve; });
+    let signalEntered!: () => void;
+    const updateEntered = new Promise<void>((resolve) => { signalEntered = resolve; });
+    const updated = { ...validConfig, profile: "focused" as const };
+    const competing = { ...validConfig, profile: "full-council" as const };
+    const store = createConfigStore({
+      beforeProjectConfigCommit: async (operation) => {
+        if (operation === "update") {
+          signalEntered();
+          await updateBlocked;
+        }
+      }
+    });
+    await store.saveProjectConfig(root, validConfig);
+
+    const update = store.updateProjectConfigIfUnchanged(root, validConfig, updated);
+    await updateEntered;
+    await expect(store.saveProjectConfig(root, competing)).rejects.toThrow("Configuration conflict");
+    releaseUpdate();
+    await update;
+
+    await expect(store.loadProjectConfig(root)).resolves.toEqual(updated);
+    await expect(readdir(configDirectory(root))).resolves.toEqual(["config.json"]);
+  });
+
+  it("recovers a verified stale lock owned by a dead local process", async () => {
+    await mkdir(configDirectory(root), { recursive: true });
+    await writeFile(join(configDirectory(root), ".config.lock"), JSON.stringify({
+      version: 1,
+      pid: 43210,
+      hostname: "test-host",
+      createdAt: 1_000,
+      nonce: "stale-owner"
+    }));
+    const store = createConfigStore({
+      now: () => 20_000,
+      hostname: "test-host",
+      lockStaleMs: 5_000,
+      isProcessAlive: () => false
+    });
+
+    await store.saveProjectConfig(root, validConfig);
+
+    await expect(store.loadProjectConfig(root)).resolves.toEqual(validConfig);
+    await expect(readdir(configDirectory(root))).resolves.toEqual(["config.json"]);
+  });
+
+  it.each([
+    ["live", { version: 1, pid: 43210, hostname: "test-host", createdAt: 1_000, nonce: "owner" }, true],
+    ["fresh", { version: 1, pid: 43210, hostname: "test-host", createdAt: 19_000, nonce: "owner" }, false],
+    ["malformed", { nope: true }, false]
+  ])("does not reap a %s lock", async (_kind, metadata, processAlive) => {
+    await mkdir(configDirectory(root), { recursive: true });
+    const lockPath = join(configDirectory(root), ".config.lock");
+    const original = JSON.stringify(metadata);
+    await writeFile(lockPath, original);
+    const store = createConfigStore({
+      now: () => 20_000,
+      hostname: "test-host",
+      lockStaleMs: 5_000,
+      isProcessAlive: () => processAlive
+    });
+
+    await expect(store.saveProjectConfig(root, validConfig)).rejects.toThrow("Configuration conflict");
+    await expect(readFile(lockPath, "utf8")).resolves.toBe(original);
   });
 
   it("refuses a future project config schema version", async () => {

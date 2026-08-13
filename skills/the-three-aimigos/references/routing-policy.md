@@ -31,7 +31,7 @@ Do not reproduce provider selection, model catalogs, process execution, retries,
 
 ## Failure Route
 
-Never silently change or fall back from an unavailable or inaccessible provider or model. Run `three-aimigos doctor`, `three-aimigos models refresh`, or `three-aimigos configure`, or stop.
+Before `three-aimigos start`, if the selected provider or model is unavailable or inaccessible, do not invoke `three-aimigos start`. Do not invent a provider or model override. Present one of exactly: `three-aimigos doctor`; `three-aimigos models refresh`; `three-aimigos configure`; or stop. Start only after configuration is usable. No silent fallback.
 
 Stop when the provider retry or audit budget is exhausted. Preserve partial work and evidence, then present a recovery action rather than retrying indefinitely.
 

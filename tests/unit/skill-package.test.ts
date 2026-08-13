@@ -76,10 +76,24 @@ describe("Three AIMigos skill package", () => {
     const { routing } = await readPackage();
 
     expect(routing).toMatch(/unavailable|inaccessible/i);
-    expect(routing).toMatch(/never silently (?:change|fall back|substitute)/i);
+    expect(routing).toContain("No silent fallback.");
     expect(routing).toMatch(/`three-aimigos doctor`/);
     expect(routing).toMatch(/`three-aimigos models refresh`/);
     expect(routing).toMatch(/`three-aimigos configure`/);
+  });
+
+  it("does not start or invent an override for an inaccessible selected provider or model", async () => {
+    const { all, routing } = await readPackage();
+
+    expect(routing).toContain(
+      "Before `three-aimigos start`, if the selected provider or model is unavailable or inaccessible, do not invoke `three-aimigos start`."
+    );
+    expect(routing).toContain("Do not invent a provider or model override.");
+    expect(routing).toContain(
+      "Present one of exactly: `three-aimigos doctor`; `three-aimigos models refresh`; `three-aimigos configure`; or stop."
+    );
+    expect(routing).toContain("Start only after configuration is usable.");
+    expect(all).not.toMatch(/--(?:model|provider)(?:\s|=|<)/i);
   });
 
   it("preserves cross-provider audit independence", async () => {

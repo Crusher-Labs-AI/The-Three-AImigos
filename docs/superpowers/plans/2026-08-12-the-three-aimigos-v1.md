@@ -437,6 +437,8 @@ export interface ProviderInvocation {
   prompt: string;
   timeoutMs: number;
   readOnly: boolean;
+  environment?: Readonly<Record<string, string>>;
+  cancelSignal?: AbortSignal;
 }
 ```
 

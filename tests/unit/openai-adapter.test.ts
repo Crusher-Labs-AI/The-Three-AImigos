@@ -37,6 +37,17 @@ describe("OpenAI adapter", () => {
     await expect(h.adapter.detect({ cwd: "C:/repo", runProcess: h.run })).resolves.toMatchObject({ installed: true, auth: "unknown", recovery: ["retry"] });
   });
 
+  it.each([
+    [{ ...ok(), timedOut: true }, ["retry"]],
+    [{ ...ok(), canceled: true }, ["retry"]],
+    [{ ...ok(), exitCode: 9 }, ["retry"]],
+    [{ ...ok("Not logged in"), exitCode: 9 }, ["authenticate"]]
+  ] as const)("preserves detection recovery during model validation", async (authResult, recovery) => {
+    const h = harness([ok("2.0.0"), authResult]);
+    await expect(h.adapter.validateModel("definitely-not-a-model", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "definitely-not-a-model", availability: "unavailable", recovery });
+  });
+
   it("returns empty discovery and unavailable validation when safe evidence fails", async () => {
     const h = harness([{ ...ok(), exitCode: 1 }]);
     await expect(h.adapter.discoverModels({ cwd: "C:/repo", runProcess: h.run })).resolves.toEqual([]);
@@ -61,6 +72,35 @@ describe("OpenAI adapter", () => {
     const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}')]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
       .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "malformed-response", recovery: ["retry"] });
+  });
+
+  it.each([
+    '{"type":"turn.completed"}\n{"type":"item.completed","item":{"type":"agent_message","text":"late"}}',
+    '{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}\n{"type":"turn.completed"}',
+    '{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}\n{"type":"turn.failed"}'
+  ])("rejects invalid OpenAI terminal ordering", async stdout => {
+    const h = harness([ok(stdout)]);
+    const result = await h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+    expect(result.state).not.toBe("completed");
+  });
+
+  it.each([
+    '{"type":"error","message":"fallback used"}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}',
+    '{"type":"item.completed","item":{"type":"error","message":"rerouted"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}',
+    '{"type":"item.started","item":{"type":"error","message":"fallback"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}'
+  ])("fails an OpenAI stream containing any error or reroute signal", async stdout => {
+    const h = harness([ok(stdout)]);
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
+      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", recovery: ["retry"] });
+  });
+
+  it("rejects whitespace OpenAI agent text and forwards a copied environment", async () => {
+    const environment = { CODEX_HOME: "C:/isolated" };
+    const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"  "}}\n{"type":"turn.completed"}')]);
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true, environment }))
+      .resolves.toMatchObject({ state: "malformed-response" });
+    expect(h.requests[0]?.env).toEqual(environment);
+    expect(h.requests[0]?.env).not.toBe(environment);
   });
 
   it.each([

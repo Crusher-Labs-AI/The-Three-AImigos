@@ -30,19 +30,31 @@ function codexOutput(stdout: string): { state: "completed"; output: string } | {
   let output: string | undefined;
   let turnCompleted = false;
   let turnFailed = false;
+  let invalidOrder = false;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
     const parsed: unknown = JSON.parse(line);
     if (!parsed || typeof parsed !== "object") continue;
     const event = parsed as Record<string, unknown>;
-    if (event.type === "turn.completed") turnCompleted = true;
-    if (event.type === "turn.failed" || event.type === "error") turnFailed = true;
+    if (event.type === "turn.completed") {
+      if (turnCompleted || turnFailed) invalidOrder = true;
+      turnCompleted = true;
+    }
+    if (event.type === "turn.failed" || event.type === "error") {
+      if (turnCompleted || turnFailed) invalidOrder = true;
+      turnFailed = true;
+    }
     const item = event.item;
-    if (event.type === "item.completed" && item && typeof item === "object" && (item as Record<string, unknown>).type === "agent_message" && typeof (item as Record<string, unknown>).text === "string") {
-      output = (item as { text: string }).text;
+    if (item && typeof item === "object" && (item as Record<string, unknown>).type === "error") turnFailed = true;
+    if (event.type === "item.completed" && item && typeof item === "object") {
+      const itemRecord = item as Record<string, unknown>;
+      if (itemRecord.type === "agent_message" && typeof itemRecord.text === "string") {
+        if (turnCompleted || turnFailed) invalidOrder = true;
+        output = itemRecord.text;
+      }
     }
   }
   if (turnFailed) return { state: "failed" };
-  if (!turnCompleted || output === undefined) return { state: "malformed-response" };
+  if (invalidOrder || !turnCompleted || output === undefined || output.trim() === "") return { state: "malformed-response" };
   return { state: "completed", output };
 }
 
@@ -57,8 +69,11 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       const version = versionFrom(versionResult.stdout);
       return { provider: "openai", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), recovery: ["retry"] };
     }
-    const auth = authResult.exitCode === 0 ? openAIAuth(authResult.stdout) : "unauthenticated";
+    const auth = openAIAuth(authResult.stdout);
     const version = versionFrom(versionResult.stdout);
+    if (auth === "unknown" && authResult.exitCode !== 0) {
+      return { provider: "openai", installed: true, auth, ...(version === undefined ? {} : { version }), recovery: ["retry"] };
+    }
     return { provider: "openai", installed: true, auth, ...(version === undefined ? {} : { version }), recovery: auth === "authenticated" ? [] : ["authenticate"] };
   }
 
@@ -71,14 +86,14 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       if (modelId.trim() === "") return { modelId, availability: "unavailable", recovery: ["choose-model"] };
       const status = await detect(options.context);
       if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
-      if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: ["authenticate"] };
+      if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
       return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     },
     async invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
       const base = { provider: "openai" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const sandbox = request.role === "auditor" ? "read-only" : "workspace-write";
-      const result = await invokeProcess({ command: "codex", args: ["exec", "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
+      const result = await invokeProcess({ command: "codex", args: ["exec", "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
       if (state !== undefined) return { ...base, state, recovery: ["retry"] };
       try {

@@ -50,8 +50,12 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       const version = versionFrom(versionResult.stdout);
       return { provider: "anthropic", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), recovery: ["retry"] };
     }
-    const auth = authResult.exitCode === 0 ? anthropicAuth(authResult.stdout) : "unauthenticated";
+    const parsedAuth = anthropicAuth(authResult.stdout);
+    const auth = parsedAuth;
     const version = versionFrom(versionResult.stdout);
+    if (auth === "unknown" && authResult.exitCode !== 0) {
+      return { provider: "anthropic", installed: true, auth, ...(version === undefined ? {} : { version }), recovery: ["retry"] };
+    }
     return {
       provider: "anthropic",
       installed: true,
@@ -70,7 +74,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       if (modelId.trim() === "") return { modelId, availability: "unavailable", recovery: ["choose-model"] };
       const status = await detect(options.context);
       if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
-      if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: ["authenticate"] };
+      if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
       return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     },
     async invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
@@ -78,13 +82,13 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const args = ["--print", "--model", request.modelId, "--output-format", "json"];
       if (request.role === "auditor") args.push("--permission-mode", "plan", "--tools", "");
-      const result = await invokeProcess({ command: "claude", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
+      const result = await invokeProcess({ command: "claude", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
       if (state !== undefined) return { ...base, state, recovery: ["retry"] };
       try {
         const parsed: unknown = JSON.parse(result.stdout);
         const envelope = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined;
-        const output = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false && typeof envelope.result === "string"
+        const output = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false && typeof envelope.result === "string" && envelope.result.trim() !== ""
           ? envelope.result : undefined;
         if (output === undefined) throw new Error("missing result");
         return { ...base, state: "completed", output, recovery: [] };

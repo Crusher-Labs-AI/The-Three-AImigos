@@ -103,6 +103,64 @@ describe("model catalog", () => {
     await expect(refreshCatalog({ sources: [{ type: "cli-metadata", load: () => Promise.resolve(null) }], includeOfficial: false })).rejects.toThrow("Invalid cli-metadata source result at index 0");
   });
 
+  it("turns sparse and hostile catalog inputs into indexed validation errors", async () => {
+    expect(() => createModelCatalog(Array(1))).toThrow("Invalid catalog model at index 0");
+    const secret = "TOP_SECRET_MODEL";
+    const hostileModel = new Proxy({}, { get: () => { throw new Error(secret); } });
+    let caught: unknown;
+    try { createModelCatalog([hostileModel]); } catch (error) { caught = error; }
+    expect(String(caught)).toBe("CatalogValidationError: Invalid catalog model at index 0");
+    expect([(caught as Error).stack, JSON.stringify(caught)].join("\n")).not.toContain(secret);
+
+    await expect(refreshCatalog({ sources: [source("cli-metadata", Array(1) as never)], includeOfficial: false }))
+      .rejects.toThrow("Invalid catalog model from cli-metadata source 0 at index 0");
+  });
+
+  it("strictly validates context and guards proxy traps", async () => {
+    for (const context of [
+      { includeOfficial: "false" },
+      { sources: [], extra: true },
+      new Proxy({}, { getPrototypeOf: () => { throw new Error("TOP_SECRET_CONTEXT"); } }),
+      new Proxy({}, { ownKeys: () => { throw new Error("TOP_SECRET_KEYS"); } }),
+      Object.defineProperty({}, "sources", { enumerable: true, get: () => { throw new Error("TOP_SECRET_SOURCES"); } })
+    ]) {
+      let caught: unknown;
+      try { await refreshCatalog(context); } catch (error) { caught = error; }
+      expect(String(caught)).toBe("CatalogValidationError: Invalid catalog context");
+      expect([(caught as Error).stack, JSON.stringify(caught)].join("\n")).not.toContain("TOP_SECRET");
+    }
+  });
+
+  it("rejects invisible and directional Unicode controls in display names", () => {
+    const valid = { provider: "openai", id: "unicode", displayName: "Normal 日本語", availability: "known", capabilities: {}, source: { type: "cli-metadata" }, observedAt: "2026-08-12T00:00:00Z" } as const;
+    expect(createModelCatalog([valid]).models[0]?.displayName).toBe("Normal 日本語");
+    for (const displayName of ["safe\u202Etxt", "safe\u2066txt", "zero\u200Bwidth", "bom\uFEFFname", "line\u2028break", "para\u2029break"])
+      expect(() => createModelCatalog([{ ...valid, displayName }])).toThrow(/catalog model.*index 0/i);
+  });
+
+  it("sanitizes proxy loader rejections without inspecting their prototype", async () => {
+    const secret = "TOP_SECRET_REJECTION";
+    const rejection = new Proxy(new Error("safe"), { getPrototypeOf: () => { throw new Error(secret); }, get: () => { throw new Error(secret); } });
+    let caught: unknown;
+    try { await refreshCatalog({ sources: [{ type: "cli-metadata", load: () => Promise.reject(rejection) }], includeOfficial: false }); }
+    catch (error) { caught = error; }
+    expect(caught).toBeInstanceOf(CatalogSourceLoadError);
+    const rendered = [String(caught), JSON.stringify(caught), (caught as Error).stack, String((caught as Error & { cause?: unknown }).cause)].join("\n");
+    expect(rendered).not.toContain(secret);
+  });
+
+  it("calls loaders with the validated original source as receiver", async () => {
+    const catalogSource = {
+      type: "cli-metadata" as const,
+      helper: "Receiver Model",
+      load(this: { type: string; helper: string }) {
+        return Promise.resolve([{ provider: "openai" as const, id: this.type, displayName: this.helper, availability: "known" as const, capabilities: {}, observedAt: "2026-08-12T00:00:00Z" }]);
+      }
+    };
+    const catalog = await refreshCatalog({ sources: [catalogSource], includeOfficial: false });
+    expect(catalog.models[0]).toMatchObject({ id: "cli-metadata", displayName: "Receiver Model" });
+  });
+
   it("rejects unsafe ids, display names, and provenance protocols while trimming text", async () => {
     const valid = { provider: "openai", id: " provider/model:v1_2.0 ", displayName: " Model Name ", availability: "known", capabilities: {}, source: { type: "cli-metadata", url: "https://example.com" }, observedAt: "2026-08-12T00:00:00Z" } as const;
     expect(createModelCatalog([valid]).models[0]).toMatchObject({ id: "provider/model:v1_2.0", displayName: "Model Name" });

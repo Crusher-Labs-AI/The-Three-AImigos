@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { isNativeError } from "node:util/types";
 import { ProviderIdSchema } from "../config/schema.js";
 import { officialModels } from "./official-models.js";
-import type { CatalogModel, CatalogModelInput, CatalogSource, CatalogSourceType, ModelCapabilities, ModelCatalog } from "./types.js";
+import type { CatalogModel, CatalogSource, CatalogSourceType, ModelCapabilities, ModelCatalog } from "./types.js";
 
 const sourcePrecedence: Readonly<Record<CatalogSourceType, number>> = {
   "official-documentation": 1,
@@ -11,6 +12,43 @@ const sourcePrecedence: Readonly<Record<CatalogSourceType, number>> = {
 
 const keyOf = (model: Pick<CatalogModel, "provider" | "id">): string => `${model.provider}\u0000${model.id}`;
 const compareCodeUnits = (left: string, right: string): number => left === right ? 0 : left < right ? -1 : 1;
+
+export class CatalogValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CatalogValidationError";
+  }
+}
+
+const validationError = (message: string): CatalogValidationError => new CatalogValidationError(message);
+const isArray = (value: unknown): value is unknown[] => {
+  try { return Array.isArray(value); } catch { return false; }
+};
+const own = (value: object, key: PropertyKey): boolean => {
+  try { return Object.hasOwn(value, key); } catch { return false; }
+};
+const get = (value: object, key: PropertyKey): { ok: true; value: unknown } | { ok: false } => {
+  try { return { ok: true, value: Reflect.get(value, key) }; } catch { return { ok: false }; }
+};
+const arrayValues = (value: unknown, invalid: (index?: number) => CatalogValidationError): unknown[] => {
+  if (!isArray(value)) throw invalid();
+  const length = get(value, "length");
+  if (!length.ok || typeof length.value !== "number" || !Number.isSafeInteger(length.value) || length.value < 0) throw invalid();
+  const values: unknown[] = [];
+  for (let index = 0; index < length.value; index += 1) {
+    if (!own(value, index)) throw invalid(index);
+    const item = get(value, index);
+    if (!item.ok) throw invalid(index);
+    values.push(item.value);
+  }
+  return values;
+};
+const safeParse = <T>(schema: z.ZodType<T>, value: unknown): T | undefined => {
+  try {
+    const parsed = schema.safeParse(value);
+    return parsed.success ? parsed.data : undefined;
+  } catch { return undefined; }
+};
 
 const sourceTypeSchema = z.enum(["account-discovery", "cli-metadata", "official-documentation"]);
 const availabilitySchema = z.enum(["verified", "known", "unavailable", "deprecated"]);
@@ -28,13 +66,7 @@ const capabilitiesSchema = z.object({
 const modelFields = {
   provider: ProviderIdSchema,
   id: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/).refine(value => !value.includes("://")),
-  displayName: z.string().trim().min(1).refine(value => {
-    for (let index = 0; index < value.length; index += 1) {
-      const code = value.charCodeAt(index);
-      if (code < 32 || (code >= 127 && code <= 159)) return false;
-    }
-    return true;
-  }),
+  displayName: z.string().trim().min(1).refine(value => !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)),
   availability: availabilitySchema,
   capabilities: capabilitiesSchema,
   observedAt: observedAtSchema
@@ -93,16 +125,18 @@ function compareModels(left: CatalogModel, right: CatalogModel): number {
 }
 
 export function createModelCatalog(input: unknown): ModelCatalog {
-  if (!Array.isArray(input)) throw new Error("Invalid catalog input");
+  const inputs = arrayValues(input, index => index === undefined
+    ? validationError("Invalid catalog input")
+    : validationError(`Invalid catalog model at index ${String(index)}`));
   const byKey = new Map<string, CatalogModel>();
-  const validated = input.map((candidate, index) => {
-    const parsed = catalogModelSchema.safeParse(candidate);
-    if (!parsed.success) throw new Error(`Invalid catalog model at index ${String(index)}`);
+  const validated = inputs.map((candidate, index) => {
+    const parsed = safeParse(catalogModelSchema, candidate);
+    if (parsed === undefined) throw validationError(`Invalid catalog model at index ${String(index)}`);
     return {
-      ...parsed.data,
-      availability: parsed.data.source.type === "official-documentation" && parsed.data.availability === "verified"
+      ...parsed,
+      availability: parsed.source.type === "official-documentation" && parsed.availability === "verified"
         ? "known" as const
-        : parsed.data.availability
+        : parsed.availability
     } as unknown as CatalogModel;
   });
   for (const model of validated.sort(compareModels)) {
@@ -129,11 +163,15 @@ export class CatalogSourceLoadError extends Error {
   readonly causeCode: string | undefined;
 
   constructor(sourceType: CatalogSourceType, sourceIndex: number, original: unknown) {
-    const category = original instanceof Error ? "error" : typeof original;
+    let nativeError = false;
+    try { nativeError = isNativeError(original); } catch { /* hostile proxy */ }
+    const category = nativeError ? "error" : typeof original;
     let causeName: string | undefined;
     let causeCode: string | undefined;
-    try { causeName = safeMetadata(original instanceof Error ? original.name : undefined); } catch { /* hostile getter */ }
-    try { causeCode = safeMetadata(original !== null && typeof original === "object" ? (original as { code?: unknown }).code : undefined); } catch { /* hostile getter */ }
+    if (nativeError) {
+      try { causeName = safeMetadata((original as Error).name); } catch { /* hostile getter */ }
+      try { causeCode = safeMetadata((original as Error & { code?: unknown }).code); } catch { /* hostile getter */ }
+    }
     const sanitized = new Error([category, causeName, causeCode].filter(Boolean).join(":"));
     super(`Failed to load ${sourceType} source at index ${String(sourceIndex)}`, { cause: sanitized });
     this.name = "CatalogSourceLoadError";
@@ -161,35 +199,49 @@ function officialSource(): CatalogSource {
 }
 
 export async function refreshCatalog(context: unknown = {}): Promise<ModelCatalog> {
-  if (context === null || typeof context !== "object" || Array.isArray(context)
-    || (Object.getPrototypeOf(context) !== Object.prototype && Object.getPrototypeOf(context) !== null)) {
-    throw new Error("Invalid catalog context");
+  if (context === null || typeof context !== "object" || isArray(context)) throw validationError("Invalid catalog context");
+  let validPrototype = false;
+  try {
+    const prototype = Reflect.getPrototypeOf(context);
+    validPrototype = prototype === Object.prototype || prototype === null;
+  } catch { /* hostile proxy */ }
+  if (!validPrototype) throw validationError("Invalid catalog context");
+  let keys: readonly PropertyKey[];
+  try { keys = Reflect.ownKeys(context); } catch { throw validationError("Invalid catalog context"); }
+  if (keys.some(key => key !== "sources" && key !== "includeOfficial")) throw validationError("Invalid catalog context");
+  const sourcesValue = get(context, "sources");
+  const includeOfficialValue = get(context, "includeOfficial");
+  if (!sourcesValue.ok || !includeOfficialValue.ok) throw validationError("Invalid catalog context");
+  if (includeOfficialValue.value !== undefined && typeof includeOfficialValue.value !== "boolean") throw validationError("Invalid catalog context");
+  let sourceInputs: unknown[] = [];
+  if (sourcesValue.value !== undefined) {
+    sourceInputs = arrayValues(sourcesValue.value, index => index === undefined
+      ? validationError("Invalid catalog sources")
+      : validationError(`Invalid catalog source at index ${String(index)}`));
   }
-  const contextRecord = context as Record<string, unknown>;
-  if (contextRecord.sources !== undefined && !Array.isArray(contextRecord.sources)) throw new Error("Invalid catalog sources");
-  const sourceInputs: readonly unknown[] = contextRecord.sources === undefined ? [] : contextRecord.sources as readonly unknown[];
-  const sources: readonly unknown[] = [...sourceInputs, ...(contextRecord.includeOfficial === false ? [] : [officialSource()])];
+  const sources = includeOfficialValue.value === false ? sourceInputs : [...sourceInputs, officialSource()];
   const loaded = await Promise.all(sources.map(async (catalogSource, sourceIndex) => {
-    if (catalogSource === null || typeof catalogSource !== "object") throw new Error(`Invalid catalog source at index ${String(sourceIndex)}`);
-    const sourceRecord = catalogSource as Record<string, unknown>;
-    const type = sourceTypeSchema.safeParse(sourceRecord.type);
-    if (!type.success) throw new Error(`Invalid catalog source at index ${String(sourceIndex)}`);
-    const load = sourceRecord.load;
-    if (typeof load !== "function") throw new Error(`Invalid catalog source load at index ${String(sourceIndex)}`);
+    if (catalogSource === null || typeof catalogSource !== "object") throw validationError(`Invalid catalog source at index ${String(sourceIndex)}`);
+    const typeValue = get(catalogSource, "type");
+    if (!typeValue.ok) throw validationError(`Invalid catalog source at index ${String(sourceIndex)}`);
+    const type = safeParse(sourceTypeSchema, typeValue.value);
+    if (type === undefined) throw validationError(`Invalid catalog source at index ${String(sourceIndex)}`);
+    const loadValue = get(catalogSource, "load");
+    if (!loadValue.ok || typeof loadValue.value !== "function") throw validationError(`Invalid catalog source load at index ${String(sourceIndex)}`);
+    const load = loadValue.value as unknown as (this: object) => Promise<unknown>;
     let result: unknown;
-    try { result = await (load as () => Promise<unknown>)(); }
-    catch (cause) { throw new CatalogSourceLoadError(type.data, sourceIndex, cause); }
-    if (!Array.isArray(result)) throw new Error(`Invalid ${type.data} source result at index ${String(sourceIndex)}`);
-    return { type: type.data, sourceIndex, models: result as readonly CatalogModelInput[] };
+    try { result = await load.call(catalogSource); }
+    catch (cause) { throw new CatalogSourceLoadError(type, sourceIndex, cause); }
+    const models = arrayValues(result, index => index === undefined
+      ? validationError(`Invalid ${type} source result at index ${String(sourceIndex)}`)
+      : validationError(`Invalid catalog model from ${type} source ${String(sourceIndex)} at index ${String(index)}`));
+    return models.map((model, index) => {
+      const parsed = safeParse(catalogModelInputSchema, model);
+      if (parsed === undefined) throw validationError(`Invalid catalog model from ${type} source ${String(sourceIndex)} at index ${String(index)}`);
+      const { sourceUrl, ...data } = parsed;
+      return { ...data, source: { type, ...(sourceUrl === undefined ? {} : { url: sourceUrl }) } } as unknown as CatalogModel;
+    });
   }));
-  const candidates = loaded.flatMap(({ type, sourceIndex, models }) => models.map((model, index) => {
-    const parsed = catalogModelInputSchema.safeParse(model);
-    if (!parsed.success) throw new Error(`Invalid catalog model from ${type} source ${String(sourceIndex)} at index ${String(index)}`);
-    const { sourceUrl, ...data } = parsed.data;
-    return {
-      ...data,
-      source: { type, ...(sourceUrl === undefined ? {} : { url: sourceUrl }) }
-    } as unknown as CatalogModel;
-  }));
+  const candidates = loaded.flat();
   return createModelCatalog(candidates);
 }

@@ -17,7 +17,7 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
   return {
     id: "google-gemini", displayName: "Google Gemini", detect,
     discoverModels() { return Promise.resolve([]); },
-    async validateModel(modelId, options): Promise<ModelAccess> { const status = await detect(options.context); return status.health === "healthy" && modelId.trim() !== "" ? { modelId, availability: "known", recovery: [] } : { modelId, availability: "unavailable", recovery: modelId.trim() === "" ? ["choose-model"] : status.recovery }; },
+    async validateModel(modelId, options): Promise<ModelAccess> { const normalizedModelId = modelId.trim(); if (normalizedModelId === "" || normalizedModelId.startsWith("-")) return { modelId, availability: "unavailable", recovery: ["choose-model"] }; const status = await detect(options.context); return status.health === "healthy" ? { modelId, availability: "known", recovery: [] } : { modelId, availability: "unavailable", recovery: status.recovery }; },
     async invoke(request) {
       const base = { provider: "google-gemini" as const, role: request.role, modelId: request.modelId };
       const modelId = request.modelId.trim();

@@ -70,6 +70,20 @@ describe("Google adapters", () => {
     expect(agy.requests).toEqual([]);
   });
 
+  it.each(["", "   ", "--help", " -x "])("rejects invalid Gemini model validation before any process call", async modelId => {
+    const h = harness([]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel(modelId, { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId, availability: "unavailable", recovery: ["choose-model"] });
+    expect(h.requests).toEqual([]);
+  });
+
+  it("preserves normal Gemini model validation recovery", async () => {
+    const h = harness([ok("gemini 0.51.0")]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-explicit", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-explicit", availability: "unavailable", recovery: ["authenticate"] });
+    expect(h.requests.map(request => request.args)).toEqual([["--version"]]);
+  });
+
   it("rejects blank Gemini models without running a process", async () => {
     const h = harness([]);
     await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "  ", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true })).resolves.toMatchObject({ state: "failed", recovery: ["choose-model"] });

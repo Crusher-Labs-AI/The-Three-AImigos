@@ -30,11 +30,23 @@ describe("xAI adapter and default registry", () => {
     "Examples:\n  models of leadership",
     "Usage: grok\n  models  List models",
     "Commands:\n  models of leadership",
-    "Commands:\n  chat  Start chat\nExamples:\n  models  List models"
+    "Commands:\n  chat  Start chat\nExamples:\n  models  List models",
+    "Commands:\n  chat  Start chat\n    models  List models",
+    "Commands:\n  chat  Start chat\nExamples\n  models  List models",
+    "Commands:\n  chat  Start chat\n\n  models  List models",
+    "Commands:\n  models [options]  List models",
+    "Commands:\n  grok models  List models",
+    "Commands:\n  models list  List models"
   ])("does not run grok models without a structural command entry", async help => {
     const h = harness([ok(help)]);
     await expect(createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run })).resolves.toEqual([]);
     expect(h.requests.map(request => request.args)).toEqual([["--help"]]);
+  });
+
+  it("accepts only an exact models signature with a nonblank description", async () => {
+    const h = harness([ok("commands:\n\tmodels\tList models"), ok('{"models":[]}')]);
+    await expect(createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run })).resolves.toEqual([]);
+    expect(h.requests.map(request => request.args)).toEqual([["--help"], ["models"]]);
   });
 
   it("does not run grok models when help does not expose it", async () => {
@@ -63,6 +75,13 @@ describe("xAI adapter and default registry", () => {
   it("rejects option-shaped xAI models before any process call", async () => {
     const h = harness([]);
     await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "--help", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false })).resolves.toMatchObject({ state: "failed", recovery: ["choose-model"] });
+    expect(h.requests).toEqual([]);
+  });
+
+  it.each(["", "   ", "--help", " -x "])("rejects invalid xAI model validation before any process call", async modelId => {
+    const h = harness([]);
+    await expect(createXAIAdapter(h.run).validateModel(modelId, { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId, availability: "unavailable", recovery: ["choose-model"] });
     expect(h.requests).toEqual([]);
   });
 

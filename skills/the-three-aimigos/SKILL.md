@@ -7,22 +7,21 @@ description: Use when a user requests multi-role help, independent review, resea
 
 Use the installed `three-aimigos` CLI for every role invocation. Do not impersonate a configured role or call a provider tool directly. The CLI owns provider and model selection, process execution, retry limits, and audit loops.
 
-## Known Unavailable Selection
-
-If the selected provider or model is already known to be unavailable or inaccessible, respond:
-
-```text
-Run: three-aimigos doctor
-Do not run three-aimigos start
-```
-
-Then run `three-aimigos models refresh` or `three-aimigos configure` if needed, or stop. Start only after configuration is usable. Never add any provider/model selection override flag to `three-aimigos start`, including `--model`, `--provider`, `--architect-model`, or any model/provider-style variant. Provider/model choices belong in `three-aimigos configure`. No silent fallback.
-
 ## Workflow
+
+Choose exactly one of these mutually exclusive branches:
+
+### Known unavailable or inaccessible selection
+
+1. Run exactly `three-aimigos doctor`.
+2. Do not start.
+3. Use `three-aimigos models refresh` or `three-aimigos configure` if needed, or stop. Make selection changes only through configure. No silent fallback.
+
+### Otherwise: usable configuration
 
 1. Run `three-aimigos status` in the project root. If the project is unconfigured, run `three-aimigos init` before any work.
 2. Follow the [Routing policy](references/routing-policy.md). Obey the configured Focused, Standard, or Full Council profile; do not invent an unbounded workflow.
-3. Invoke `three-aimigos start` with the exact objective and relevant flags only after configuration is usable. Let the CLI enforce assignments, permissions, context, and limits.
+3. After status confirms usable configuration, invoke `three-aimigos start` with the exact objective and relevant supported flags. Let the CLI enforce assignments, permissions, context, and limits.
 4. Present the CLI result using the [Response contracts](references/response-contracts.md).
 
 ## Role Boundaries

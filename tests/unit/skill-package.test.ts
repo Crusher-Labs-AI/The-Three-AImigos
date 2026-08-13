@@ -89,32 +89,60 @@ describe("Three AIMigos skill package", () => {
 
   it("does not start or invent an override for an inaccessible selected provider or model", async () => {
     const { all, skill } = await readPackage();
-    const recipe = "Run: three-aimigos doctor\nDo not run three-aimigos start";
 
-    expect(skill).toContain(recipe);
-    expect(skill.indexOf(recipe)).toBeLessThan(skill.indexOf("## Workflow"));
     expect(skill).toContain(
-      "Never add any provider/model selection override flag to `three-aimigos start`, including `--model`, `--provider`, `--architect-model`, or any model/provider-style variant. Provider/model choices belong in `three-aimigos configure`."
+      "Make selection changes only through configure. No silent fallback."
     );
-    expect(skill).toContain("Start only after configuration is usable.");
     for (const command of documentedStartCommands(all)) {
       expect(command).not.toMatch(/--[a-z0-9-]*(?:model|provider)[a-z0-9-]*/i);
     }
   });
 
+  it("starts Workflow with mutually exclusive unavailable and usable branches", async () => {
+    const { all, skill } = await readPackage();
+    const workflow = skill.match(/## Workflow\r?\n([\s\S]*?)(?=\r?\n## )/)?.[1];
+
+    expect(workflow).toBeDefined();
+    expect(workflow).toMatch(/^\s*Choose exactly one of these mutually exclusive branches:/);
+
+    const unavailableHeading = "### Known unavailable or inaccessible selection";
+    const usableHeading = "### Otherwise: usable configuration";
+    const unavailableIndex = workflow?.indexOf(unavailableHeading) ?? -1;
+    const usableIndex = workflow?.indexOf(usableHeading) ?? -1;
+
+    expect(unavailableIndex).toBeGreaterThanOrEqual(0);
+    expect(usableIndex).toBeGreaterThan(unavailableIndex);
+
+    const unavailableBranch = workflow?.slice(unavailableIndex, usableIndex) ?? "";
+    const usableBranch = workflow?.slice(usableIndex) ?? "";
+
+    expect(unavailableBranch).toContain("Run exactly `three-aimigos doctor`.");
+    expect(unavailableBranch).toContain("Do not start.");
+    expect(unavailableBranch).toMatch(/`three-aimigos models refresh`[\s\S]*`three-aimigos configure`[\s\S]*or stop/);
+    expect(unavailableBranch).not.toMatch(/`three-aimigos start(?:\s[^`]*)?`/);
+
+    const statusIndex = usableBranch.indexOf("`three-aimigos status`");
+    const startIndex = usableBranch.indexOf("`three-aimigos start`");
+    expect(statusIndex).toBeGreaterThanOrEqual(0);
+    expect(startIndex).toBeGreaterThan(statusIndex);
+
+    expect(all).not.toMatch(/--[a-z0-9-]*(?:model|provider)[a-z0-9-]*/i);
+  });
+
   it("places the unavailable-model pre-start guard in the main skill", async () => {
     const { skill } = await readPackage();
 
-    expect(skill.indexOf("## Known Unavailable Selection")).toBeLessThan(skill.indexOf("## Workflow"));
-    expect(skill).toContain("Run: three-aimigos doctor\nDo not run three-aimigos start");
-    expect(skill).toContain("Then run `three-aimigos models refresh` or `three-aimigos configure` if needed, or stop.");
+    expect(skill).toContain("### Known unavailable or inaccessible selection");
+    expect(skill).toContain("Run exactly `three-aimigos doctor`.");
+    expect(skill).toContain("Do not start.");
+    expect(skill).toMatch(/Use `three-aimigos models refresh` or `three-aimigos configure`[\s\S]{0,40}or stop/);
     expect(skill).toContain("No silent fallback.");
   });
 
   it("prioritizes known unavailable selections before workflow start", async () => {
     const { skill } = await readPackage();
-    const recovery = "Run: three-aimigos doctor\nDo not run three-aimigos start";
-    const start = "Start only after configuration is usable.";
+    const recovery = "### Known unavailable or inaccessible selection";
+    const start = "### Otherwise: usable configuration";
 
     expect(skill).toContain(recovery);
     expect(skill).toContain(start);

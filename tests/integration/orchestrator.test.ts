@@ -230,6 +230,28 @@ describe("workflow orchestration", () => {
     expect(roles).toEqual(["architect"]);
   });
 
+  it("completes a workflow when an adapter returns validated normalized usage", async () => {
+    const registry = registryFor((provider, invocation) => Promise.resolve({
+      ...completed(provider, invocation),
+      usage: {
+        inputTokens: 10,
+        outputTokens: 4,
+        totalTokens: 14,
+        reporting: "exact"
+      }
+    }));
+
+    const result = await runWorkflow(request(config("focused"), {
+      focusedRole: "architect"
+    }), { registry, disclose: vi.fn() });
+
+    expect(result).toMatchObject({
+      state: "completed",
+      recovery: [],
+      responses: [{ role: "architect", result: "architect result" }]
+    });
+  });
+
   it("keeps Focused bounded to the selected role", async () => {
     const invocations: ProviderInvocation[] = [];
     const registry = registryFor((provider, invocation) => {

@@ -18,6 +18,7 @@ describe("provider token usage", () => {
     { output_tokens: 1.5 },
     { total_tokens: Number.POSITIVE_INFINITY },
     { input_tokens: 10, output_tokens: 4, total_tokens: 13 },
+    { input_tokens: 10, output_tokens: 4, total_tokens: 15 },
     { ignored_count: 14 }
   ])("rejects invalid or unsupported exact usage values: %o", value => {
     expect(parseTokenUsage(value)).toBeUndefined();

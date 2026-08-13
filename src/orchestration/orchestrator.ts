@@ -15,6 +15,7 @@ import {
   type ProviderInvocation,
   type RecoveryState
 } from "../providers/types.js";
+import { ProviderTokenUsageSchema } from "../providers/token-usage.js";
 import {
   recordRunSummary as defaultRecordRunSummary,
   type RunSummaryRecord
@@ -59,6 +60,7 @@ const ProviderInvocationResultSchema = z.object({
     "unsupported-command-surface"
   ]),
   output: z.string().optional(),
+  usage: ProviderTokenUsageSchema.optional(),
   diagnostics: z.string().optional(),
   recovery: z.array(z.enum(recoveryStates))
 }).strict();

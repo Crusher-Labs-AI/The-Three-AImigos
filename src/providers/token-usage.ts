@@ -26,7 +26,7 @@ export function parseTokenUsage(value: unknown): ProviderTokenUsage | undefined 
   const totalTokens = readCount(record, "total_tokens");
   if (inputTokens === null || cachedInputTokens === null || cacheReadInputTokens === null || outputTokens === null || totalTokens === null) return undefined;
   if (cachedInputTokens !== undefined && cacheReadInputTokens !== undefined && cachedInputTokens !== cacheReadInputTokens) return undefined;
-  if (inputTokens !== undefined && outputTokens !== undefined && totalTokens !== undefined && totalTokens < inputTokens + outputTokens) return undefined;
+  if (inputTokens !== undefined && outputTokens !== undefined && totalTokens !== undefined && totalTokens !== inputTokens + outputTokens) return undefined;
   const cached = cachedInputTokens ?? cacheReadInputTokens;
   if (inputTokens === undefined && cached === undefined && outputTokens === undefined && totalTokens === undefined) return undefined;
   return {

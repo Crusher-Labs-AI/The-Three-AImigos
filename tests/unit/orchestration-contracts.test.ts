@@ -57,4 +57,31 @@ describe("orchestration contracts", () => {
       recovery: []
     }).success).toBe(false);
   });
+
+  it("reserves coordinator handoffs for Architect execution and correction", () => {
+    const handoff = {
+      source: "auditor",
+      entries: [{
+        sourceRole: "auditor",
+        result: "Repair the boundary",
+        risks: ["Regression risk"],
+        nextAction: "Add the check",
+        verification: ["npm test"]
+      }]
+    };
+    expect(RoleRequestSchema.safeParse({
+      ...base,
+      role: "auditor",
+      phase: "review",
+      allowedOperations: ["read"],
+      handoff
+    }).success).toBe(false);
+    expect(RoleRequestSchema.safeParse({
+      ...base,
+      role: "visionary",
+      phase: "analysis",
+      allowedOperations: ["read"],
+      handoff
+    }).success).toBe(false);
+  });
 });

@@ -62,12 +62,13 @@ describe("Anthropic adapter", () => {
     expect(JSON.stringify(status)).not.toMatch(/example\.com/);
   });
 
-  it("uses tool-free read-only arguments for any role and forwards prompt, timeout, and cancellation", async () => {
-    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"normalized answer","email":"must-not-leak@example.com"}')]);
+  it("uses Claude plan mode without disabling repository-read tools for every read-only role", async () => {
+    const h = harness(Array.from({ length: 3 }, () => ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"normalized answer","email":"must-not-leak@example.com"}')));
     const controller = new AbortController();
-    const result = await h.adapter.invoke({ role: "architect", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 1234, readOnly: true, cancelSignal: controller.signal });
-    expect(h.requests[0]).toEqual({ command: "claude", args: ["--print", "--model", "claude-explicit", "--output-format", "json", "--permission-mode", "plan", "--tools", ""], cwd: "C:/repo", input: "audit", timeoutMs: 1234, cancelSignal: controller.signal });
-    expect(result).toEqual({ provider: "anthropic", role: "architect", modelId: "claude-explicit", observedModelId: "claude-explicit", state: "completed", output: "normalized answer", recovery: [] });
+    const roles = ["architect", "visionary", "auditor"] as const;
+    const results = await Promise.all(roles.map(role => h.adapter.invoke({ role, modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 1234, readOnly: true, cancelSignal: controller.signal })));
+    expect(h.requests).toEqual(roles.map(() => ({ command: "claude", args: ["--print", "--model", "claude-explicit", "--output-format", "json", "--permission-mode", "plan"], cwd: "C:/repo", input: "audit", timeoutMs: 1234, cancelSignal: controller.signal })));
+    expect(results).toEqual(roles.map(role => ({ provider: "anthropic", role, modelId: "claude-explicit", observedModelId: "claude-explicit", state: "completed", output: "normalized answer", recovery: [] })));
   });
 
   it("forwards a copied explicit invocation environment", async () => {

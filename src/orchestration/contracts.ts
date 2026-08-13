@@ -88,6 +88,36 @@ const roleRequestShape = {
   phase: WorkflowPhaseSchema
 };
 
+const HandoffTextSchema = z.string().trim().min(1).max(2_000);
+const HandoffListSchema = z.array(z.string().trim().min(1).max(500)).max(5);
+const CoordinatorHandoffEntrySchema = z.object({
+  sourceRole: RoleIdSchema,
+  result: HandoffTextSchema,
+  risks: HandoffListSchema,
+  nextAction: HandoffTextSchema,
+  verification: HandoffListSchema
+}).strict();
+
+export const AuditorCoordinatorHandoffSchema = z.object({
+  source: z.literal("auditor"),
+  entries: z.tuple([CoordinatorHandoffEntrySchema.extend({ sourceRole: z.literal("auditor") })])
+}).strict();
+
+export const FullCouncilCoordinatorHandoffSchema = z.object({
+  source: z.literal("full-council"),
+  entries: z.array(CoordinatorHandoffEntrySchema).length(3).superRefine((entries, context) => {
+    const roles = new Set(entries.map(entry => entry.sourceRole));
+    if (roles.size !== 3 || !roles.has("architect") || !roles.has("auditor") || !roles.has("visionary")) {
+      context.addIssue({ code: "custom", message: "Full Council handoff requires one entry from each role" });
+    }
+  })
+}).strict();
+
+export const CoordinatorHandoffSchema = z.discriminatedUnion("source", [
+  AuditorCoordinatorHandoffSchema,
+  FullCouncilCoordinatorHandoffSchema
+]);
+
 export const ArchitectRoleRequestSchema = z.object({
   ...roleRequestShape,
   role: z.literal("architect"),
@@ -96,8 +126,15 @@ export const ArchitectRoleRequestSchema = z.object({
 }).strict().or(z.object({
   ...roleRequestShape,
   role: z.literal("architect"),
-  phase: z.union([z.literal("execution"), z.literal("correction")]),
-  allowedOperations: z.tuple([z.literal("read"), z.literal("write"), z.literal("terminal")])
+  phase: z.literal("execution"),
+  allowedOperations: z.tuple([z.literal("read"), z.literal("write"), z.literal("terminal")]),
+  handoff: FullCouncilCoordinatorHandoffSchema.optional()
+}).strict()).or(z.object({
+  ...roleRequestShape,
+  role: z.literal("architect"),
+  phase: z.literal("correction"),
+  allowedOperations: z.tuple([z.literal("read"), z.literal("write"), z.literal("terminal")]),
+  handoff: AuditorCoordinatorHandoffSchema
 }).strict());
 
 export const AuditorRoleRequestSchema = z.object({
@@ -268,6 +305,7 @@ export type CapabilityNeed = z.infer<typeof CapabilityNeedSchema>;
 export type ContextManifest = z.infer<typeof ContextManifestSchema>;
 export type RoleContext = z.infer<typeof RoleContextSchema>;
 export type RoleRequest = z.infer<typeof RoleRequestSchema>;
+export type CoordinatorHandoff = z.infer<typeof CoordinatorHandoffSchema>;
 export type AuditorRoleResponse = z.infer<typeof AuditorRoleResponseSchema>;
 export type RoleResponse = z.infer<typeof RoleResponseSchema>;
 export type WorkflowRequest = z.infer<typeof WorkflowRequestSchema>;
@@ -277,7 +315,8 @@ export type Disagreement = z.infer<typeof DisagreementSchema>;
 export type WorkflowResult = z.infer<typeof WorkflowResultSchema>;
 
 export interface WorkflowDisclosure {
-  readonly type: "whole-repository" | "expected-provider-calls";
+  readonly type: "whole-repository" | "expected-provider-calls" | "coordination-handoff";
   readonly message: string;
   readonly calls: readonly ExpectedProviderCall[];
+  readonly handoff?: CoordinatorHandoff;
 }

@@ -81,7 +81,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       const base = { provider: "anthropic" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const args = ["--print", "--model", request.modelId, "--output-format", "json"];
-      if (request.readOnly) args.push("--permission-mode", "plan", "--tools", "");
+      if (request.readOnly) args.push("--permission-mode", "plan");
       const result = await invokeProcess({ command: "claude", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
       if (state !== undefined) return { ...base, state, recovery: ["retry"] };

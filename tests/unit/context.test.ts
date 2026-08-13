@@ -190,4 +190,35 @@ describe("workflow context scope", () => {
       files: ["../secret.txt"]
     })).toThrow(/project scope/i);
   });
+
+  it("permits deleted in-scope response files only through a real in-scope ancestor", () => {
+    const { root, outside } = fixture();
+    symlinkSync(outside, join(root, "src", "escaped"), "junction");
+
+    expect(normalizeResponseFiles({
+      projectRoot: root,
+      permittedPaths: ["src"],
+      wholeRepository: false,
+      files: ["src/deleted.ts"]
+    })).toEqual(["src/deleted.ts"]);
+
+    expect(() => normalizeResponseFiles({
+      projectRoot: root,
+      permittedPaths: ["src"],
+      wholeRepository: false,
+      files: ["README-deleted.md"]
+    })).toThrow(/permitted path/i);
+    expect(() => normalizeResponseFiles({
+      projectRoot: root,
+      permittedPaths: ["src"],
+      wholeRepository: false,
+      files: ["src/escaped/deleted.ts"]
+    })).toThrow(/project scope/i);
+    expect(() => normalizeResponseFiles({
+      projectRoot: root,
+      permittedPaths: ["src"],
+      wholeRepository: false,
+      files: ["src/../deleted.ts"]
+    })).toThrow(/project scope/i);
+  });
 });

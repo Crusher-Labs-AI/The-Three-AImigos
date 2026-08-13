@@ -22,6 +22,7 @@ import {
   WorkflowRequestSchema,
   WorkflowResultSchema,
   type Disagreement,
+  type CoordinatorHandoff,
   type ExpectedProviderCall,
   type RoleContext,
   type RoleRequest,
@@ -183,6 +184,48 @@ function councilDisagreements(objective: string, responses: readonly RoleRespons
   return distinct.size > 1 ? [{ topic: objective, positions }] : [];
 }
 
+function boundedHandoffText(value: string, limit: number): string {
+  return value.length <= limit ? value : value.slice(0, limit);
+}
+
+function coordinatorHandoffEntry(response: RoleResponse): {
+  sourceRole: RoleId;
+  result: string;
+  risks: string[];
+  nextAction: string;
+  verification: string[];
+} {
+  return {
+    sourceRole: response.role,
+    result: boundedHandoffText(response.result, 2_000),
+    risks: response.risks.slice(0, 5).map(risk => boundedHandoffText(risk, 500)),
+    nextAction: boundedHandoffText(response.nextAction, 2_000),
+    verification: response.verification.slice(0, 5).map(step => boundedHandoffText(step, 500))
+  };
+}
+
+function auditorHandoff(response: RoleResponse): CoordinatorHandoff {
+  if (response.role !== "auditor") throw new Error("Only an Auditor response can create an Auditor handoff");
+  return {
+    source: "auditor",
+    entries: [{ ...coordinatorHandoffEntry(response), sourceRole: "auditor" }]
+  };
+}
+
+function fullCouncilHandoff(responses: readonly RoleResponse[]): CoordinatorHandoff {
+  const byRole = new Map(responses.map(response => [response.role, response]));
+  const ordered = ["architect", "auditor", "visionary"] as const;
+  const entries = ordered.map(role => {
+    const response = byRole.get(role);
+    if (response === undefined) throw new Error("Full Council handoff requires each role");
+    return coordinatorHandoffEntry(response);
+  });
+  return {
+    source: "full-council",
+    entries
+  };
+}
+
 function expectedFullCouncilCalls(request: WorkflowRequest): ExpectedProviderCall[] {
   const call = (
     role: RoleId,
@@ -305,7 +348,8 @@ export async function runWorkflow(
 
   const invokeRole = async (
     role: RoleId,
-    phase: RoleRequest["phase"]
+    phase: RoleRequest["phase"],
+    handoff?: CoordinatorHandoff
   ): Promise<InvocationOutcome> => {
     const projectRoot = permittedPaths[0];
     if (projectRoot === undefined) return { ok: false, state: "permission-denied", recovery: ["stop"] };
@@ -333,7 +377,8 @@ export async function runWorkflow(
       expectedResponseFields: role === "auditor" ? [...baseResponseFields, "verdict"] : baseResponseFields,
       deadlineMs: request.deadlineMs,
       retryBudget: request.retryBudget,
-      phase
+      phase,
+      ...(handoff === undefined ? {} : { handoff })
     }));
     const readOnly = !roleRequest.allowedOperations.some(operation => operation === "write" || operation === "terminal");
     providerCalls.push(ExpectedProviderCallSchema.parse({
@@ -412,6 +457,18 @@ export async function runWorkflow(
     return { ok: true, response: deepFreeze(response) };
   };
 
+  const discloseHandoff = async (handoff: CoordinatorHandoff): Promise<void> => {
+    const disclosure = dependencies.disclose(deepFreeze({
+      type: "coordination-handoff",
+      message: handoff.source === "auditor"
+        ? "Bounded Auditor findings will be transferred to Architect for correction before dispatch."
+        : "Bounded Full Council direction will be transferred to Architect for execution before dispatch.",
+      calls: [],
+      handoff
+    }));
+    if (disclosure !== undefined) await disclosure;
+  };
+
   const auditAndCorrect = async (): Promise<WorkflowResult> => {
     let audit = await invokeRole("auditor", "review");
     if (!audit.ok) return failed(audit);
@@ -422,7 +479,14 @@ export async function runWorkflow(
 
     for (let round = 1; round <= request.config.maxAuditRounds; round += 1) {
       auditRounds = round;
-      const correction = await invokeRole("architect", "correction");
+      let handoff: CoordinatorHandoff;
+      try {
+        handoff = auditorHandoff(audit.response);
+        await discloseHandoff(handoff);
+      } catch {
+        return finish("permission-denied", ["stop"]);
+      }
+      const correction = await invokeRole("architect", "correction", handoff);
       if (!correction.ok) return failed(correction);
       responses.push(correction.response);
       audit = await invokeRole("auditor", "review");
@@ -473,7 +537,14 @@ export async function runWorkflow(
   }
   if (councilAudit.verdict === "BLOCKED") return finish("blocked", ["stop"]);
 
-  const implementation = await invokeRole("architect", "execution");
+  let handoff: CoordinatorHandoff;
+  try {
+    handoff = fullCouncilHandoff(responses);
+    await discloseHandoff(handoff);
+  } catch {
+    return finish("permission-denied", ["stop"]);
+  }
+  const implementation = await invokeRole("architect", "execution", handoff);
   if (!implementation.ok) return failed(implementation);
   responses.push(implementation.response);
   return auditAndCorrect();

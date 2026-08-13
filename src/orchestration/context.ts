@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { RoleIdSchema, type RoleId } from "../config/schema.js";
 import {
@@ -52,6 +52,24 @@ function resolvedFilesystemPath(path: string): string {
   }
 }
 
+function existingFilesystemPath(path: string): string | undefined {
+  try {
+    return realpathSync.native(path);
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined;
+    throw new ContextScopeError("Path could not be resolved within project scope");
+  }
+}
+
+function isUnresolvedLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return false;
+    throw new ContextScopeError("Path could not be resolved within project scope");
+  }
+}
+
 function resolveProjectPath(projectRoot: string, candidate: string): ResolvedProjectPath {
   if (candidate.length === 0 || candidate.includes("\0") || hasTraversal(candidate)) {
     throw new ContextScopeError("Path is outside project scope");
@@ -77,6 +95,45 @@ function resolveProjectPath(projectRoot: string, candidate: string): ResolvedPro
     throw new ContextScopeError("Path is outside project scope");
   }
   return { absolute, relative: normalizeRelative(relativePath) };
+}
+
+function resolveResponseFilePath(projectRoot: string, candidate: string): ResolvedProjectPath {
+  if (candidate.length === 0 || candidate.includes("\0") || hasTraversal(candidate)) {
+    throw new ContextScopeError("Path is outside project scope");
+  }
+  const lexicalRoot = resolve(projectRoot);
+  const lexicalCandidate = resolve(lexicalRoot, candidate);
+  const lexicalRelativePath = relative(lexicalRoot, lexicalCandidate);
+  if (
+    isAbsolute(lexicalRelativePath)
+    || lexicalRelativePath === ".."
+    || lexicalRelativePath.startsWith(`..${sep}`)
+  ) {
+    throw new ContextScopeError("Path is outside project scope");
+  }
+  const root = resolvedFilesystemPath(lexicalRoot);
+  const remainder: string[] = [];
+  let ancestor = lexicalCandidate;
+  for (;;) {
+    const existing = existingFilesystemPath(ancestor);
+    if (existing !== undefined) {
+      const absolute = remainder.reduce((path, segment) => resolve(path, segment), existing);
+      const relativePath = relative(root, absolute);
+      if (
+        isAbsolute(relativePath)
+        || relativePath === ".."
+        || relativePath.startsWith(`..${sep}`)
+      ) {
+        throw new ContextScopeError("Path is outside project scope");
+      }
+      return { absolute, relative: normalizeRelative(relativePath) };
+    }
+    if (isUnresolvedLink(ancestor)) throw new ContextScopeError("Path is outside project scope");
+    const parent = dirname(ancestor);
+    if (parent === ancestor) throw new ContextScopeError("Path could not be resolved within project scope");
+    remainder.unshift(basename(ancestor));
+    ancestor = parent;
+  }
 }
 
 function isWithin(allowed: string, candidate: string): boolean {
@@ -138,7 +195,7 @@ export function buildRoleContext(options: BuildRoleContextOptions): RoleContext 
 export function normalizeResponseFiles(options: NormalizeResponseFilesOptions): string[] {
   const permitted = resolvePermittedPaths(options);
   const normalized = options.files.map(file => {
-    const scoped = resolveProjectPath(options.projectRoot, file);
+    const scoped = resolveResponseFilePath(options.projectRoot, file);
     if (!permitted.some(allowed => isWithin(allowed, scoped.absolute))) {
       throw new ContextScopeError("Response file is outside permitted paths");
     }

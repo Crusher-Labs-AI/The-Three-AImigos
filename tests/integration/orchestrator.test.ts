@@ -10,6 +10,8 @@ import { runStart } from "../../src/application/start.js";
 import { configPath } from "../../src/config/paths.js";
 import { ProjectConfigSchema, type ProjectConfig, type ProviderId, type RoleId } from "../../src/config/schema.js";
 import type {
+  CoordinatorHandoff,
+  WorkflowDisclosure,
   WorkflowRequest,
   WorkflowResult
 } from "../../src/orchestration/contracts.js";
@@ -72,18 +74,22 @@ function request(projectConfig: ProjectConfig, overrides: Partial<WorkflowReques
 function roleOutput(role: RoleId, options: {
   verdict?: "APPROVED" | "CHANGES_REQUIRED" | "BLOCKED";
   result?: string;
+  evidence?: string[];
+  risks?: string[];
+  nextAction?: string;
   files?: string[];
+  verification?: string[];
 } = {}): string {
   return JSON.stringify({
     role,
     result: options.result ?? `${role} result`,
-    evidence: [`${role} evidence`],
+    evidence: options.evidence ?? [`${role} evidence`],
     assumptions: [],
-    risks: [],
+    risks: options.risks ?? [],
     confidence: "high",
-    nextAction: "Continue",
+    nextAction: options.nextAction ?? "Continue",
     files: options.files ?? ["src/index.ts"],
-    verification: [`${role} verification`],
+    verification: options.verification ?? [`${role} verification`],
     ...(role === "auditor" ? { verdict: options.verdict ?? "APPROVED" } : {})
   });
 }
@@ -416,6 +422,97 @@ describe("workflow orchestration", () => {
     expect(prompts.get("auditor")?.join("\n")).not.toContain(secret);
   });
 
+  it("gives Architect a bounded actionable Auditor handoff for correction without relaying evidence or raw provider data", async () => {
+    const disclosures: WorkflowDisclosure[] = [];
+    let reviews = 0;
+    let correctionRequest: Record<string, unknown> | undefined;
+    const registry = registryFor((provider, invocation) => {
+      const roleRequest = JSON.parse(invocation.prompt) as Record<string, unknown>;
+      if (invocation.role === "architect" && roleRequest.phase === "correction") correctionRequest = roleRequest;
+      if (invocation.role === "auditor") {
+        const verdict = reviews++ === 0 ? "CHANGES_REQUIRED" : "APPROVED";
+        return Promise.resolve({
+          ...completed(provider, invocation, roleOutput("auditor", {
+            verdict,
+            result: "Repair the authorization boundary",
+            evidence: ["AUDITOR_EVIDENCE_SECRET"],
+            risks: ["Regression risk"],
+            nextAction: "Add the missing authorization check",
+            verification: ["npm test -- authorization"]
+          })),
+          diagnostics: "RAW_PROVIDER_OUTPUT_SECRET"
+        });
+      }
+      return Promise.resolve(completed(provider, invocation));
+    });
+
+    const result = await runWorkflow(request(config()), { registry, disclose: disclosure => { disclosures.push(disclosure); } });
+
+    expect(result.state).toBe("completed");
+    expect(correctionRequest).toMatchObject({
+      role: "architect",
+      phase: "correction",
+      handoff: {
+        source: "auditor",
+        entries: [{
+          sourceRole: "auditor",
+          result: "Repair the authorization boundary",
+          risks: ["Regression risk"],
+          nextAction: "Add the missing authorization check",
+          verification: ["npm test -- authorization"]
+        }]
+      }
+    });
+    expect(JSON.stringify(correctionRequest?.handoff)).not.toContain("AUDITOR_EVIDENCE_SECRET");
+    expect(JSON.stringify(correctionRequest?.handoff)).not.toContain("RAW_PROVIDER_OUTPUT_SECRET");
+    expect(disclosures.some(disclosure => disclosure.type === "coordination-handoff" && disclosure.handoff?.source === "auditor")).toBe(true);
+  });
+
+  it("gives Full Council execution a bounded Council direction without relaying evidence or raw provider data", async () => {
+    const disclosures: WorkflowDisclosure[] = [];
+    let executionRequest: Record<string, unknown> | undefined;
+    const registry = registryFor((provider, invocation) => {
+      const roleRequest = JSON.parse(invocation.prompt) as Record<string, unknown>;
+      if (invocation.role === "architect" && roleRequest.phase === "execution") executionRequest = roleRequest;
+      return Promise.resolve({
+        ...completed(provider, invocation, roleOutput(invocation.role, {
+          result: `${invocation.role} direction`,
+          evidence: [`${invocation.role} evidence SECRET`],
+          risks: [`${invocation.role} risk`],
+          nextAction: `${invocation.role} next action`,
+          verification: [`${invocation.role} verification`],
+          ...(invocation.role === "auditor" ? { verdict: "APPROVED" } : {})
+        })),
+        diagnostics: "RAW_PROVIDER_OUTPUT_SECRET"
+      });
+    });
+
+    const result = await runWorkflow(request(config("full-council")), { registry, disclose: disclosure => { disclosures.push(disclosure); } });
+
+    expect(result.state).toBe("completed");
+    expect(executionRequest).toMatchObject({ role: "architect", phase: "execution" });
+    const handoff = executionRequest?.handoff as CoordinatorHandoff;
+    expect(handoff.source).toBe("full-council");
+    expect(handoff.entries.map(entry => [entry.sourceRole, entry.result])).toEqual([
+      ["architect", "architect direction"],
+      ["auditor", "auditor direction"],
+      ["visionary", "visionary direction"]
+    ]);
+    expect(JSON.stringify(executionRequest?.handoff)).not.toContain("evidence SECRET");
+    expect(JSON.stringify(executionRequest?.handoff)).not.toContain("RAW_PROVIDER_OUTPUT_SECRET");
+    expect(disclosures.some(disclosure => disclosure.type === "coordination-handoff" && disclosure.handoff?.source === "full-council")).toBe(true);
+  });
+
+  it("accepts an Architect deletion report only when its closest existing ancestor remains in scope", async () => {
+    const registry = registryFor((provider, invocation) => Promise.resolve(completed(provider, invocation, roleOutput("architect", {
+      files: ["src/deleted.ts"]
+    }))));
+
+    const result = await runWorkflow(request(config("focused"), { focusedRole: "architect" }), { registry, disclose: vi.fn() });
+
+    expect(result).toMatchObject({ state: "completed", responses: [expect.objectContaining({ files: ["src/deleted.ts"] })] });
+  });
+
   it("treats an initial Full Council CHANGES_REQUIRED verdict as advisory before post-write auditing", async () => {
     const calls: Array<{ role: RoleId; phase: string }> = [];
     const registry = registryFor((provider, invocation) => {
@@ -492,7 +589,7 @@ describe("start command", () => {
       materialDeliverable: true,
       wholeRepository: false
     });
-    expect(output.join("")).toBe("Workflow state: completed\nArchitect result: Implemented the requested change\nEvidence: src/index.ts updated\nRisks: No integration environment was available\nNext action: Review the change\nVerification: npm test\n");
+    expect(output.join("")).toBe("Workflow state: completed\nArchitect result: Implemented the requested change\nEvidence: src/index.ts updated\nAssumptions: None provided\nRisks: No integration environment was available\nNext action: Review the change\nFiles: src/index.ts\nVerification: npm test\n");
 
     start.mockImplementation(() => {
       arguments_.push("--help");
@@ -541,6 +638,40 @@ describe("start command", () => {
       readOnly: false
     });
     expect(output.join("")).toContain("Workflow state: completed\n");
+  });
+
+  it("strips terminal control and format sequences from every provider-derived response field", async () => {
+    const attack = (label: string): string => `${label} visible\u001B[31m color\u001B[0m\u001B]8;;https://example.invalid\u0007 link\u001B]8;;\u0007\u202E`;
+    const unsafe = resultForCli();
+    unsafe.responses = [{
+      role: "architect",
+      result: attack("Result"),
+      evidence: [attack("Evidence")],
+      assumptions: [attack("Assumption")],
+      risks: [attack("Risk")],
+      confidence: "high",
+      nextAction: attack("Next action"),
+      files: [attack("File")],
+      verification: [attack("Verification")]
+    }];
+    const start = vi.fn(() => Promise.resolve(unsafe));
+    const services = {
+      doctor: vi.fn(),
+      status: vi.fn(),
+      refreshModels: vi.fn(),
+      start
+    } as unknown as CliServices;
+    const output: string[] = [];
+
+    expect(await runCli(["start", "Render safely", "--path", "src/index.ts"], { services, writeOut: value => output.push(value) })).toBe(0);
+    const rendered = output.join("");
+    expect(rendered).toContain("Result visible color link");
+    expect(rendered).toContain("Evidence visible color link");
+    expect(rendered).toContain("Assumptions: Assumption visible color link");
+    expect(rendered).toContain("Files: File visible color link");
+    expect(rendered).not.toContain("\u001B");
+    expect(rendered).not.toContain("\u202E");
+    expect(rendered).not.toContain("https://example.invalid");
   });
 
   it("rejects invalid start input before dispatch and malformed service results before rendering", async () => {

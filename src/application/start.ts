@@ -58,8 +58,46 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
+const terminalEscape = String.fromCodePoint(0x1B);
+const terminalBell = String.fromCodePoint(0x07);
+const terminalStringTerminator = String.fromCodePoint(0x9C);
+const terminalOsc = String.fromCodePoint(0x9D);
+const terminalCsi = String.fromCodePoint(0x9B);
+const terminalSequences = [
+  new RegExp(`${terminalEscape}\\][^${terminalBell}${terminalEscape}]*(?:${terminalBell}|${terminalEscape}\\\\)?`, "gu"),
+  new RegExp(`${terminalOsc}[^${terminalBell}${terminalStringTerminator}]*(?:${terminalBell}|${terminalStringTerminator})?`, "gu"),
+  new RegExp(`${terminalEscape}\\[[0-?]*[ -/]*[@-~]`, "gu"),
+  new RegExp(`${terminalCsi}[0-?]*[ -/]*[@-~]`, "gu"),
+  new RegExp(`${terminalEscape}[PX^_][\\s\\S]*?(?:${terminalEscape}\\\\|${terminalBell}|$)`, "gu"),
+  new RegExp(terminalEscape, "gu")
+] as const;
+const terminalControlCharacters = new RegExp(
+  `[${String.fromCodePoint(0)}-${String.fromCodePoint(8)}${String.fromCodePoint(11)}${String.fromCodePoint(12)}${String.fromCodePoint(14)}-${String.fromCodePoint(31)}${String.fromCodePoint(127)}-${String.fromCodePoint(159)}]`,
+  "gu"
+);
+
+export function sanitizeTerminalText(value: string): string {
+  const withoutSequences = terminalSequences.reduce((sanitized, sequence) => sanitized.replace(sequence, ""), value);
+  return withoutSequences
+    .replace(/\r\n?/gu, "\n")
+    .replace(terminalControlCharacters, "")
+    .replace(/\p{Cf}/gu, "");
+}
+
+function presentResponseText(value: string): string {
+  return sanitizeTerminalText(value) || "Unavailable";
+}
+
+function presentResponseList(values: readonly string[]): string {
+  const rendered = values.map(sanitizeTerminalText).filter(value => value !== "").join("; ");
+  return rendered || "None provided";
+}
+
 export function presentWorkflowDisclosure(disclosure: WorkflowDisclosure): string {
   if (disclosure.type === "whole-repository") {
+    return `Notice: ${disclosure.message}\n`;
+  }
+  if (disclosure.type === "coordination-handoff") {
     return `Notice: ${disclosure.message}\n`;
   }
   const calls = disclosure.calls.map(call =>
@@ -73,11 +111,13 @@ export function presentWorkflowResult(result: WorkflowResult): string {
     ? ""
     : `Recovery: ${result.recovery.join(", ")}\n`;
   const responses = result.responses.flatMap(response => [
-    `${response.role === "architect" ? "Architect" : response.role === "auditor" ? "Auditor" : "Visionary"} result: ${response.result}`,
-    `Evidence: ${response.evidence.join("; ") || "None provided"}`,
-    `Risks: ${response.risks.join("; ") || "None provided"}`,
-    `Next action: ${response.nextAction}`,
-    `Verification: ${response.verification.join("; ") || "None provided"}`
+    `${response.role === "architect" ? "Architect" : response.role === "auditor" ? "Auditor" : "Visionary"} result: ${presentResponseText(response.result)}`,
+    `Evidence: ${presentResponseList(response.evidence)}`,
+    `Assumptions: ${presentResponseList(response.assumptions)}`,
+    `Risks: ${presentResponseList(response.risks)}`,
+    `Next action: ${presentResponseText(response.nextAction)}`,
+    `Files: ${presentResponseList(response.files)}`,
+    `Verification: ${presentResponseList(response.verification)}`
   ]);
   return `Workflow state: ${result.state}\n${responses.join("\n")}${responses.length === 0 ? "" : "\n"}${recovery}`;
 }

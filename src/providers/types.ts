@@ -31,6 +31,7 @@ export interface ProviderStatus {
   auth: ProviderAuthentication;
   version?: string;
   recovery: readonly RecoveryState[];
+  health?: "healthy" | "unavailable" | "optional-unavailable";
 }
 
 export interface ModelDescriptor {
@@ -63,7 +64,7 @@ export interface ProviderInvocation {
   cancelSignal?: AbortSignal;
 }
 
-export type ProviderInvocationState = "completed" | "failed" | "timed-out" | "malformed-response" | "canceled";
+export type ProviderInvocationState = "completed" | "failed" | "timed-out" | "malformed-response" | "canceled" | "unsupported-command-surface";
 
 export interface ProviderInvocationResult {
   provider: ProviderId;

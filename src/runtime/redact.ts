@@ -3,13 +3,14 @@ const REDACTED = "[REDACTED]";
 const AUTHORIZATION_PATTERN = /(\b(?:proxy-)?authorization\s*:\s*)(?:bearer\s+)?[^\r\n]*/gi;
 const BEARER_PATTERN = /\bbearer\s+[^\s,;]+/gi;
 const COOKIE_PATTERN = /(\b(?:set-cookie|cookie)\s*:\s*)[^\r\n]*/gi;
+const JSON_COOKIE_PATTERN = /("(?:set-cookie|cookie)"\s*:\s*)"(?:\\.|[^"\\\r\n])*"/gi;
 const CONNECTION_URL_PATTERN = /([a-z][a-z0-9+.-]*:\/\/[^\s/@:]+:)[^@\s/]+(@)/gi;
 
 const CREDENTIAL_KEY_PATTERN =
   "(?:[a-z][a-z0-9_]*_(?:api_key|token)|(?:access|refresh|id)?_?token)";
 const ACCOUNT_KEY_PATTERN =
   "(?:e-?mail|account(?:[_ -]?id)?|org(?:anization)?(?:[_ -]?id)?|user(?:[_ -]?id)?|workspace(?:[_ -]?id)?|tenant(?:[_ -]?id)?|team(?:[_ -]?id)?)";
-const ASSIGNMENT_VALUE_PATTERN = String.raw`(?:"[^"\r\n;]*"|'[^'\r\n;]*'|[^\s;,\r\n}]+)`;
+const ASSIGNMENT_VALUE_PATTERN = String.raw`(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s;,\r\n}]+)`;
 const ACCOUNT_VALUE_PATTERN = String.raw`(?:"[^"\r\n;]*"|'[^'\r\n;]*'|[^,;\r\n}]+)`;
 
 const CREDENTIAL_ASSIGNMENT_PATTERN = new RegExp(
@@ -47,6 +48,7 @@ export function redactSensitiveText(value: string): string {
     .replace(AUTHORIZATION_PATTERN, `$1${REDACTED}`)
     .replace(BEARER_PATTERN, REDACTED)
     .replace(COOKIE_PATTERN, `$1${REDACTED}`)
+    .replace(JSON_COOKIE_PATTERN, `$1"${REDACTED}"`)
     .replace(CONNECTION_URL_PATTERN, `$1${REDACTED}$2`)
     .replace(CREDENTIAL_ASSIGNMENT_PATTERN, redactAssignment)
     .replace(PASSWORD_ASSIGNMENT_PATTERN, redactAssignment)

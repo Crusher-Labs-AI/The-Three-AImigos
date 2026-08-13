@@ -39,6 +39,32 @@ describe("sensitive diagnostic redaction", () => {
     ].join("\n"));
   });
 
+  it("redacts complete single- and double-quoted secrets containing semicolons", () => {
+    const value = "Password='first;second';Database=three\r\nOPENAI_API_KEY=\"first;second\";status=failed";
+
+    expect(redactSensitiveText(value)).toBe(
+      "Password='[REDACTED]';Database=three\r\nOPENAI_API_KEY=\"[REDACTED]\";status=failed"
+    );
+  });
+
+  it("redacts JSON cookie fields without changing adjacent diagnostics", () => {
+    const value = [
+      "{\"Cookie\":\"session=first\\\"second; theme=dark\",\"status\":\"failed\"}",
+      "{\"Set-Cookie\":\"sid=secret; HttpOnly\",\"status\":\"failed\"}"
+    ].join("\r\n");
+
+    const redacted = redactSensitiveText(value);
+
+    expect(redacted).toBe([
+      "{\"Cookie\":\"[REDACTED]\",\"status\":\"failed\"}",
+      "{\"Set-Cookie\":\"[REDACTED]\",\"status\":\"failed\"}"
+    ].join("\r\n"));
+    expect(redacted.split("\r\n").map((line) => JSON.parse(line) as unknown)).toEqual([
+      { Cookie: "[REDACTED]", status: "failed" },
+      { "Set-Cookie": "[REDACTED]", status: "failed" }
+    ]);
+  });
+
   it("redacts account fields from provider status output while preserving diagnostics", () => {
     const value = [
       "email: ava@example.test",

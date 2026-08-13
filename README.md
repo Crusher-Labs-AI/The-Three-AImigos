@@ -30,22 +30,29 @@ npm link
 
 Host-native plugin and extension routes are separate distribution mechanisms. They do not replace the CLI executable. See [Installation](docs/installation.md) for provider prerequisites, current repository steps, future marketplace commands, exact integration destinations, and host-specific activation checks.
 
-## Five-minute repository quick start
+## Quick install
 
-Node.js 22 or later is required. Install and authenticate the provider CLIs first, then run these commands from the repository and project you intend to use:
+### Requirements
+
+- Node.js 22 or later, npm, and Git.
+- Accounts with access to **Claude Code**, **Codex (ChatGPT)**, and **Gemini CLI**. These are the three core providers required by the current runtime; install and authenticate all three before initialization.
+- **Grok Build** is optional. Its CLI can be installed for future xAI use, but it does not replace one of the three core providers in the current release.
+- Provider CLI access and model probes can consume a subscription, credits, or API charges.
+
+Install and authenticate the provider CLIs using the [step-by-step installation guide](docs/installation.md#install-the-provider-clis), then run these commands from the repository and project you intend to use:
 
 ```powershell
 npm ci
 npm run build
 npm link
-three-aimigos install --host codex
+three-aimigos install --host all
 three-aimigos doctor
 three-aimigos init
 three-aimigos status
 three-aimigos start "Review the current change and implement the accepted fixes" --whole-repository --material --acceptance "Tests pass"
 ```
 
-Replace `codex` with `claude` or `gemini` for another host. Before `init`, `doctor` can correctly report that configuration is unavailable; follow its recovery instruction, initialize the project, and run it again. During `init`, select the **Standard** profile for the example above.
+Before `init`, `doctor` can correctly report that configuration is unavailable; follow its recovery instruction, initialize the project, and run it again. During `init`, select the **Standard** profile for the example above. See [how to invoke a workflow](docs/usage.md#invoke-the-three-aimigos) for Focused, Standard, and Full Council commands.
 
 `--whole-repository` is currently required for executable provider workflows. Although the CLI signature retains `--path <path>` as a future-compatible interface, path-only starts fail closed before provider calls because the configured provider command surfaces cannot enforce a narrow manifest. Do not broaden a request merely to bypass that limitation. Executable starts visibly disclose whole-repository context, expected provider calls, and coordination handoffs before they occur.
 

@@ -4,7 +4,7 @@
 
 The source repository is currently a private repository and the `next` npm prerelease is not yet published. Commands in this guide are labeled as either usable by authorized repository collaborators now or available only after publication. Do not treat a host marketplace manifest as proof that the CLI package is public.
 
-## Prerequisites
+## Requirements
 
 Three AIMigos requires Node.js 22 or later, npm, and Git. Check the local tools before installing:
 
@@ -14,20 +14,31 @@ npm --version
 git --version
 ```
 
-The orchestrator calls provider-owned command-line tools and relies on their local sign-in state. It cannot use a provider whose CLI or account access is missing.
+The orchestrator calls provider-owned command-line tools and relies on their local sign-in state. The current runtime requires all three core provider CLIs: Claude Code, Codex (ChatGPT), and Gemini CLI. Grok Build is optional and cannot replace a core provider yet. This means the minimum is three required CLIs, specifically the three core CLIs, rather than any interchangeable three of four.
 
-### Codex
+Each provider must be installed, available on `PATH`, and authenticated in the same operating-system environment where you run `three-aimigos`. The commands below may open a browser or interactive sign-in flow. Do not put API keys in `.three-aimigos/config.json`.
 
-Install the Codex CLI with npm, then run `codex` and sign in locally:
+## Install the provider CLIs
+
+### Step 1: Install Codex for ChatGPT
+
+Install the Codex CLI with npm, then run `codex` and complete its local sign-in flow:
 
 ```powershell
 npm install -g @openai/codex
 codex
 ```
 
-Source: [OpenAI Codex CLI documentation](https://help.openai.com/en/articles/11096431).
+Confirm it is available:
 
-### Claude Code
+```powershell
+codex --version
+codex login status
+```
+
+Source: [OpenAI Codex CLI documentation](https://learn.chatgpt.com/docs/codex/cli).
+
+### Step 2: Install Claude Code
 
 On native Windows PowerShell:
 
@@ -43,9 +54,16 @@ curl -fsSL https://claude.ai/install.sh | bash
 claude
 ```
 
-Complete Claude Code's local authentication flow. Source: [Claude Code installation documentation](https://code.claude.com/docs/en/installation).
+Complete Claude Code's local authentication flow, then confirm it is available:
 
-### Gemini CLI
+```powershell
+claude --version
+claude auth status
+```
+
+Source: [Claude Code installation documentation](https://code.claude.com/docs/en/installation).
+
+### Step 3: Install Gemini CLI
 
 Install Gemini CLI, then run `gemini` to authenticate:
 
@@ -54,13 +72,35 @@ npm install -g @google/gemini-cli
 gemini
 ```
 
-Source: [Gemini CLI installation documentation](https://github.com/google-gemini/gemini-cli/blob/main/docs/get-started/installation.mdx).
+Confirm it is available after sign-in:
+
+```powershell
+gemini --version
+```
+
+Source: [Gemini CLI installation documentation](https://geminicli.com/docs/get-started/installation/).
 
 Gemini CLI is the supported Google execution route. Google Antigravity detection is diagnostic only: the current runtime may report whether it is present, but Antigravity cannot be selected for a role or invoked by Three AIMigos. It is never substituted for Gemini CLI.
 
-### Optional Grok
+### Step 4: Optionally install Grok Build
 
-xAI/Grok support is optional. Configure it only when a compatible local command surface and account access are already available. A missing optional Grok integration does not grant free provider use and must not be replaced silently.
+On native Windows PowerShell, install Grok Build and then complete its local sign-in flow:
+
+```powershell
+irm https://x.ai/cli/install.ps1 | iex
+grok
+grok --version
+```
+
+If your environment requires npm distribution, the official package is an alternative:
+
+```powershell
+npm install -g @xai-official/grok
+grok
+grok --version
+```
+
+xAI/Grok support is optional in this release. Install it only when a compatible local command surface and account access are available; a missing optional Grok integration does not grant free provider use and must not be replaced silently. It also does not currently replace Claude Code, Codex, or Gemini CLI. Source: [xAI Grok Build](https://github.com/xai-org/grok-build).
 
 ## Install the Three AIMigos CLI
 

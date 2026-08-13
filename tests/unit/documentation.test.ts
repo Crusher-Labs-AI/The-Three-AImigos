@@ -140,9 +140,10 @@ describe("public documentation", () => {
     const { all, readme } = await readPublicDocs();
     for (const path of publicDocPaths.slice(1)) expect(readme).toContain(`](${path})`);
     for (const url of [
-      "https://help.openai.com/en/articles/11096431",
+      "https://learn.chatgpt.com/docs/codex/cli",
       "https://code.claude.com/docs/en/installation",
-      "https://github.com/google-gemini/gemini-cli/blob/main/docs/get-started/installation.mdx"
+      "https://geminicli.com/docs/get-started/installation/",
+      "https://github.com/xai-org/grok-build"
     ]) expect(all).toContain(url);
   });
 

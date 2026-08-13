@@ -57,6 +57,44 @@ three-aimigos start "Implement the approved release fix" --whole-repository --ac
 
 Use `--role architect`, `--role auditor`, or `--role visionary` only when the configured profile is Focused. Standard and Full Council own their role selection, so do not pass `--role` with those profiles.
 
+## Invoke The Three AIMigos
+
+Run these commands from the target project's root after `three-aimigos init` has completed successfully.
+
+### Focused role invocation
+
+Use the configured **Focused** profile with exactly one role:
+
+```powershell
+# Independent, read-only review
+three-aimigos start "Review the authentication flow for defects" --whole-repository --role auditor
+
+# Alternatives or accessible media analysis
+three-aimigos start "Compare migration approaches" --whole-repository --role visionary --capability alternatives
+
+# Implementation or correction work
+three-aimigos start "Implement the approved migration plan" --whole-repository --role architect --acceptance "npm run verify passes"
+```
+
+### Standard invocation
+
+Use the configured **Standard** profile without `--role`. Add `--material` when an independent Auditor review is required, and add capability needs only when they are needed:
+
+```powershell
+three-aimigos start "Implement the approved release fix" --whole-repository --material --acceptance "npm run verify passes"
+three-aimigos start "Analyze the supplied architecture diagram" --whole-repository --capability multimodal
+```
+
+### Full Council invocation
+
+Configure the **Full Council** profile during `init` or `configure`, then invoke the same start surface without `--role`:
+
+```powershell
+three-aimigos start "Plan, implement, and independently review the release hardening work" --whole-repository --material --acceptance "All verification passes"
+```
+
+The CLI announces whole-repository context and the planned provider/model calls before dispatch. It stops rather than silently substituting an unavailable provider or model. Run `three-aimigos doctor` first when provider access is unavailable, then use `three-aimigos configure` to make an explicit supported assignment change.
+
 ## Profile behavior
 
 - **Focused:** invokes exactly the role named by `--role`.

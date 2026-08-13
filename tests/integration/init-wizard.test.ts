@@ -48,7 +48,7 @@ describe("initialization wizard", () => {
 
   it("fails closed when a potentially billable probe is declined", async () => {
     const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
-    const io = scripted(["xai\0grok-4.3", "decline"]);
+    const io = scripted(["xai\0grok-4.3", "openai\0gpt-5.5", "google-gemini\0gemini-3.5-flash", "standard", "decline"]);
     const probe = vi.fn();
     await expect(runInit({ root, io, catalog: catalog(), probeAccess: probe })).rejects.toThrow(/not verified/i);
     expect(probe).not.toHaveBeenCalled();
@@ -63,12 +63,43 @@ describe("initialization wizard", () => {
     }
   });
 
+  it("validates the complete policy before requesting or running a probe", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
+    const source = catalog().get("anthropic", "claude-opus-4-8");
+    if (source === undefined) throw new Error("Missing test model");
+    const known = createModelCatalog(catalog().models.map(model => model.provider === "anthropic" ? { ...model, availability: "known" as const } : model));
+    const io = scripted(["anthropic\0claude-opus-4-8", "show-all", "anthropic\0claude-opus-4-8", "google-gemini\0gemini-3.5-flash", "standard"]);
+    const confirmProbe = vi.fn().mockResolvedValue(true);
+    io.confirmProbe = confirmProbe;
+    const probe = vi.fn().mockResolvedValue(true);
+    await expect(runInit({ root, io, catalog: known, probeAccess: probe })).rejects.toThrow();
+    expect(confirmProbe).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it("preserves a config created while save confirmation is pending", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
+    const io = scripted(["anthropic\0claude-opus-4-8", "openai\0gpt-5.5", "google-gemini\0gemini-3.5-flash", "standard"]);
+    const competing = { schemaVersion: 1, profile: "focused", roles: { architect: { provider: "anthropic", model: "a", availability: "verified" }, auditor: { provider: "openai", model: "o", availability: "verified" }, visionary: { provider: "google-gemini", model: "g", availability: "verified" } }, requireCrossProviderAuditor: true, maxAuditRounds: 1, retention: "none", allowFullCouncil: false } as const;
+    io.confirmSave = async () => { await (await import("../../src/config/store.js")).saveProjectConfig(root, competing); return true; };
+    await expect(runInit({ root, io, catalog: catalog() })).rejects.toThrow(/conflict|exists/i);
+    expect(await loadProjectConfig(root)).toEqual(competing);
+  });
+
+  it("cannot save values mutated during confirmation", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
+    const io = scripted(["anthropic\0claude-opus-4-8", "openai\0gpt-5.5", "google-gemini\0gemini-3.5-flash", "standard"]);
+    io.confirmSave = config => { (config.roles.architect as { model: string }).model = "mutated"; return Promise.resolve(true); };
+    await expect(runInit({ root, io, catalog: catalog() })).rejects.toThrow();
+    await expect(access(configPath(root))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("fails closed on hostile truthy consent and retains duplicate model provider identity", async () => {
     const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
     const source = catalog().models[0];
     if (source === undefined) throw new Error("Missing test model");
     const duplicate = createModelCatalog([...catalog().models, { ...source, provider: "xai", availability: "known" as const }]);
-    const io = scripted(["show-all", "xai\0claude-opus-4-8"]);
+    const io = scripted(["show-all", "xai\0claude-opus-4-8", "openai\0gpt-5.5", "google-gemini\0gemini-3.5-flash", "standard"]);
     io.confirmProbe = vi.fn().mockResolvedValue("yes");
     const probe = vi.fn();
     await expect(runInit({ root, io, catalog: duplicate, probeAccess: probe })).rejects.toThrow(/not verified/i);
@@ -81,7 +112,7 @@ describe("initialization wizard", () => {
     const source = catalog().get("anthropic", "claude-opus-4-8");
     if (source === undefined) throw new Error("Missing test model");
     const duplicate = createModelCatalog([...catalog().models, { ...source, provider: "xai", availability: "known" as const }]);
-    const io = scripted(["show-all", "xai\0claude-opus-4-8", "probe", "openai\0gpt-5.5", "google-gemini\0gemini-3.5-flash", "standard", "confirm"]);
+    const io = scripted(["show-all", "xai\0claude-opus-4-8", "openai\0gpt-5.5", "google-gemini\0gemini-3.5-flash", "standard", "probe", "confirm"]);
     const probe = vi.fn().mockResolvedValue(true);
     const saved = await runInit({ root, io, catalog: duplicate, probeAccess: probe });
     expect(probe).toHaveBeenCalledWith(expect.objectContaining({ provider: "xai", id: "claude-opus-4-8" }));

@@ -47,4 +47,27 @@ describe("configure", () => {
     expect(output.join("\n")).toContain("architect: anthropic / a / known");
     expect(output.join("\n")).toContain("may incur provider charges");
   });
+
+  it("preserves a concurrent update made during confirmation", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-configure-")); roots.push(root);
+    const original: ProjectConfig = { schemaVersion: 1, profile: "standard", roles: { architect: { provider: "anthropic", model: "a", availability: "verified" }, auditor: { provider: "openai", model: "o", availability: "verified" }, visionary: { provider: "google-gemini", model: "g", availability: "verified" } }, requireCrossProviderAuditor: true, maxAuditRounds: 2, retention: "summary", allowFullCouncil: true };
+    await saveProjectConfig(root, original);
+    const competing = { ...original, retention: "none" as const };
+    const io = { configure: vi.fn().mockResolvedValue({ profile: "focused" }), confirmProbe: vi.fn(), confirmSave: async () => { await saveProjectConfig(root, competing); return true; } };
+    await expect(runConfigure({ root, io })).rejects.toThrow(/conflict|changed/i);
+    expect(await loadProjectConfig(root)).toEqual(competing);
+  });
+
+  it("normalizes frozen role changes without mutating wizard-owned values", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-configure-")); roots.push(root);
+    const original: ProjectConfig = { schemaVersion: 1, profile: "standard", roles: { architect: { provider: "anthropic", model: "a", availability: "verified" }, auditor: { provider: "openai", model: "o", availability: "verified" }, visionary: { provider: "google-gemini", model: "g", availability: "verified" } }, requireCrossProviderAuditor: true, maxAuditRounds: 2, retention: "summary", allowFullCouncil: true };
+    await saveProjectConfig(root, original);
+    const assignment = Object.freeze({ provider: "xai" as const, model: "grok", availability: "known" as const });
+    const changes = Object.freeze({ roles: Object.freeze({ visionary: assignment }) });
+    const catalog = createModelCatalog([{ provider: "xai", id: "grok", displayName: "Grok", availability: "known", capabilities: {}, source: { type: "official-documentation" }, observedAt: "2026-08-12T00:00:00.000Z" }]);
+    const io = { configure: vi.fn().mockResolvedValue(changes), confirmProbe: vi.fn().mockResolvedValue(true), confirmSave: vi.fn().mockResolvedValue(true) };
+    const result = await runConfigure({ root, io, catalog, probeAccess: vi.fn().mockResolvedValue(true) });
+    expect(result.roles.visionary).toEqual({ provider: "xai", model: "grok", availability: "verified" });
+    expect(assignment.availability).toBe("known");
+  });
 });

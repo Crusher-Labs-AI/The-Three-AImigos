@@ -2,7 +2,7 @@ import { refreshCatalog } from "../catalog/catalog.js";
 import { recommendModels } from "../catalog/recommend.js";
 import type { CatalogModel, ModelCatalog } from "../catalog/types.js";
 import { ProjectConfigSchema, type ProjectConfig, type RoleId } from "../config/schema.js";
-import { saveProjectConfig } from "../config/store.js";
+import { createProjectConfig } from "../config/store.js";
 import { configPath } from "../config/paths.js";
 import { access } from "node:fs/promises";
 import { modelChoiceValue, type WizardEnvironment, type WizardIO, type WizardModelChoice, type WizardProviderHealth } from "../ui/wizard.js";
@@ -24,7 +24,15 @@ function choice(model: CatalogModel, recommended: boolean): WizardModelChoice {
   return { provider: model.provider, model: model.id, label: model.displayName, recommended, availability: model.availability };
 }
 
-async function selectRole(options: InitOptions, catalog: ModelCatalog, role: RoleId, architectProvider?: ProjectConfig["roles"]["architect"]["provider"]): Promise<ProjectConfig["roles"][RoleId]> {
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const nested of Object.values(value)) deepFreeze(nested);
+  }
+  return value;
+}
+
+async function selectRole(options: InitOptions, catalog: ModelCatalog, role: RoleId, architectProvider?: ProjectConfig["roles"]["architect"]["provider"]): Promise<{ assignment: ProjectConfig["roles"][RoleId]; model: CatalogModel }> {
   const ranked = recommendModels(role, catalog, architectProvider === undefined ? {} : { architectProvider });
   if (ranked.length === 0) throw new Error(`No compatible model for ${role}`);
   const all = ranked.map((entry, index) => choice(entry.model, index === 0));
@@ -34,13 +42,8 @@ async function selectRole(options: InitOptions, catalog: ModelCatalog, role: Rol
   const selectedChoice = all.find(item => modelChoiceValue(item) === selected);
   const model = selectedChoice === undefined ? undefined : catalog.get(selectedChoice.provider, selectedChoice.model);
   if (model === undefined) throw new Error("Selected model is not compatible");
-  let availability: "verified" | "known" = model.availability === "verified" ? "verified" : "known";
-  if (availability === "known") {
-    const approved = await options.io.confirmProbe(choice(model, all[0]?.model === model.id));
-    if (!explicitlyApproved(approved) || options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new Error(`${model.displayName} is not verified`);
-    availability = "verified";
-  }
-  return { provider: model.provider, model: model.id, availability };
+  const availability = model.availability === "verified" ? "verified" : "known";
+  return { assignment: { provider: model.provider, model: model.id, availability }, model };
 }
 
 export async function runInit(options: InitOptions): Promise<ProjectConfig> {
@@ -55,12 +58,27 @@ export async function runInit(options: InitOptions): Promise<ProjectConfig> {
   await options.io.providerHealth(await (options.inspectProviderHealth?.() ?? Promise.resolve({ providers: [] })));
   const catalog = options.catalog ?? await refreshCatalog();
   const assignments = {} as ProjectConfig["roles"];
-  for (const role of roles) assignments[role] = await selectRole(options, catalog, role, role === "architect" ? undefined : assignments.architect.provider);
+  const selectedModels = {} as Record<RoleId, CatalogModel>;
+  for (const role of roles) {
+    const selected = await selectRole(options, catalog, role, role === "architect" ? undefined : assignments.architect.provider);
+    assignments[role] = selected.assignment;
+    selectedModels[role] = selected.model;
+  }
   const profile = await options.io.selectProfile();
   if (profile === null) throw new Error("Setup cancelled");
-  const config = ProjectConfigSchema.parse({ schemaVersion: 1, profile, roles: assignments, requireCrossProviderAuditor: true, maxAuditRounds: 2, retention: "summary", allowFullCouncil: true });
-  await options.io.disclose(config);
-  if (!explicitlyApproved(await options.io.confirmSave(config))) throw new Error("Setup cancelled");
-  await saveProjectConfig(options.root, config);
-  return config;
+  ProjectConfigSchema.parse({ schemaVersion: 1, profile, roles: assignments, requireCrossProviderAuditor: true, maxAuditRounds: 2, retention: "summary", allowFullCouncil: true });
+  const verifiedRoles = { ...assignments };
+  for (const role of roles) {
+    const model = selectedModels[role];
+    if (model.availability === "known") {
+      if (!explicitlyApproved(await options.io.confirmProbe(choice(model, false))) || options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new Error(`${model.displayName} is not verified`);
+      verifiedRoles[role] = { ...verifiedRoles[role], availability: "verified" };
+    }
+  }
+  const canonical = ProjectConfigSchema.parse({ schemaVersion: 1, profile, roles: verifiedRoles, requireCrossProviderAuditor: true, maxAuditRounds: 2, retention: "summary", allowFullCouncil: true });
+  const confirmed = deepFreeze(ProjectConfigSchema.parse(canonical));
+  await options.io.disclose(confirmed);
+  if (!explicitlyApproved(await options.io.confirmSave(confirmed))) throw new Error("Setup cancelled");
+  await createProjectConfig(options.root, canonical);
+  return canonical;
 }

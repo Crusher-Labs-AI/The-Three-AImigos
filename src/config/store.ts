@@ -105,6 +105,9 @@ export function createConfigStore(config: ConfigStoreOptions = {}) {
 
 const defaultConfigStore = createConfigStore();
 
-export const loadProjectConfig = defaultConfigStore.loadProjectConfig;
-export const saveProjectConfig = defaultConfigStore.saveProjectConfig;
-export const saveMachineState = defaultConfigStore.saveMachineState;
+export const loadProjectConfig = (root: string): Promise<ProjectConfig> =>
+  defaultConfigStore.loadProjectConfig(root);
+export const saveProjectConfig = (root: string, config: ProjectConfig): Promise<void> =>
+  defaultConfigStore.saveProjectConfig(root, config);
+export const saveMachineState = (root: string, state: MachineState): Promise<void> =>
+  defaultConfigStore.saveMachineState(root, state);

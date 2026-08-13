@@ -5,8 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   ProjectConfigSchema,
-  type MachineState,
-  type ProjectConfig
+  type MachineState
 } from "../../src/config/schema.js";
 import { configDirectory, configPath, statePath } from "../../src/config/paths.js";
 import {
@@ -67,7 +66,7 @@ describe("project configuration", () => {
   it("writes project config atomically without secrets", async () => {
     const untrustedConfig = { ...validConfig, apiKey: "must-not-be-stored" };
 
-    await saveProjectConfig(root, untrustedConfig as ProjectConfig);
+    await saveProjectConfig(root, untrustedConfig);
 
     expect(await loadProjectConfig(root)).toEqual(validConfig);
     expect(await readFile(configPath(root), "utf8")).not.toMatch(/api.?key|token|cookie/i);
@@ -120,7 +119,12 @@ describe("project configuration", () => {
         return { exitCode: 0, stdout: "CONTOSO\\Ava" };
       }
 
-      await expect(readFile(arguments_[0]!, "utf8")).resolves.toBe("");
+      const [temporaryPath] = arguments_;
+      if (temporaryPath === undefined) {
+        throw new Error("Missing temporary file path");
+      }
+
+      await expect(readFile(temporaryPath, "utf8")).resolves.toBe("");
       return { exitCode: 0, stdout: "" };
     };
     const store = createConfigStore({ platform: "win32", runWindowsCommand });
@@ -148,7 +152,7 @@ describe("project configuration", () => {
     await saveProjectConfig(root, validConfig);
     const savedConfig = await readFile(configPath(root), "utf8");
     const commands: Array<{ command: string; arguments: readonly string[] }> = [];
-    const runWindowsCommand: WindowsCommandRunner = async (command, arguments_) => {
+    const runWindowsCommand: WindowsCommandRunner = (command, arguments_) => {
       commands.push({ command, arguments: arguments_ });
       const result = results.shift();
 
@@ -156,7 +160,7 @@ describe("project configuration", () => {
         throw new Error("Unexpected Windows command");
       }
 
-      return result;
+      return Promise.resolve(result);
     };
     const store = createConfigStore({ platform: "win32", runWindowsCommand });
 

@@ -48,14 +48,14 @@ const MachineProviderStateSchema = z.object({
   models: z.array(z.object({
     id: z.string().min(1),
     availability: z.enum(["verified", "known"]),
-    checkedAt: z.string().datetime()
+    checkedAt: z.iso.datetime()
   })).default([])
 });
 
 export const MachineStateSchema = z.object({
   schemaVersion: z.literal(1),
   providers: z.partialRecord(ProviderIdSchema, MachineProviderStateSchema),
-  lastDoctorRun: z.string().datetime().optional(),
+  lastDoctorRun: z.iso.datetime().optional(),
   compatibilityNotes: z.array(z.string()).default([])
 });
 

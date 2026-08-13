@@ -1,4 +1,4 @@
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { configPath } from "../../src/config/paths.js";
 import { loadProjectConfig } from "../../src/config/store.js";
 import { runInit } from "../../src/application/init.js";
 import type { ModelCatalog } from "../../src/catalog/types.js";
-import type { WizardIO, WizardModelChoice } from "../../src/ui/wizard.js";
+import { modelChoiceValue, type WizardIO, type WizardModelChoice } from "../../src/ui/wizard.js";
 
 const roots: string[] = [];
 const catalog = (): ModelCatalog => createModelCatalog([
@@ -38,7 +38,7 @@ afterEach(async () => Promise.all(roots.splice(0).map(root => rm(root, { recursi
 describe("initialization wizard", () => {
   it("shows recommended models first and all compatible models on request", async () => {
     const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
-    const io = scripted(["show-all", "claude-opus-4-8", "gpt-5.5", "gemini-3.5-flash", "standard", "confirm"]);
+    const io = scripted(["show-all", "anthropic\0claude-opus-4-8", "openai\0gpt-5.5", "google-gemini\0gemini-3.5-flash", "standard", "confirm"]);
     await runInit({ root, io, catalog: catalog() });
     expect(io.seen[0]?.[0]?.recommended).toBe(true);
     expect(io.seen[1]).toHaveLength(4);
@@ -48,7 +48,7 @@ describe("initialization wizard", () => {
 
   it("fails closed when a potentially billable probe is declined", async () => {
     const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
-    const io = scripted(["grok-4.3", "decline"]);
+    const io = scripted(["xai\0grok-4.3", "decline"]);
     const probe = vi.fn();
     await expect(runInit({ root, io, catalog: catalog(), probeAccess: probe })).rejects.toThrow(/not verified/i);
     expect(probe).not.toHaveBeenCalled();
@@ -56,10 +56,60 @@ describe("initialization wizard", () => {
   });
 
   it("leaves no config after cancellation or validation failure", async () => {
-    for (const selections of [[null], ["claude-opus-4-8", "claude-opus-4-8", "gemini-3.5-flash", "standard", "confirm"]] as const) {
+    for (const selections of [[null], ["anthropic\0claude-opus-4-8", "anthropic\0claude-opus-4-8", "google-gemini\0gemini-3.5-flash", "standard", "confirm"]] as const) {
       const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
       await expect(runInit({ root, io: scripted(selections), catalog: catalog() })).rejects.toThrow();
       await expect(access(configPath(root))).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  });
+
+  it("fails closed on hostile truthy consent and retains duplicate model provider identity", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
+    const source = catalog().models[0];
+    if (source === undefined) throw new Error("Missing test model");
+    const duplicate = createModelCatalog([...catalog().models, { ...source, provider: "xai", availability: "known" as const }]);
+    const io = scripted(["show-all", "xai\0claude-opus-4-8"]);
+    io.confirmProbe = vi.fn().mockResolvedValue("yes");
+    const probe = vi.fn();
+    await expect(runInit({ root, io, catalog: duplicate, probeAccess: probe })).rejects.toThrow(/not verified/i);
+    expect(probe).not.toHaveBeenCalled();
+    expect(modelChoiceValue({ provider: "xai", model: "same" })).not.toBe(modelChoiceValue({ provider: "openai", model: "same" }));
+  });
+
+  it("probes and saves the exact provider selected for a duplicate model id", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
+    const source = catalog().get("anthropic", "claude-opus-4-8");
+    if (source === undefined) throw new Error("Missing test model");
+    const duplicate = createModelCatalog([...catalog().models, { ...source, provider: "xai", availability: "known" as const }]);
+    const io = scripted(["show-all", "xai\0claude-opus-4-8", "probe", "openai\0gpt-5.5", "google-gemini\0gemini-3.5-flash", "standard", "confirm"]);
+    const probe = vi.fn().mockResolvedValue(true);
+    const saved = await runInit({ root, io, catalog: duplicate, probeAccess: probe });
+    expect(probe).toHaveBeenCalledWith(expect.objectContaining({ provider: "xai", id: "claude-opus-4-8" }));
+    expect(saved.roles.architect).toMatchObject({ provider: "xai", model: "claude-opus-4-8", availability: "verified" });
+  });
+
+  it("passes deterministic environment and health data to the wizard", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
+    const io = scripted([null]);
+    const environmentDetected = vi.fn().mockResolvedValue(undefined);
+    const providerHealth = vi.fn().mockResolvedValue(undefined);
+    io.environmentDetected = environmentDetected;
+    io.providerHealth = providerHealth;
+    const environment = { root, platform: "win32", nodeVersion: "v22.0.0" } as const;
+    const health = { providers: [{ provider: "openai", status: "healthy" }] } as const;
+    await expect(runInit({ root, io, catalog: catalog(), environment: () => environment, inspectProviderHealth: () => Promise.resolve(health) })).rejects.toThrow(/cancelled/i);
+    expect(environmentDetected).toHaveBeenCalledWith(environment);
+    expect(providerHealth).toHaveBeenCalledWith(health);
+  });
+
+  it("refuses valid or malformed existing configuration without mutation", async () => {
+    const valid = JSON.stringify({ schemaVersion: 1, profile: "standard", roles: { architect: { provider: "anthropic", model: "a", availability: "verified" }, auditor: { provider: "openai", model: "o", availability: "verified" }, visionary: { provider: "google-gemini", model: "g", availability: "verified" } }, requireCrossProviderAuditor: true, maxAuditRounds: 2, retention: "summary", allowFullCouncil: true });
+    for (const contents of [valid, '{not-json']) {
+      const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
+      await mkdir(join(root, ".three-aimigos"));
+      await writeFile(configPath(root), contents);
+      await expect(runInit({ root, io: scripted([null]), catalog: catalog() })).rejects.toThrow("Configuration already exists");
+      expect(await readFile(configPath(root), "utf8")).toBe(contents);
     }
   });
 });

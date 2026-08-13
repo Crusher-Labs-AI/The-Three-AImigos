@@ -135,7 +135,7 @@ function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly {
   }));
 }
 
-export function createDefaultCliServices(root: string = process.cwd(), access: ProviderAccessDependencies = {}): CliServices {
+export function createDefaultCliServices(root: string = process.cwd(), access: ProviderAccessDependencies = {}, writeOut: (value: string) => void = () => {}): CliServices {
   const accessSnapshot = snapshotProviderAccessDependencies(access);
   const registry = accessSnapshot.registry ?? createDefaultProviderRegistry();
   const context = accessSnapshot.context ?? { cwd: root, runProcess };
@@ -155,7 +155,14 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
     status: () => runStatus({ inspect: () => doctor() }),
     init: async () => { await runInit({
       root,
-      io: createPromptWizardIO(),
+      io: createPromptWizardIO(writeOut),
+      environment: () => ({ root, platform: process.platform, nodeVersion: process.version }),
+      inspectProviderHealth: async () => ({ providers: await Promise.all((["anthropic", "openai", "google-antigravity", "google-gemini", "xai"] as const).map(async provider => {
+        try {
+          const result = await registry.get(provider)?.detect({ cwd: root, runProcess });
+          return { provider, status: result === undefined ? "unavailable" : `${result.installed ? "installed" : "not installed"}, ${result.auth}` };
+        } catch { return { provider, status: "unavailable" }; }
+      })) }),
       probeAccess: async model => {
         const adapter = registry.get(model.provider);
         if (adapter === undefined) return false;
@@ -163,7 +170,12 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
         return accessResult.availability === "verified";
       }
     }); },
-    configure: async () => { await runConfigure({ root, io: createPromptWizardIO() }); },
+    configure: async () => { await runConfigure({ root, io: createPromptWizardIO(writeOut), probeAccess: async model => {
+      const adapter = registry.get(model.provider);
+      if (adapter === undefined) return false;
+      const result = await adapter.validateModel(model.id, { allowBillableProbe: true, context });
+      return result.availability === "verified";
+    } }); },
     refreshModels: options => refreshModels(options, { refresh: async ({ allowProbe }) => {
       if (!allowProbe) return { refreshed: (await refreshCatalog()).models.length, verified: 0, unavailable: 0 };
       const candidateSnapshots = snapshotCandidates(candidates);
@@ -247,6 +259,7 @@ export async function runCli(arguments_: readonly string[], options: CliOptions)
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  void runCli(process.argv.slice(2), { services: createDefaultCliServices(), writeOut: value => process.stdout.write(value), writeErr: value => process.stderr.write(value) })
+  const writeOut = (value: string): void => { process.stdout.write(value); };
+  void runCli(process.argv.slice(2), { services: createDefaultCliServices(process.cwd(), {}, writeOut), writeOut, writeErr: value => process.stderr.write(value) })
     .then(code => { process.exitCode = code; }, () => { process.exitCode = 2; });
 }

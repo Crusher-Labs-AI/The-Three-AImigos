@@ -1,0 +1,132 @@
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+const skillRoot = resolve("skills", "the-three-aimigos");
+const skillPath = resolve(skillRoot, "SKILL.md");
+const routingPath = resolve(skillRoot, "references", "routing-policy.md");
+const responsesPath = resolve(skillRoot, "references", "response-contracts.md");
+
+async function readPackage(): Promise<{
+  skill: string;
+  routing: string;
+  responses: string;
+  all: string;
+}> {
+  const [skill, routing, responses] = await Promise.all([
+    readFile(skillPath, "utf8"),
+    readFile(routingPath, "utf8"),
+    readFile(responsesPath, "utf8")
+  ]);
+  return { skill, routing, responses, all: [skill, routing, responses].join("\n") };
+}
+
+describe("Three AIMigos skill package", () => {
+  it("has valid discoverable frontmatter and no legacy branding", async () => {
+    const { skill, all } = await readPackage();
+
+    expect(skill).toMatch(
+      /^---\r?\nname: the-three-aimigos\r?\ndescription: Use when [^\r\n]+\r?\n---\r?\n/
+    );
+    expect(all).not.toMatch(/three[- ]brain|Lead Developer|Governor|Creative/i);
+  });
+
+  it("keeps the entrypoint concise with only one-level reference links", async () => {
+    const { skill } = await readPackage();
+    const links = [...skill.matchAll(/\]\(([^)]+\.md)\)/g)].map(match => match[1]);
+    const wordCount = skill.trim().split(/\s+/).length;
+
+    expect(wordCount).toBeLessThanOrEqual(450);
+    expect(links).toEqual([
+      "references/routing-policy.md",
+      "references/response-contracts.md"
+    ]);
+  });
+
+  it("delegates to the actual CLI without embedding provider mechanics", async () => {
+    const { skill, all } = await readPackage();
+    const commands = [
+      "three-aimigos install",
+      "three-aimigos init",
+      "three-aimigos configure",
+      "three-aimigos doctor",
+      "three-aimigos models refresh",
+      "three-aimigos start",
+      "three-aimigos status",
+      "three-aimigos uninstall"
+    ];
+
+    for (const command of commands) expect(all).toContain(command);
+    expect(skill).toContain(
+      "The CLI owns provider and model selection, process execution, retry limits, and audit loops."
+    );
+    expect(all).not.toMatch(/\b(?:claude|gpt|gemini|grok)-[a-z0-9.-]+\b/i);
+    expect(all).not.toMatch(/\b(?:[A-Z][A-Z0-9_]*_API_KEY|ACCESS_TOKEN)\b|Bearer\s+\S+|\bsk-[A-Za-z0-9]/);
+    expect(all).not.toMatch(/\bcodex\s+exec\b|\bclaude\s+--?\w+|\bgemini\s+--?\w+/i);
+  });
+
+  it("initializes an unconfigured project before work", async () => {
+    const { routing } = await readPackage();
+
+    expect(routing).toMatch(/unconfigured[\s\S]{0,240}`three-aimigos init`[\s\S]{0,240}before/i);
+  });
+
+  it("stops on inaccessible models without silent fallback", async () => {
+    const { routing } = await readPackage();
+
+    expect(routing).toMatch(/unavailable|inaccessible/i);
+    expect(routing).toMatch(/never silently (?:change|fall back|substitute)/i);
+    expect(routing).toMatch(/`three-aimigos doctor`/);
+    expect(routing).toMatch(/`three-aimigos models refresh`/);
+    expect(routing).toMatch(/`three-aimigos configure`/);
+  });
+
+  it("preserves cross-provider audit independence", async () => {
+    const { routing } = await readPackage();
+
+    expect(routing).toMatch(/Auditor[\s\S]{0,180}cross-provider[\s\S]{0,220}default/i);
+    expect(routing).toMatch(/reduced independence[\s\S]{0,180}(?:explicit|confirm|disclos)/i);
+  });
+
+  it("routes accessible media to the configured Visionary without false claims", async () => {
+    const { routing } = await readPackage();
+
+    expect(routing).toMatch(/media path/i);
+    expect(routing).toMatch(/`three-aimigos start[\s\S]{0,220}--path[\s\S]{0,120}--capability[\s\S]{0,120}--role visionary`/i);
+    expect(routing).toMatch(/never claim[\s\S]{0,120}(?:watched|accessed)[\s\S]{0,120}inaccessible media/i);
+  });
+
+  it("requires a read-only Auditor verdict for material or explicit review work", async () => {
+    const { skill, routing } = await readPackage();
+
+    expect(skill).toMatch(/Architect[\s\S]{0,100}(?:owns|implements)/i);
+    expect(skill).toMatch(/Auditor[\s\S]{0,120}read-only/i);
+    expect(skill).toMatch(/Visionary[\s\S]{0,160}never approves/i);
+    expect(routing).toMatch(/code|security|authentication|release/i);
+    expect(routing).toMatch(/explicit review/i);
+    expect(routing).toMatch(/`three-aimigos start[\s\S]{0,180}--material`/i);
+    expect(routing).toContain("`APPROVED`, `CHANGES_REQUIRED`, or `BLOCKED`");
+  });
+
+  it("obeys configured profiles and stops after bounded failures", async () => {
+    const { routing } = await readPackage();
+
+    expect(routing).toMatch(/Focused[\s\S]{0,180}Standard[\s\S]{0,180}Full Council/);
+    expect(routing).toMatch(/configured profile/i);
+    expect(routing).toMatch(/stop[\s\S]{0,160}(?:retry|correction|audit)[\s\S]{0,180}(?:limit|budget|exhaust)/i);
+    expect(routing).toMatch(/recovery action/i);
+  });
+
+  it("discloses broad context and presents normalized results without hiding disagreements", async () => {
+    const { routing, responses } = await readPackage();
+
+    expect(routing).toMatch(/before[\s\S]{0,180}(?:broad|whole-repository|Full Council)[\s\S]{0,220}provider[\s\S]{0,80}model/i);
+    expect(routing).toMatch(/expected (?:provider )?calls/i);
+    expect(routing).toMatch(/never (?:expose|store)[\s\S]{0,80}credentials/i);
+    for (const field of ["Provider/model context", "Result", "Assumptions", "Risks", "Evidence", "Next action"]) {
+      expect(responses).toContain(field);
+    }
+    expect(responses).toMatch(/disagreements[\s\S]{0,160}visible/i);
+  });
+});

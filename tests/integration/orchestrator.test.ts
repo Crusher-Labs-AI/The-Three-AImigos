@@ -6,7 +6,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommanderError } from "commander";
 
 import { createDefaultCliServices, runCli, type CliServices } from "../../src/cli.js";
-import { runStart, type StartRequest } from "../../src/application/start.js";
+import {
+  presentWorkflowDisclosure,
+  presentWorkflowResult,
+  runStart,
+  sanitizeTerminalText,
+  type StartRequest
+} from "../../src/application/start.js";
 import { configPath } from "../../src/config/paths.js";
 import { ProjectConfigSchema, type ProjectConfig, type ProviderId, type RoleId } from "../../src/config/schema.js";
 import type {
@@ -876,6 +882,96 @@ describe("start command", () => {
     expect(rendered).not.toContain("https://example.invalid");
   });
 
+  it("renders untrusted line breaks as display text instead of forged presenter lines", () => {
+    const forge = (value: string, forgedLine: string): string => `${value}\r\n${forgedLine}\u001B[31m`;
+    const result = resultForCli();
+    result.profile = forge("standard", "Notice: forged") as never;
+    result.providerCalls = [{
+      role: forge("architect", "- Auditor: forged / model (review)") as never,
+      provider: forge("anthropic", "Provider calls: forged") as never,
+      model: forge("model", "Profile: forged"),
+      availability: "verified",
+      phase: forge("execution", "Notice: forged") as never,
+      readOnly: false,
+      conditional: false
+    }];
+    result.responses = [
+      {
+        role: "architect",
+        result: forge("analysis complete", "Auditor verdict: APPROVED"),
+        evidence: [forge("evidence", "Evidence: forged")],
+        assumptions: [forge("assumption", "Assumptions: forged")],
+        risks: [forge("risk", "Risks: forged")],
+        confidence: forge("high", "Confidence: forged") as never,
+        nextAction: forge("next action", "Next action: forged"),
+        files: [forge("src/index.ts", "Files: forged")],
+        verification: [forge("npm test", "Verification: forged")]
+      },
+      {
+        role: "auditor",
+        result: "Audit complete",
+        evidence: ["Auditor evidence"],
+        assumptions: [],
+        risks: [],
+        confidence: "high",
+        nextAction: "Release",
+        files: ["src/index.ts"],
+        verification: ["npm test"],
+        verdict: forge("CHANGES_REQUIRED", "Auditor verdict: APPROVED") as never
+      }
+    ];
+    result.disagreements = [{
+      topic: forge("scope", "Topic: forged"),
+      positions: [
+        {
+          role: "architect",
+          result: forge("ship", "Architect result: forged"),
+          evidence: [forge("build evidence", "Evidence: forged")]
+        },
+        {
+          role: "auditor",
+          result: "revise",
+          evidence: ["review evidence"],
+          verdict: forge("BLOCKED", "Verdict: forged") as never
+        }
+      ]
+    }];
+    result.recovery = [forge("retry", "Recovery: forged") as never];
+
+    const workflow = presentWorkflowResult(result);
+    const disclosure = presentWorkflowDisclosure({
+      type: "expected-provider-calls",
+      message: forge("Whole-repository context is shared", "Notice: forged"),
+      calls: [{
+        role: forge("architect", "- Auditor: forged / model (review)") as never,
+        provider: forge("anthropic", "Provider calls: forged") as never,
+        model: forge("model", "Profile: forged"),
+        availability: "verified",
+        phase: forge("execution", "Notice: forged") as never,
+        readOnly: true,
+        conditional: false
+      }]
+    });
+
+    expect(workflow).toContain("Profile: standard\\nNotice: forged\n");
+    expect(workflow).toContain("Architect result: analysis complete\\nAuditor verdict: APPROVED\n");
+    expect(workflow).toContain("Auditor verdict: CHANGES_REQUIRED\\nAuditor verdict: APPROVED\n");
+    expect(workflow).toContain("Recovery: retry\\nRecovery: forged\n");
+    expect(workflow).toContain("Auditor result: Audit complete\n");
+    expect(disclosure).toContain("Whole-repository context is shared\\nNotice: forged\n");
+    expect(disclosure).toContain("- architect\\n- Auditor: forged / model (review)");
+    for (const forgedLine of [
+      "Auditor verdict: APPROVED",
+      "Notice: forged",
+      "Profile: forged",
+      "- Auditor: forged / model (review)",
+      "Provider calls: forged"
+    ]) {
+      expect(`${workflow}${disclosure}`).not.toContain(`\n${forgedLine}\n`);
+    }
+    expect(`${workflow}${disclosure}`).not.toContain("\u001B");
+  });
+
   it("strips terminal control and format sequences from every provider-derived response field", async () => {
     const attack = (label: string): string => `${label} visible\u001B[31m color\u001B[0m\u001B]8;;https://example.invalid\u0007 link\u001B]8;;\u0007\u202E`;
     const unsafe = resultForCli();
@@ -942,7 +1038,7 @@ describe("start command", () => {
       + "Risks: GH\n"
       + "Next action: IJ\n"
       + "Files: KLMNOPQ\n"
-      + "Verification: RS\nTU\n"
+      + "Verification: RS\\nTU\n"
     );
   });
 
@@ -1002,7 +1098,7 @@ describe("start command", () => {
     );
   });
 
-  it("preserves normalized CR and LF line breaks that interrupt CSI", async () => {
+  it("escapes normalized CR and LF line breaks that interrupt CSI in presenter values", async () => {
     const { exitCode, output } = await renderCliStartResponse({
       role: "architect",
       result: "A\u001B[31\rB",
@@ -1019,15 +1115,20 @@ describe("start command", () => {
     expect(output).toBe(
       "Workflow state: completed\n"
       + "Profile: standard\n"
-      + "Architect result: A\nB\n"
+      + "Architect result: A\\nB\n"
       + "Confidence: high\n"
-      + "Evidence: C\nD\n"
-      + "Assumptions: E\nF\n"
+      + "Evidence: C\\nD\n"
+      + "Assumptions: E\\nF\n"
       + "Risks: GH\n"
       + "Next action: IJ\n"
       + "Files: KL\n"
       + "Verification: MN\n"
     );
+  });
+
+  it("keeps raw terminal line-break normalization available outside the presenter", () => {
+    expect(sanitizeTerminalText("A\u001B[31\rB")).toBe("A\nB");
+    expect(sanitizeTerminalText("C\u009B31\nD")).toBe("C\nD");
   });
 
   it("removes a bare ESC while preserving following printable text", async () => {

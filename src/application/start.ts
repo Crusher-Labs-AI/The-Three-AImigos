@@ -191,23 +191,24 @@ export function sanitizeTerminalText(value: string): string {
   return sanitized.replace(/\p{Cf}/gu, "");
 }
 
-function sanitizeAndRedactText(value: string): string {
-  return redactSensitiveText(sanitizeTerminalText(value));
+function prepareDisplayValue(value: string): string {
+  return redactSensitiveText(sanitizeTerminalText(value)).replace(/\r\n?|\n/g, "\\n");
 }
 
 function presentResponseText(value: string): string {
-  return sanitizeAndRedactText(value) || "Unavailable";
+  return prepareDisplayValue(value) || "Unavailable";
 }
 
 function presentResponseList(values: readonly string[], separator = "; "): string {
-  const rendered = values.map(sanitizeAndRedactText).filter(value => value !== "").join(separator);
+  const rendered = values.map(prepareDisplayValue).filter(value => value !== "").join(separator);
   return rendered || "None provided";
 }
 
-function presentRole(role: "architect" | "auditor" | "visionary"): string {
+function presentRole(role: string): string {
   if (role === "architect") return presentResponseText("Architect");
   if (role === "auditor") return presentResponseText("Auditor");
-  return presentResponseText("Visionary");
+  if (role === "visionary") return presentResponseText("Visionary");
+  return presentResponseText(role);
 }
 
 export function presentWorkflowDisclosure(disclosure: WorkflowDisclosure): string {

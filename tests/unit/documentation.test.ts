@@ -45,6 +45,24 @@ describe("public documentation", () => {
     for (const signature of signatures) expect(all).toContain(signature);
   });
 
+  it("does not present path-only starts as executable provider workflows", async () => {
+    const workflowDocPaths = ["README.md", "docs/usage.md", "docs/troubleshooting.md"] as const;
+    const workflowDocs = await Promise.all(workflowDocPaths.map(async path => ({
+      path,
+      content: await readFile(path, "utf8")
+    })));
+
+    for (const { path, content } of workflowDocs) {
+      expect(content, path).toMatch(/`?--whole-repository`? is currently required for executable provider workflows/i);
+      expect(content, path).toMatch(/path-only starts fail closed before provider calls/i);
+
+      const powershellExamples = content.match(/```powershell\s*\n[\s\S]*?```/g) ?? [];
+      for (const example of powershellExamples) {
+        expect(example, path).not.toMatch(/three-aimigos start[^\r\n]*--path/i);
+      }
+    }
+  });
+
   it("distinguishes future npm, repository, CLI-host, and host-native installation routes", async () => {
     const { all } = await readPublicDocs();
     for (const value of [

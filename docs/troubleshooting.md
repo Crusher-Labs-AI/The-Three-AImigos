@@ -65,16 +65,17 @@ A failed probe remains unavailable. There is no silent fallback. Run `three-aimi
 
 Gemini CLI and Google Antigravity are separate backends. Run `three-aimigos configure` and select the intended backend, then run `three-aimigos doctor`. The alternate backend may be reported for recovery information, but it is not substituted automatically.
 
-## Start reports an invalid path or permission denied
+## Start reports a path scope limitation or permission denied
 
-A start requires either a permitted path or explicit repository scope:
+`--whole-repository` is currently required for executable provider workflows. The CLI keeps `--path <path>` in its future-compatible interface, but path-only starts fail closed before provider calls because configured provider command surfaces cannot enforce a narrow manifest.
+
+An executable request must explicitly disclose repository scope:
 
 ```powershell
-three-aimigos start "Inspect the parser" --path src/parser.ts
 three-aimigos start "Inspect the project" --whole-repository
 ```
 
-Use paths inside the current project. Links, traversal, inaccessible files, or a whole-repository request without the flag are rejected. Do not broaden scope merely to bypass a path error.
+This is a current limitation, not a reason to broaden a request that should remain narrow. Do not add `--whole-repository` merely to bypass a path error. Links, traversal, inaccessible files, or a whole-repository request without the flag are also rejected.
 
 ## Media could not be analyzed
 

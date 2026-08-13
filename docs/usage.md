@@ -1,6 +1,6 @@
 # Usage
 
-Run Three AIMigos from the project root. Initialize once with `three-aimigos init`, inspect the effective state with `three-aimigos status`, and then start bounded work.
+Run Three AIMigos from the project root. Initialize once with `three-aimigos init`, inspect the effective state with `three-aimigos status`, and then start an executable provider workflow with explicit repository scope.
 
 ## CLI reference
 
@@ -45,13 +45,7 @@ Removes unchanged files owned by the installation receipt. It preserves project 
 
 ## Start a workflow
 
-Every start needs a non-empty objective and either one or more permitted paths or explicit whole-repository permission.
-
-Narrow example:
-
-```powershell
-three-aimigos start "Review the parser change" --path src/parser.ts --path tests/parser.test.ts --acceptance "Malformed input is rejected" --material
-```
+`--whole-repository` is currently required for executable provider workflows. The CLI signature retains `--path <path>` as a future-compatible interface, but path-only starts fail closed before provider calls: configured provider command surfaces cannot enforce a narrow manifest. This limitation does not make broader context appropriate for a request that should remain narrow.
 
 Whole-repository example:
 
@@ -59,7 +53,7 @@ Whole-repository example:
 three-aimigos start "Implement the approved release fix" --whole-repository --acceptance "npm run verify passes" --material
 ```
 
-`--acceptance`, `--path`, and `--capability` are repeatable. Valid capability needs are `research`, `multimodal`, `long-context`, and `alternatives`. A media path must be accessible and included in permitted context; Three AIMigos does not claim to watch inaccessible media.
+`--acceptance`, `--path`, and `--capability` are repeatable in the CLI interface. Valid capability needs are `research`, `multimodal`, `long-context`, and `alternatives`. A media path must be accessible and included in permitted context; Three AIMigos does not claim to watch inaccessible media.
 
 Use `--role architect`, `--role auditor`, or `--role visionary` only when the configured profile is Focused. Standard and Full Council own their role selection, so do not pass `--role` with those profiles.
 
@@ -73,9 +67,9 @@ See [Roles and profiles](roles.md) for permissions and verdict rules.
 
 ## Context disclosure
 
-`--path` is the preferred boundary for focused work. Paths must resolve inside the project and links cannot be used to escape the permitted scope. `--whole-repository` is an explicit permission, not a default.
+For executable starts, `--whole-repository` is explicit permission, not a default. Path-only starts fail closed before provider calls until configured provider command surfaces can enforce a narrow manifest.
 
-Before provider work, the CLI presents context disclosure notices for whole-repository access and expected provider calls. It also discloses structured coordination handoffs. The expected-call list identifies role, provider, model, phase, availability, and whether the call is conditional.
+Before provider work, the CLI presents visible context disclosure notices for whole-repository access and expected provider calls. It also discloses structured coordination handoffs. The expected-call list identifies role, provider, model, phase, availability, and whether the call is conditional.
 
 ## Results and limits
 

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -13,6 +13,7 @@ import {
   loadProjectConfig,
   saveMachineState,
   saveProjectConfig,
+  type ProjectConfigLockAcquirer,
   type WindowsCommandRunner
 } from "../../src/config/store.js";
 
@@ -127,21 +128,30 @@ describe("project configuration", () => {
     await expect(readdir(configDirectory(root))).resolves.toEqual(["config.json"]);
   });
 
-  it("recovers a verified stale lock owned by a dead local process", async () => {
-    await mkdir(configDirectory(root), { recursive: true });
-    await writeFile(join(configDirectory(root), ".config.lock"), JSON.stringify({
-      version: 1,
-      pid: 43210,
-      hostname: "test-host",
-      createdAt: 1_000,
-      nonce: "stale-owner"
-    }));
+  it("publishes lock ownership atomically as a directory without partial metadata", async () => {
+    let observed = false;
     const store = createConfigStore({
-      now: () => 20_000,
-      hostname: "test-host",
-      lockStaleMs: 5_000,
-      isProcessAlive: () => false
+      beforeProjectConfigCommit: async () => {
+        const lockPath = `${configPath(root)}.lock`;
+        expect((await stat(lockPath)).isDirectory()).toBe(true);
+        await expect(readdir(lockPath)).resolves.toEqual([]);
+        observed = true;
+      }
     });
+
+    await store.saveProjectConfig(root, validConfig);
+
+    expect(observed).toBe(true);
+    await expect(readdir(configDirectory(root))).resolves.toEqual(["config.json"]);
+  });
+
+  it("recovers a stale lease through proper-lockfile", async () => {
+    await mkdir(configDirectory(root), { recursive: true });
+    const lockPath = `${configPath(root)}.lock`;
+    await mkdir(lockPath);
+    const stale = new Date(Date.now() - 10_000);
+    await utimes(lockPath, stale, stale);
+    const store = createConfigStore({ lockStaleMs: 2_000 });
 
     await store.saveProjectConfig(root, validConfig);
 
@@ -149,24 +159,87 @@ describe("project configuration", () => {
     await expect(readdir(configDirectory(root))).resolves.toEqual(["config.json"]);
   });
 
-  it.each([
-    ["live", { version: 1, pid: 43210, hostname: "test-host", createdAt: 1_000, nonce: "owner" }, true],
-    ["fresh", { version: 1, pid: 43210, hostname: "test-host", createdAt: 19_000, nonce: "owner" }, false],
-    ["malformed", { nope: true }, false]
-  ])("does not reap a %s lock", async (_kind, metadata, processAlive) => {
-    await mkdir(configDirectory(root), { recursive: true });
-    const lockPath = join(configDirectory(root), ".config.lock");
-    const original = JSON.stringify(metadata);
-    await writeFile(lockPath, original);
+  it("does not delete a replacement lock owner during delayed release", async () => {
+    const replacementMarker = "new-owner";
     const store = createConfigStore({
-      now: () => 20_000,
-      hostname: "test-host",
-      lockStaleMs: 5_000,
-      isProcessAlive: () => processAlive
+      beforeProjectConfigCommit: async () => {
+        const lockPath = `${configPath(root)}.lock`;
+        await rm(lockPath, { recursive: true });
+        await mkdir(lockPath);
+        await writeFile(join(lockPath, replacementMarker), "owned");
+      }
     });
 
     await expect(store.saveProjectConfig(root, validConfig)).rejects.toThrow("Configuration conflict");
-    await expect(readFile(lockPath, "utf8")).resolves.toBe(original);
+    await expect(readFile(join(`${configPath(root)}.lock`, replacementMarker), "utf8")).resolves.toBe("owned");
+  });
+
+  it("keeps the canonical config valid when update fails immediately before replacement", async () => {
+    await saveProjectConfig(root, validConfig);
+    const store = createConfigStore({
+      beforeAtomicProjectConfigReplace: (operation) => operation === "update"
+        ? Promise.reject(new Error("simulated crash"))
+        : Promise.resolve()
+    });
+
+    await expect(store.updateProjectConfigIfUnchanged(
+      root,
+      validConfig,
+      { ...validConfig, profile: "focused" }
+    )).rejects.toThrow("simulated crash");
+
+    await expect(store.loadProjectConfig(root)).resolves.toEqual(validConfig);
+    await expect(readdir(configDirectory(root))).resolves.toEqual(["config.json"]);
+  });
+
+  it("detects replacement identity from a coherent open-handle snapshot", async () => {
+    await saveProjectConfig(root, validConfig);
+    const displaced = `${configPath(root)}.displaced`;
+    const competing = { ...validConfig, profile: "full-council" as const };
+    const store = createConfigStore({
+      beforeProjectConfigCommit: async (operation) => {
+        if (operation === "update") {
+          await rename(configPath(root), displaced);
+          await writeFile(configPath(root), `${JSON.stringify(competing, null, 2)}\n`);
+        }
+      }
+    });
+
+    await expect(store.updateProjectConfigIfUnchanged(
+      root,
+      validConfig,
+      { ...validConfig, profile: "focused" }
+    )).rejects.toThrow("Configuration conflict");
+    await expect(store.loadProjectConfig(root)).resolves.toEqual(competing);
+    await expect(readFile(displaced, "utf8")).resolves.toContain("standard");
+  });
+
+  it("routes create, save, and update through the injected project lock", async () => {
+    const acquired: string[] = [];
+    const acquireProjectConfigLock: ProjectConfigLockAcquirer = (path) => {
+      acquired.push(path);
+      return Promise.resolve({ assertOwned: () => Promise.resolve(), release: () => Promise.resolve() });
+    };
+    const store = createConfigStore({ acquireProjectConfigLock });
+    const createRoot = join(root, "create");
+    const saveRoot = join(root, "save");
+    const updateRoot = join(root, "update");
+    await mkdir(configDirectory(updateRoot), { recursive: true });
+    await writeFile(configPath(updateRoot), `${JSON.stringify(validConfig, null, 2)}\n`);
+
+    await store.createProjectConfig(createRoot, validConfig);
+    await store.saveProjectConfig(saveRoot, validConfig);
+    await store.updateProjectConfigIfUnchanged(
+      updateRoot,
+      validConfig,
+      { ...validConfig, profile: "focused" }
+    );
+
+    expect(acquired).toEqual([
+      configPath(createRoot),
+      configPath(saveRoot),
+      configPath(updateRoot)
+    ]);
   });
 
   it("refuses a future project config schema version", async () => {

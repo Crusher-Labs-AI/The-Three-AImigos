@@ -1,6 +1,7 @@
 import { execa } from "execa";
-import { link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { hostname as systemHostname } from "node:os";
+import { lock as lockFile } from "proper-lockfile";
+import { link, mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -24,13 +25,19 @@ export type WindowsCommandRunner = (
 
 type ProjectConfigOperation = "create" | "save" | "update";
 
+export interface ProjectConfigLock {
+  assertOwned(): Promise<void>;
+  release(): Promise<void>;
+}
+
+export type ProjectConfigLockAcquirer = (path: string) => Promise<ProjectConfigLock>;
+
 export interface ConfigStoreOptions {
   platform?: NodeJS.Platform;
   runWindowsCommand?: WindowsCommandRunner;
   beforeProjectConfigCommit?: (operation: ProjectConfigOperation) => Promise<void>;
-  now?: () => number;
-  hostname?: string;
-  isProcessAlive?: (pid: number) => boolean;
+  beforeAtomicProjectConfigReplace?: (operation: "save" | "update") => Promise<void>;
+  acquireProjectConfigLock?: ProjectConfigLockAcquirer;
   lockStaleMs?: number;
 }
 
@@ -38,18 +45,13 @@ interface StoreOptions {
   platform: NodeJS.Platform;
   runWindowsCommand: WindowsCommandRunner;
   beforeProjectConfigCommit: (operation: ProjectConfigOperation) => Promise<void>;
-  now: () => number;
-  hostname: string;
-  isProcessAlive: (pid: number) => boolean;
-  lockStaleMs: number;
+  beforeAtomicProjectConfigReplace: (operation: "save" | "update") => Promise<void>;
+  acquireProjectConfigLock: ProjectConfigLockAcquirer;
 }
 
-interface LockMetadata {
-  version: 1;
-  pid: number;
-  hostname: string;
-  createdAt: number;
-  nonce: string;
+interface ConfigSnapshot {
+  config: ProjectConfig;
+  identity: Stats;
 }
 
 const CONFLICT = "Configuration conflict";
@@ -59,17 +61,76 @@ const defaultWindowsCommandRunner: WindowsCommandRunner = async (command, argume
   return { exitCode: result.exitCode ?? -1, stdout: result.stdout };
 };
 
-function defaultProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return !(typeof error === "object" && error !== null && "code" in error && error.code === "ESRCH");
-  }
-}
-
 function isCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;
+}
+
+function conflict(cause?: unknown): Error {
+  return cause === undefined ? new Error(CONFLICT) : new Error(CONFLICT, { cause });
+}
+
+function sameIdentity(left: Stats, right: Stats): boolean {
+  return left.dev === right.dev
+    && left.ino === right.ino
+    && left.birthtimeMs === right.birthtimeMs
+    && left.size === right.size
+    && left.mtimeMs === right.mtimeMs
+    && left.ctimeMs === right.ctimeMs;
+}
+
+function sameFileObject(left: Stats, right: Stats): boolean {
+  return left.dev === right.dev
+    && left.ino === right.ino
+    && left.birthtimeMs === right.birthtimeMs;
+}
+
+function createProperLockAcquirer(stale: number): ProjectConfigLockAcquirer {
+  return async (path) => {
+    let compromised: Error | undefined;
+    let releaseLibraryLock: (() => Promise<void>) | undefined;
+    let lockIdentity: Stats;
+    const lockPath = `${path}.lock`;
+
+    try {
+      releaseLibraryLock = await lockFile(path, {
+        realpath: false,
+        stale,
+        update: Math.max(1_000, Math.floor(stale / 3)),
+        retries: { retries: 2, factor: 1, minTimeout: 25, maxTimeout: 25 },
+        onCompromised: (error) => { compromised = error; }
+      });
+      lockIdentity = await stat(lockPath);
+    } catch (error) {
+      if (releaseLibraryLock !== undefined) await releaseLibraryLock().catch(() => undefined);
+      throw conflict(error);
+    }
+
+    const assertOwned = async (): Promise<void> => {
+      if (compromised !== undefined) throw conflict(compromised);
+      try {
+        if (!sameFileObject(lockIdentity, await stat(lockPath))) throw conflict();
+      } catch (error) {
+        throw error instanceof Error && error.message === CONFLICT ? error : conflict(error);
+      }
+    };
+
+    return {
+      assertOwned,
+      async release(): Promise<void> {
+        try {
+          await assertOwned();
+        } catch {
+          // proper-lockfile's lease monitor will mark the replaced lock compromised.
+          return;
+        }
+        try {
+          await releaseLibraryLock();
+        } catch (error) {
+          throw conflict(error);
+        }
+      }
+    };
+  };
 }
 
 async function protectWindowsTemporaryFile(
@@ -118,131 +179,56 @@ async function prepareTemporaryFile(
   }
 }
 
+async function readConfigSnapshot(path: string): Promise<ConfigSnapshot> {
+  const handle = await open(path, "r");
+  try {
+    const before = await handle.stat();
+    const contents = await handle.readFile({ encoding: "utf8" });
+    const after = await handle.stat();
+    if (!sameIdentity(before, after)) throw conflict();
+    return { config: ProjectConfigSchema.parse(JSON.parse(contents)), identity: after };
+  } catch (error) {
+    throw error instanceof Error && error.message === CONFLICT ? error : conflict(error);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function replacePrepared(temporaryPath: string, path: string): Promise<void> {
+  await rename(temporaryPath, path);
+}
+
 async function replaceAtomically(path: string, value: unknown, options: StoreOptions): Promise<void> {
   const temporaryPath = await prepareTemporaryFile(path, value, options);
   try {
-    await rename(temporaryPath, path);
+    await replacePrepared(temporaryPath, path);
   } finally {
     await rm(temporaryPath, { force: true });
   }
 }
 
-function parseLock(value: string): LockMetadata | undefined {
+async function publishNoClobber(temporaryPath: string, path: string): Promise<void> {
   try {
-    const parsed: unknown = JSON.parse(value);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
-    const record = parsed as Record<string, unknown>;
-    if (Object.keys(record).sort().join(",") !== "createdAt,hostname,nonce,pid,version") return undefined;
-    if (record.version !== 1 || !Number.isSafeInteger(record.pid) || (record.pid as number) <= 0) return undefined;
-    if (typeof record.hostname !== "string" || record.hostname.length === 0) return undefined;
-    if (typeof record.createdAt !== "number" || !Number.isFinite(record.createdAt)) return undefined;
-    if (typeof record.nonce !== "string" || record.nonce.length === 0) return undefined;
-    return record as unknown as LockMetadata;
-  } catch {
-    return undefined;
-  }
-}
-
-function sameLock(left: LockMetadata, right: LockMetadata): boolean {
-  return left.pid === right.pid && left.hostname === right.hostname
-    && left.createdAt === right.createdAt && left.nonce === right.nonce;
-}
-
-function isVerifiedStale(metadata: LockMetadata, options: StoreOptions): boolean {
-  return metadata.hostname === options.hostname
-    && options.now() - metadata.createdAt > options.lockStaleMs
-    && !options.isProcessAlive(metadata.pid);
-}
-
-async function restoreQuarantinedLock(quarantinePath: string, lockPath: string): Promise<void> {
-  try {
-    await link(quarantinePath, lockPath);
-    await rm(quarantinePath, { force: true });
+    await link(temporaryPath, path);
   } catch (error) {
-    if (!isCode(error, "EEXIST")) throw error;
+    if (isCode(error, "EEXIST")) throw conflict(error);
+    throw error;
   }
 }
 
-async function recoverStaleLock(lockPath: string, observed: LockMetadata, options: StoreOptions): Promise<void> {
-  const quarantinePath = `${lockPath}.${randomUUID()}.stale`;
+async function withConfigLock<T>(
+  root: string,
+  options: StoreOptions,
+  action: (lock: ProjectConfigLock) => Promise<T>
+): Promise<T> {
+  const path = configPath(root);
+  await mkdir(dirname(path), { recursive: true });
+  const lock = await options.acquireProjectConfigLock(path);
   try {
-    await rename(lockPath, quarantinePath);
-  } catch (error) {
-    throw new Error(CONFLICT, { cause: error });
-  }
-  try {
-    const quarantined = parseLock(await readFile(quarantinePath, "utf8"));
-    if (quarantined === undefined || !sameLock(quarantined, observed) || !isVerifiedStale(quarantined, options)) {
-      await restoreQuarantinedLock(quarantinePath, lockPath);
-      throw new Error(CONFLICT);
-    }
-    await rm(quarantinePath, { force: true });
-  } catch (error) {
-    if (!isCode(error, "ENOENT")) throw error;
-    throw new Error(CONFLICT, { cause: error });
-  }
-}
-
-async function acquireConfigLock(root: string, options: StoreOptions): Promise<{ path: string; metadata: LockMetadata }> {
-  const lockPath = join(dirname(configPath(root)), ".config.lock");
-  await mkdir(dirname(lockPath), { recursive: true });
-  const metadata: LockMetadata = {
-    version: 1,
-    pid: process.pid,
-    hostname: options.hostname,
-    createdAt: options.now(),
-    nonce: randomUUID()
-  };
-  const create = async (): Promise<void> => {
-    await writeFile(lockPath, JSON.stringify(metadata), { encoding: "utf8", mode: 0o600, flag: "wx" });
-  };
-  try {
-    await create();
-  } catch (error) {
-    if (!isCode(error, "EEXIST")) throw new Error(CONFLICT, { cause: error });
-    let observed: LockMetadata | undefined;
-    try {
-      observed = parseLock(await readFile(lockPath, "utf8"));
-    } catch (readError) {
-      throw new Error(CONFLICT, { cause: readError });
-    }
-    if (observed === undefined || !isVerifiedStale(observed, options)) throw new Error(CONFLICT, { cause: error });
-    await recoverStaleLock(lockPath, observed, options);
-    try {
-      await create();
-    } catch (retryError) {
-      throw new Error(CONFLICT, { cause: retryError });
-    }
-  }
-  return { path: lockPath, metadata };
-}
-
-async function releaseConfigLock(lock: { path: string; metadata: LockMetadata }): Promise<void> {
-  const quarantinePath = `${lock.path}.${randomUUID()}.release`;
-  try {
-    await rename(lock.path, quarantinePath);
-  } catch (error) {
-    if (isCode(error, "ENOENT")) return;
-    return;
-  }
-  try {
-    const moved = parseLock(await readFile(quarantinePath, "utf8"));
-    if (moved !== undefined && sameLock(moved, lock.metadata)) {
-      await rm(quarantinePath, { force: true });
-    } else {
-      await restoreQuarantinedLock(quarantinePath, lock.path);
-    }
-  } catch {
-    await restoreQuarantinedLock(quarantinePath, lock.path).catch(() => undefined);
-  }
-}
-
-async function withConfigLock<T>(root: string, options: StoreOptions, action: () => Promise<T>): Promise<T> {
-  const lock = await acquireConfigLock(root, options);
-  try {
-    return await action();
+    await lock.assertOwned();
+    return await action(lock);
   } finally {
-    await releaseConfigLock(lock);
+    await lock.release();
   }
 }
 
@@ -250,49 +236,47 @@ function sameConfig(left: ProjectConfig, right: ProjectConfig): boolean {
   return JSON.stringify(ProjectConfigSchema.parse(left)) === JSON.stringify(ProjectConfigSchema.parse(right));
 }
 
-function sameIdentity(left: Awaited<ReturnType<typeof stat>>, right: Awaited<ReturnType<typeof stat>>): boolean {
-  return left.dev === right.dev && left.ino === right.ino && left.size === right.size
-    && left.mtimeMs === right.mtimeMs;
-}
-
-async function publishNoClobber(temporaryPath: string, path: string): Promise<void> {
-  try {
-    await link(temporaryPath, path);
-  } catch (error) {
-    if (isCode(error, "EEXIST")) throw new Error(CONFLICT, { cause: error });
-    throw error;
-  }
-}
-
 export function createConfigStore(config: ConfigStoreOptions = {}) {
   const options: StoreOptions = {
     platform: config.platform ?? process.platform,
     runWindowsCommand: config.runWindowsCommand ?? defaultWindowsCommandRunner,
     beforeProjectConfigCommit: config.beforeProjectConfigCommit ?? (() => Promise.resolve()),
-    now: config.now ?? Date.now,
-    hostname: config.hostname ?? systemHostname(),
-    isProcessAlive: config.isProcessAlive ?? defaultProcessAlive,
-    lockStaleMs: config.lockStaleMs ?? 30_000
+    beforeAtomicProjectConfigReplace: config.beforeAtomicProjectConfigReplace ?? (() => Promise.resolve()),
+    acquireProjectConfigLock: config.acquireProjectConfigLock
+      ?? createProperLockAcquirer(config.lockStaleMs ?? 30_000)
   };
 
   return {
     async loadProjectConfig(root: string): Promise<ProjectConfig> {
-      return ProjectConfigSchema.parse(JSON.parse(await readFile(configPath(root), "utf8")));
+      return ProjectConfigSchema.parse(JSON.parse(await open(configPath(root), "r").then(async (handle) => {
+        try { return await handle.readFile({ encoding: "utf8" }); }
+        finally { await handle.close(); }
+      })));
     },
     async saveProjectConfig(root: string, projectConfig: ProjectConfig): Promise<void> {
       const parsed = ProjectConfigSchema.parse(projectConfig);
-      await withConfigLock(root, options, async () => {
-        await options.beforeProjectConfigCommit("save");
-        await replaceAtomically(configPath(root), parsed, options);
+      await withConfigLock(root, options, async (lock) => {
+        const path = configPath(root);
+        const temporaryPath = await prepareTemporaryFile(path, parsed, options);
+        try {
+          await options.beforeProjectConfigCommit("save");
+          await lock.assertOwned();
+          await options.beforeAtomicProjectConfigReplace("save");
+          await lock.assertOwned();
+          await replacePrepared(temporaryPath, path);
+        } finally {
+          await rm(temporaryPath, { force: true });
+        }
       });
     },
     async createProjectConfig(root: string, projectConfig: ProjectConfig): Promise<void> {
       const parsed = ProjectConfigSchema.parse(projectConfig);
-      await withConfigLock(root, options, async () => {
+      await withConfigLock(root, options, async (lock) => {
         const path = configPath(root);
         const temporaryPath = await prepareTemporaryFile(path, parsed, options);
         try {
           await options.beforeProjectConfigCommit("create");
+          await lock.assertOwned();
           await publishNoClobber(temporaryPath, path);
         } finally {
           await rm(temporaryPath, { force: true });
@@ -302,39 +286,24 @@ export function createConfigStore(config: ConfigStoreOptions = {}) {
     async updateProjectConfigIfUnchanged(root: string, expected: ProjectConfig, projectConfig: ProjectConfig): Promise<void> {
       const parsedExpected = ProjectConfigSchema.parse(expected);
       const parsedNext = ProjectConfigSchema.parse(projectConfig);
-      await withConfigLock(root, options, async () => {
+      await withConfigLock(root, options, async (lock) => {
         const path = configPath(root);
-        let current: ProjectConfig;
-        let identity: Awaited<ReturnType<typeof stat>>;
-        try {
-          current = ProjectConfigSchema.parse(JSON.parse(await readFile(path, "utf8")));
-          identity = await stat(path);
-        } catch (error) {
-          throw new Error(CONFLICT, { cause: error });
+        const initial = await readConfigSnapshot(path);
+        if (!sameConfig(initial.config, parsedExpected)) {
+          throw new Error("Configuration changed; reload and try again");
         }
-        if (!sameConfig(current, parsedExpected)) throw new Error("Configuration changed; reload and try again");
+
         const temporaryPath = await prepareTemporaryFile(path, parsedNext, options);
-        const previousPath = `${path}.${randomUUID()}.previous`;
         try {
           await options.beforeProjectConfigCommit("update");
-          if (!sameIdentity(identity, await stat(path))) throw new Error(CONFLICT);
-          await rename(path, previousPath);
-          if (!sameIdentity(identity, await stat(previousPath))) {
-            await restoreQuarantinedLock(previousPath, path);
-            await rm(previousPath, { force: true });
-            throw new Error(CONFLICT);
+          await lock.assertOwned();
+          await options.beforeAtomicProjectConfigReplace("update");
+          await lock.assertOwned();
+          const current = await readConfigSnapshot(path);
+          if (!sameIdentity(initial.identity, current.identity) || !sameConfig(current.config, parsedExpected)) {
+            throw conflict();
           }
-          try {
-            await publishNoClobber(temporaryPath, path);
-          } catch (error) {
-            await restoreQuarantinedLock(previousPath, path);
-            await rm(previousPath, { force: true });
-            throw error;
-          }
-          await rm(previousPath, { force: true });
-        } catch (error) {
-          if (isCode(error, "ENOENT")) throw new Error(CONFLICT, { cause: error });
-          throw error;
+          await replacePrepared(temporaryPath, path);
         } finally {
           await rm(temporaryPath, { force: true });
         }

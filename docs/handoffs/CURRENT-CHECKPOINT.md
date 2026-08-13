@@ -6,16 +6,16 @@ Updated: 2026-08-13
 
 - Repository: `https://github.com/iambigd60/The-Three-AImigos`
 - Branch: `codex/three-aimigos-v1`
-- Completed through: Task 11, Privacy-Preserving Run Records
-- Next task: Task 12, Installer and Uninstaller
+- Completed through: Task 12, Installer and Uninstaller
+- Next task: Task 13, Agent Skill Baseline, Implementation, and Forward Tests
 - Implementation plan: `docs/superpowers/plans/2026-08-12-the-three-aimigos-v1.md`
 - Design specification: `docs/superpowers/specs/2026-08-12-the-three-aimigos-design.md`
 
-Task 11 added privacy-preserving run records: default runs retain only allowlisted metadata, full records require a run-bound pre-run confirmation, and recorder failures cannot change workflow execution. The task passed a focused final review after the correction-failure and schema-invariant regressions were addressed.
+Task 12 added a cross-host installer and uninstaller that installs the complete shared-skill directory, writes root-bound SHA-256 ownership receipts, honors documented host-home overrides, preserves modified files, and fails closed on link, identity, and transaction inconsistencies. Interrupted updates recover through a journal; destructive cleanup is intentionally conservative where Node cannot provide fd-relative rename semantics. The task passed three repair rounds and final scoped review.
 
 ## Verified State
 
-- Full verification: 307 of 307 tests passed
+- Full verification: 337 of 337 tests passed
 - Type checking, linting, and production build passed
 - Production dependency audit: 0 known vulnerabilities
 - No live-provider or billable acceptance calls have been run
@@ -41,7 +41,7 @@ npm ci
 npm run verify
 ```
 
-Then open Task 12 in the implementation plan and begin with its failing isolated-home install and uninstall tests.
+Then open Task 13 in the implementation plan. Start from the original reference and attached redesign brief, record the six baseline scenarios before creating the canonical shared skill, then add static package tests and forward scenarios.
 
 ## Local-Only Evidence
 

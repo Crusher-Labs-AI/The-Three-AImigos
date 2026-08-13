@@ -1,0 +1,93 @@
+import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
+import type {
+  ModelAccess,
+  ProviderAdapter,
+  ProviderAuthentication,
+  ProviderContext,
+  ProviderInvocation,
+  ProviderInvocationResult,
+  ProviderProcessRunner,
+  ProviderStatus
+} from "./types.js";
+
+const detectionTimeoutMs = 5_000;
+
+function versionFrom(value: string): string | undefined {
+  return value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
+}
+
+function anthropicAuth(value: string): ProviderAuthentication {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed && typeof parsed === "object") {
+      const record = parsed as Record<string, unknown>;
+      if (record.loggedIn === true || record.authenticated === true) return "authenticated";
+      if (record.loggedIn === false || record.authenticated === false) return "unauthenticated";
+    }
+  } catch {
+    // Some CLI versions expose a short human-readable status.
+  }
+  if (/\b(logged in|authenticated)\b/i.test(value)) return "authenticated";
+  if (/\b(not logged in|unauthenticated)\b/i.test(value)) return "unauthenticated";
+  return "unknown";
+}
+
+function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderInvocationResult["state"] | undefined {
+  if (result.canceled) return "canceled";
+  if (result.timedOut) return "timed-out";
+  if (result.exitCode !== 0) return "failed";
+  return undefined;
+}
+
+export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
+  async function detect(context: ProviderContext): Promise<ProviderStatus> {
+    const versionResult = await context.runProcess({ command: "claude", args: ["--version"], cwd: context.cwd, timeoutMs: detectionTimeoutMs, ...(context.environment === undefined ? {} : { env: context.environment }) });
+    if (versionResult.exitCode !== 0 || versionResult.timedOut || versionResult.canceled) {
+      return { provider: "anthropic", installed: false, auth: "unknown", recovery: ["install-provider"] };
+    }
+    const authResult = await context.runProcess({ command: "claude", args: ["auth", "status"], cwd: context.cwd, timeoutMs: detectionTimeoutMs, ...(context.environment === undefined ? {} : { env: context.environment }) });
+    const auth = authResult.exitCode === 0 ? anthropicAuth(authResult.stdout) : "unauthenticated";
+    const version = versionFrom(versionResult.stdout);
+    return {
+      provider: "anthropic",
+      installed: true,
+      auth,
+      ...(version === undefined ? {} : { version }),
+      recovery: auth === "authenticated" ? [] : ["authenticate"]
+    };
+  }
+
+  return {
+    id: "anthropic",
+    displayName: "Anthropic",
+    detect,
+    discoverModels() { return Promise.resolve([]); },
+    async validateModel(modelId: string, options): Promise<ModelAccess> {
+      if (modelId.trim() === "") return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+      const status = await detect(options.context);
+      if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
+      if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: ["authenticate"] };
+      return { modelId, availability: "known", recovery: [] };
+    },
+    async invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
+      const base = { provider: "anthropic" as const, role: request.role, modelId: request.modelId };
+      if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
+      const args = ["--print", "--model", request.modelId, "--output-format", "json"];
+      if (request.role === "auditor") args.push("--permission-mode", "plan", "--tools", "");
+      const result = await invokeProcess({ command: "claude", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
+      const state = processState(result);
+      if (state !== undefined) return { ...base, state, recovery: ["retry"] };
+      try {
+        const parsed: unknown = JSON.parse(result.stdout);
+        const output = parsed && typeof parsed === "object" && typeof (parsed as Record<string, unknown>).result === "string"
+          ? (parsed as { result: string }).result : undefined;
+        if (output === undefined) throw new Error("missing result");
+        return { ...base, state: "completed", output, recovery: [] };
+      } catch {
+        return { ...base, state: "malformed-response", recovery: ["retry"] };
+      }
+    }
+  };
+}
+
+export const anthropicAdapter = createAnthropicAdapter();

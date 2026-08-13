@@ -1,0 +1,84 @@
+import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
+import type {
+  ModelAccess,
+  ProviderAdapter,
+  ProviderAuthentication,
+  ProviderContext,
+  ProviderInvocation,
+  ProviderInvocationResult,
+  ProviderProcessRunner,
+  ProviderStatus
+} from "./types.js";
+
+const detectionTimeoutMs = 5_000;
+const versionFrom = (value: string): string | undefined => value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
+
+function openAIAuth(value: string): ProviderAuthentication {
+  if (/\b(not logged in|unauthenticated)\b/i.test(value)) return "unauthenticated";
+  if (/\b(logged in|authenticated)\b/i.test(value)) return "authenticated";
+  return "unknown";
+}
+
+function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderInvocationResult["state"] | undefined {
+  if (result.canceled) return "canceled";
+  if (result.timedOut) return "timed-out";
+  if (result.exitCode !== 0) return "failed";
+  return undefined;
+}
+
+function codexOutput(stdout: string): string | undefined {
+  let output: string | undefined;
+  for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
+    const parsed: unknown = JSON.parse(line);
+    if (!parsed || typeof parsed !== "object") continue;
+    const item = (parsed as Record<string, unknown>).item;
+    if (item && typeof item === "object" && (item as Record<string, unknown>).type === "agent_message" && typeof (item as Record<string, unknown>).text === "string") {
+      output = (item as { text: string }).text;
+    }
+  }
+  return output;
+}
+
+export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
+  async function detect(context: ProviderContext): Promise<ProviderStatus> {
+    const versionResult = await context.runProcess({ command: "codex", args: ["--version"], cwd: context.cwd, timeoutMs: detectionTimeoutMs, ...(context.environment === undefined ? {} : { env: context.environment }) });
+    if (versionResult.exitCode !== 0 || versionResult.timedOut || versionResult.canceled) {
+      return { provider: "openai", installed: false, auth: "unknown", recovery: ["install-provider"] };
+    }
+    const authResult = await context.runProcess({ command: "codex", args: ["login", "status"], cwd: context.cwd, timeoutMs: detectionTimeoutMs, ...(context.environment === undefined ? {} : { env: context.environment }) });
+    const auth = authResult.exitCode === 0 ? openAIAuth(authResult.stdout) : "unauthenticated";
+    const version = versionFrom(versionResult.stdout);
+    return { provider: "openai", installed: true, auth, ...(version === undefined ? {} : { version }), recovery: auth === "authenticated" ? [] : ["authenticate"] };
+  }
+
+  return {
+    id: "openai",
+    displayName: "OpenAI",
+    detect,
+    discoverModels() { return Promise.resolve([]); },
+    async validateModel(modelId: string, options): Promise<ModelAccess> {
+      if (modelId.trim() === "") return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+      const status = await detect(options.context);
+      if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
+      if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: ["authenticate"] };
+      return { modelId, availability: "known", recovery: [] };
+    },
+    async invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
+      const base = { provider: "openai" as const, role: request.role, modelId: request.modelId };
+      if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
+      const sandbox = request.role === "auditor" ? "read-only" : "workspace-write";
+      const result = await invokeProcess({ command: "codex", args: ["exec", "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
+      const state = processState(result);
+      if (state !== undefined) return { ...base, state, recovery: ["retry"] };
+      try {
+        const output = codexOutput(result.stdout);
+        if (output === undefined) throw new Error("missing agent message");
+        return { ...base, state: "completed", output, recovery: [] };
+      } catch {
+        return { ...base, state: "malformed-response", recovery: ["retry"] };
+      }
+    }
+  };
+}
+
+export const openAIAdapter = createOpenAIAdapter();

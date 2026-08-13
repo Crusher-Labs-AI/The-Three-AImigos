@@ -9,11 +9,10 @@ const invocationState = (result: Awaited<ReturnType<ProviderProcessRunner>>): Pr
 export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
   async function detect(context: ProviderContext): Promise<ProviderStatus> {
     const version = await context.runProcess({ command: "gemini", args: ["--version"], ...requestOptions(context) });
-    if (version.exitCode !== 0 || version.timedOut || version.canceled) return { provider: "google-gemini", installed: false, auth: "unknown", health: "unavailable", recovery: ["install-provider"] };
-    const auth = await context.runProcess({ command: "gemini", args: ["auth", "status"], ...requestOptions(context) });
-    const authenticated = auth.exitCode === 0 && !auth.timedOut && !auth.canceled && !/not\s+(?:logged|authenticated)|unauthenticated/i.test(auth.stdout);
+    if (version.timedOut || version.canceled) return { provider: "google-gemini", installed: false, auth: "unknown", health: "unavailable", recovery: ["retry"] };
+    if (version.exitCode !== 0) return { provider: "google-gemini", installed: false, auth: "unknown", health: "unavailable", recovery: ["install-provider"] };
     const parsedVersion = versionFrom(version.stdout);
-    return { provider: "google-gemini", installed: true, auth: authenticated ? "authenticated" : "unauthenticated", health: authenticated ? "healthy" : "unavailable", ...(parsedVersion === undefined ? {} : { version: parsedVersion }), recovery: authenticated ? [] : ["authenticate"] };
+    return { provider: "google-gemini", installed: true, auth: "unknown", health: "unavailable", ...(parsedVersion === undefined ? {} : { version: parsedVersion }), recovery: ["authenticate"] };
   }
   return {
     id: "google-gemini", displayName: "Google Gemini", detect,
@@ -22,9 +21,10 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
     async invoke(request) {
       const base = { provider: "google-gemini" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed" as const, recovery: ["choose-model"] as const };
-      const result = await invokeProcess({ command: "gemini", args: ["--model", request.modelId, "--output-format", "json"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
+      const args = ["--prompt", "", "--model", request.modelId, "--output-format", "json", ...(request.readOnly ? ["--approval-mode", "plan"] : [])];
+      const result = await invokeProcess({ command: "gemini", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = invocationState(result); if (state !== undefined) return { ...base, state, recovery: ["retry"] };
-      try { const parsed: unknown = JSON.parse(result.stdout); const output = parsed && typeof parsed === "object" && typeof (parsed as Record<string, unknown>).response === "string" ? (parsed as { response: string }).response : undefined; if (!output?.trim()) throw new Error(); return { ...base, state: "completed" as const, output, recovery: [] }; } catch { return { ...base, state: "malformed-response" as const, recovery: ["retry"] }; }
+      try { const parsed: unknown = JSON.parse(result.stdout); const record = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined; const output = typeof record?.response === "string" ? record.response : undefined; if (record === undefined || "error" in record || !output?.trim()) throw new Error(); return { ...base, state: "completed" as const, output, recovery: [] }; } catch { return { ...base, state: "malformed-response" as const, recovery: ["retry"] }; }
     }
   };
 }

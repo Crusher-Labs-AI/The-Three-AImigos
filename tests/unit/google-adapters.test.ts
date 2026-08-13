@@ -19,8 +19,24 @@ describe("Google adapters", () => {
     const controller = new AbortController();
     const adapter = createGoogleGeminiAdapter(h.run);
     const result = await adapter.invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true, environment: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
-    expect(h.requests[0]).toEqual({ command: "gemini", args: ["--model", "gemini-explicit", "--output-format", "json"], cwd: "C:/repo", input: "think", timeoutMs: 99, env: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
+    expect(h.requests[0]).toEqual({ command: "gemini", args: ["--prompt", "", "--model", "gemini-explicit", "--output-format", "json", "--approval-mode", "plan"], cwd: "C:/repo", input: "think", timeoutMs: 99, env: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
     expect(result).toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it("detects installed Gemini without making a billable auth probe", async () => {
+    const h = harness([ok("gemini 0.51.0")]);
+    await expect(createGoogleGeminiAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run, environment: { GEMINI_HOME: "C:/isolated" } })).resolves.toEqual({ provider: "google-gemini", installed: true, auth: "unknown", health: "unavailable", version: "0.51.0", recovery: ["authenticate"] });
+    expect(h.requests).toEqual([{ command: "gemini", args: ["--version"], cwd: "C:/repo", timeoutMs: 5000, env: { GEMINI_HOME: "C:/isolated" } }]);
+  });
+
+  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("prescribes retry when Gemini detection is interrupted", async processResult => {
+    const h = harness([processResult]);
+    await expect(createGoogleGeminiAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run })).resolves.toMatchObject({ auth: "unknown", health: "unavailable", recovery: ["retry"] });
+  });
+
+  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("prescribes retry when Antigravity detection is interrupted", async processResult => {
+    const h = harness([processResult]);
+    await expect(createGoogleAntigravityAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run })).resolves.toMatchObject({ auth: "unknown", health: "unavailable", recovery: ["retry"] });
   });
 
   it("fails closed for Antigravity invocation when help has no confirmed surface", async () => {
@@ -39,6 +55,33 @@ describe("Google adapters", () => {
     expect(result.health).toBe("unavailable");
     expect(result.recovery).toContain("reconfigure-google-backend");
     expect(gemini.requests).toEqual([]);
+  });
+
+  it("never substitutes Antigravity for configured Gemini", async () => {
+    const gemini = harness([ok("gemini 0.51.0")]);
+    const agy = harness([ok("agy 1.2.3")]);
+    const registry = createProviderRegistry([createGoogleAntigravityAdapter(agy.run), createGoogleGeminiAdapter(gemini.run)]);
+    await detectConfiguredGoogleBackend("google-gemini", { cwd: "C:/repo", runProcess: gemini.run }, registry);
+    expect(agy.requests).toEqual([]);
+  });
+
+  it("rejects blank Gemini models without running a process", async () => {
+    const h = harness([]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "  ", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true })).resolves.toMatchObject({ state: "failed", recovery: ["choose-model"] });
+    expect(h.requests).toEqual([]);
+  });
+
+  it.each([
+    [{ ...ok(), timedOut: true }, "timed-out"],
+    [{ ...ok(), canceled: true }, "canceled"]
+  ] as const)("normalizes interrupted Antigravity help as retryable", async (processResult, state) => {
+    const h = harness([processResult]);
+    await expect(createGoogleAntigravityAdapter(h.run).invoke({ role: "visionary", modelId: "agy-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true })).resolves.toMatchObject({ state, recovery: ["retry"] });
+  });
+
+  it("rejects Gemini error envelopes even when they contain a response", async () => {
+    const h = harness([ok('{"response":"partial","error":{"message":"denied"}}')]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false })).resolves.toMatchObject({ state: "malformed-response", recovery: ["retry"] });
   });
 
   it.each([

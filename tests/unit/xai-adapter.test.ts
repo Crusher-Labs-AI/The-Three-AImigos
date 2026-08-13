@@ -19,11 +19,43 @@ describe("xAI adapter and default registry", () => {
     expect(healthy).toBe(true);
   });
 
-  it("lists models only through grok models and marks aliases", async () => {
-    const h = harness([ok('{"models":[{"id":"grok-4","name":"Grok 4"},{"id":"latest","alias":true}]}')]);
+  it("lists models only after help confirms the models subcommand and marks aliases", async () => {
+    const h = harness([ok("Commands:\n  models  List models"), ok('{"models":[{"id":"grok-4","name":"Grok 4"},{"id":"latest","alias":true}]}')]);
     const models = await createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run });
-    expect(h.requests[0]?.args).toEqual(["models"]);
+    expect(h.requests.map(request => request.args)).toEqual([["--help"], ["models"]]);
     expect(models).toEqual(expect.arrayContaining([expect.objectContaining({ id: "latest", capabilities: ["alias"] })]));
+  });
+
+  it("does not run grok models when help does not expose it", async () => {
+    const h = harness([ok("Usage: grok [prompt]")]);
+    await expect(createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run })).resolves.toEqual([]);
+    expect(h.requests.map(request => request.args)).toEqual([["--help"]]);
+  });
+
+  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("does not continue model discovery when help is interrupted", async processResult => {
+    const h = harness([processResult]);
+    await expect(createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run })).resolves.toEqual([]);
+    expect(h.requests).toHaveLength(1);
+  });
+
+  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("prescribes retry when xAI detection is interrupted", async processResult => {
+    const h = harness([processResult]);
+    await expect(createXAIAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run })).resolves.toMatchObject({ auth: "unknown", recovery: ["retry"] });
+  });
+
+  it("rejects blank xAI models before any process call", async () => {
+    const h = harness([]);
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: " ", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false })).resolves.toMatchObject({ state: "failed", recovery: ["choose-model"] });
+    expect(h.requests).toEqual([]);
+  });
+
+  it.each([
+    [{ ...ok(), timedOut: true }, "timed-out"],
+    [{ ...ok(), canceled: true }, "canceled"]
+  ] as const)("normalizes interrupted xAI help as retryable", async (processResult, state) => {
+    const h = harness([processResult]);
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false })).resolves.toMatchObject({ state, recovery: ["retry"] });
+    expect(h.requests).toHaveLength(1);
   });
 
   it("fails closed unless installed help exposes explicit model invocation", async () => {
@@ -33,9 +65,16 @@ describe("xAI adapter and default registry", () => {
     expect(result).toMatchObject({ state: "unsupported-command-surface", recovery: ["continue-without-role"] });
   });
 
-  it("uses the explicit model surface only when help confirms every required flag", async () => {
-    const h = harness([ok("Usage: grok --model <id> --output-format json"), ok('{"response":"answer"}')]);
+  it("fails closed for read-only xAI even when mutable invocation flags exist", async () => {
+    const h = harness([ok("Usage: grok --model <id> --output-format json")]);
     const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+    expect(h.requests).toHaveLength(1);
+    expect(result).toMatchObject({ state: "unsupported-command-surface" });
+  });
+
+  it("uses the explicit model surface for mutable requests only when help confirms every required flag", async () => {
+    const h = harness([ok("Usage: grok --model <id> --output-format json"), ok('{"response":"answer"}')]);
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false });
     expect(h.requests.map(request => request.args)).toEqual([["--help"], ["--model", "grok-explicit", "--output-format", "json"]]);
     expect(h.requests[1]?.input).toBe("think");
     expect(result).toMatchObject({ state: "completed", output: "answer" });

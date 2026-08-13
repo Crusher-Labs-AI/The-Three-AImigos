@@ -7,7 +7,7 @@ Updated: 2026-08-13
 - Repository: `https://github.com/iambigd60/The-Three-AImigos`
 - Branch: `codex/three-aimigos-v1`
 - Completed through: Task 14, Codex, Claude, and Gemini Plugin Packaging
-- Next task: Task 15, Complete Public Documentation
+- Active task: Task 15 remediation after release-facing documentation review
 - Implementation plan: `docs/superpowers/plans/2026-08-12-the-three-aimigos-v1.md`
 - Design specification: `docs/superpowers/specs/2026-08-12-the-three-aimigos-design.md`
 
@@ -17,9 +17,11 @@ Task 13 added the canonical `skills/the-three-aimigos/` package, routing and res
 
 Task 14 packaged that exact canonical skill for Codex, Claude Code, and Gemini CLI. All three manifests share the package identity and expose no MCP server, app, hook, agent, credential, setting, or command component. The contract tests now enumerate automatic skill discovery so a future second `SKILL.md` fails verification instead of silently reaching all three hosts. Local Codex validation plus Claude strict and Gemini extension validators all pass.
 
+Task 15 created the public documentation set and contract tests, then a release-facing review found implementation/doc mismatches. Do not mark Task 15 complete or publish from this checkpoint. Required remediation: make default `init` establish verified usable assignments without a live test dependency; show expected provider/model/cost calls before any profile dispatch or narrow the UI claim; make `models refresh --allow-probe` persist verified discovery or document it as transient; correct Antigravity and Visionary authority claims; add host activation/verification instructions; fix npm-artifact README navigation; and keep every guide aligned with the current fail-closed whole-repository execution limitation. `992712b` already corrected the first scope contradiction in README, usage, troubleshooting, and docs tests.
+
 ## Verified State
 
-- Full verification: 363 of 363 tests passed
+- Latest full verification: 371 of 371 tests passed
 - Type checking, linting, and production build passed
 - Production dependency audit: 0 known vulnerabilities
 - No live-provider or billable acceptance calls have been run
@@ -45,7 +47,7 @@ npm ci
 npm run verify
 ```
 
-Then open Task 15 in the implementation plan. Write the complete installation, usage, role, model, security, troubleshooting, contribution, and release documentation, then validate it against the real CLI help and package contents.
+Resume Task 15 by addressing the recorded release-review findings before another docs review. Start with default initialization and pre-dispatch disclosure because the current quick start cannot be honestly called operational until those are fixed. Then rerun documentation, package, host-validator, and full verification gates.
 
 ## Local-Only Evidence
 

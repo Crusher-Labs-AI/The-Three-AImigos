@@ -52,6 +52,16 @@ describe("Anthropic adapter", () => {
       .resolves.toEqual({ modelId: "definitely-not-a-model", availability: "unavailable", recovery });
   });
 
+  it.each([
+    "Logged in",
+    '{"loggedIn":true,"email":"must-not-leak@example.com"}'
+  ])("does not trust positive Anthropic auth on a nonzero exit", async stdout => {
+    const h = harness([ok("1.0.0"), { ...ok(stdout), exitCode: 9 }]);
+    const status = await h.adapter.detect({ cwd: "C:/repo", runProcess: h.run });
+    expect(status).toMatchObject({ installed: true, auth: "unknown", recovery: ["retry"] });
+    expect(JSON.stringify(status)).not.toMatch(/example\.com/);
+  });
+
   it("uses the exact tool-free Auditor arguments and forwards prompt, timeout, and cancellation", async () => {
     const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"result":"normalized answer","email":"must-not-leak@example.com"}')]);
     const controller = new AbortController();

@@ -51,11 +51,11 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       return { provider: "anthropic", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), recovery: ["retry"] };
     }
     const parsedAuth = anthropicAuth(authResult.stdout);
-    const auth = parsedAuth;
     const version = versionFrom(versionResult.stdout);
-    if (auth === "unknown" && authResult.exitCode !== 0) {
-      return { provider: "anthropic", installed: true, auth, ...(version === undefined ? {} : { version }), recovery: ["retry"] };
+    if (authResult.exitCode !== 0 && parsedAuth !== "unauthenticated") {
+      return { provider: "anthropic", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), recovery: ["retry"] };
     }
+    const auth = parsedAuth;
     return {
       provider: "anthropic",
       installed: true,

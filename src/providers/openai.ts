@@ -28,6 +28,7 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
 
 function codexOutput(stdout: string): { state: "completed"; output: string } | { state: "failed" | "malformed-response" } {
   let output: string | undefined;
+  let messageCount = 0;
   let turnCompleted = false;
   let turnFailed = false;
   let invalidOrder = false;
@@ -35,6 +36,9 @@ function codexOutput(stdout: string): { state: "completed"; output: string } | {
     const parsed: unknown = JSON.parse(line);
     if (!parsed || typeof parsed !== "object") continue;
     const event = parsed as Record<string, unknown>;
+    if (turnCompleted || turnFailed) invalidOrder = true;
+    const unsafeType = (value: unknown): boolean => typeof value === "string" && /(error|fail|rerout|fallback|model[-_. ]?(?:switch|change))/i.test(value);
+    if (unsafeType(event.type)) turnFailed = true;
     if (event.type === "turn.completed") {
       if (turnCompleted || turnFailed) invalidOrder = true;
       turnCompleted = true;
@@ -44,17 +48,19 @@ function codexOutput(stdout: string): { state: "completed"; output: string } | {
       turnFailed = true;
     }
     const item = event.item;
-    if (item && typeof item === "object" && (item as Record<string, unknown>).type === "error") turnFailed = true;
+    if (item && typeof item === "object" && unsafeType((item as Record<string, unknown>).type)) turnFailed = true;
     if (event.type === "item.completed" && item && typeof item === "object") {
       const itemRecord = item as Record<string, unknown>;
       if (itemRecord.type === "agent_message" && typeof itemRecord.text === "string") {
         if (turnCompleted || turnFailed) invalidOrder = true;
+        messageCount += 1;
+        if (messageCount > 1) invalidOrder = true;
         output = itemRecord.text;
       }
     }
   }
   if (turnFailed) return { state: "failed" };
-  if (invalidOrder || !turnCompleted || output === undefined || output.trim() === "") return { state: "malformed-response" };
+  if (invalidOrder || !turnCompleted || messageCount !== 1 || output === undefined || output.trim() === "") return { state: "malformed-response" };
   return { state: "completed", output };
 }
 
@@ -69,11 +75,12 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       const version = versionFrom(versionResult.stdout);
       return { provider: "openai", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), recovery: ["retry"] };
     }
-    const auth = openAIAuth(authResult.stdout);
+    const parsedAuth = openAIAuth(authResult.stdout);
     const version = versionFrom(versionResult.stdout);
-    if (auth === "unknown" && authResult.exitCode !== 0) {
-      return { provider: "openai", installed: true, auth, ...(version === undefined ? {} : { version }), recovery: ["retry"] };
+    if (authResult.exitCode !== 0 && parsedAuth !== "unauthenticated") {
+      return { provider: "openai", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), recovery: ["retry"] };
     }
+    const auth = parsedAuth;
     return { provider: "openai", installed: true, auth, ...(version === undefined ? {} : { version }), recovery: auth === "authenticated" ? [] : ["authenticate"] };
   }
 

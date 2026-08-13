@@ -402,6 +402,7 @@ Commit: `git commit -m "feat: secure provider process execution"`.
 
 **Interfaces:**
 - Produces the contract every provider adapter must satisfy.
+- Produces an injectable provider registry that later adapter tasks populate.
 
 - [ ] **Step 1: Write a failing adapter contract test**
 
@@ -441,7 +442,7 @@ export interface ProviderInvocation {
 
 - [ ] **Step 3: Implement the registry**
 
-`createProviderRegistry()` returns all required adapters plus xAI, while `requiredProviderGroups()` treats the two Google backends as one required Google choice.
+`createProviderRegistry(adapters: readonly ProviderAdapter[])` indexes supplied adapters by ID and rejects duplicates, while `requiredProviderGroups()` treats the two Google backends as one required Google choice. Task 6 adds the complete default registry after all concrete adapters exist.
 
 - [ ] **Step 4: Run and commit**
 
@@ -500,10 +501,12 @@ Commit: `git commit -m "feat: add Anthropic and OpenAI adapters"`.
 - Create: `src/providers/xai.ts`
 - Create: `tests/unit/google-adapters.test.ts`
 - Create: `tests/unit/xai-adapter.test.ts`
+- Modify: `src/providers/registry.ts`
 
 **Interfaces:**
 - Google is healthy when one explicitly selected backend is installed and authenticated.
 - xAI absence reports `optional-unavailable` and never blocks initialization.
+- `createDefaultProviderRegistry()` returns Anthropic, OpenAI, both Google backends, and optional xAI after every concrete adapter exists.
 
 - [ ] **Step 1: Write failing backend-selection tests**
 

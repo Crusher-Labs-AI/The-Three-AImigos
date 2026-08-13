@@ -10,6 +10,9 @@ export const ProviderIdSchema = z.enum([
 
 export const RoleIdSchema = z.enum(["architect", "auditor", "visionary"]);
 
+export type ProviderId = z.infer<typeof ProviderIdSchema>;
+export type RoleId = z.infer<typeof RoleIdSchema>;
+
 export const RoleAssignmentSchema = z.object({
   provider: ProviderIdSchema,
   model: z.string().min(1),

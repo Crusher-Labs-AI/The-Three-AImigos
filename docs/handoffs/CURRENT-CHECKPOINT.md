@@ -25,8 +25,7 @@ Task 10 was paused before implementation began. No partial Task 10 changes need 
 
 - Use the Subagent-Driven Development workflow in the implementation plan.
 - Implement one task at a time with behavior-first tests and a fresh independent review.
-- Give every delegated task or review a hard five-minute response window.
-- If an agent does not respond within five minutes, close it, record the timeout, and restart or move on.
+- Keep delegated tasks and reviews observable through completion; there is no automatic five-minute cutoff.
 - Do not run Task 17 live-provider acceptance tests without explicit user approval.
 - Do not merge this feature branch into `main` until all gates pass and the user explicitly approves the merge.
 

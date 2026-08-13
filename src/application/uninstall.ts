@@ -38,6 +38,7 @@ export interface UninstallDependencies {
   afterDestinationPublish?: InstallDependencies["afterDestinationPublish"] | undefined;
   beforeReceiptPublish?: InstallDependencies["beforeReceiptPublish"] | undefined;
   beforeProjectConfigCapture?: (() => Promise<void>) | undefined;
+  beforeProjectConfigRename?: ((target: { recoveryDirectory: string }) => Promise<void>) | undefined;
 }
 
 export interface UninstallResult {
@@ -56,6 +57,10 @@ interface ProjectConfigTarget {
   directoryStats: Stats;
   path: string;
   fileStats: Stats;
+}
+interface ProjectRecoveryTarget {
+  directory: string;
+  directoryStats: Stats;
 }
 type FileState = { state: "missing" } | { state: "not-regular" } | { state: "regular"; content: Buffer };
 
@@ -135,8 +140,8 @@ async function assertProjectTargetCurrent(target: ProjectConfigTarget): Promise<
   }
 }
 
-async function ensureProjectRecoveryDirectory(root: string): Promise<string> {
-  const directory = projectRecoveryDirectory(root);
+async function projectRecoveryTarget(target: ProjectConfigTarget): Promise<ProjectRecoveryTarget> {
+  const directory = projectRecoveryDirectory(target.root);
   try {
     const state = await lstat(directory);
     if (state.isSymbolicLink() || !state.isDirectory()) throw new Error("Refusing linked project recovery path");
@@ -146,22 +151,36 @@ async function ensureProjectRecoveryDirectory(root: string): Promise<string> {
     const state = await lstat(directory);
     if (state.isSymbolicLink() || !state.isDirectory()) throw new Error("Refusing linked project recovery path", { cause: error });
   }
-  return directory;
+  const directoryStats = await lstat(directory);
+  if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) throw new Error("Refusing linked project recovery path");
+  return { directory, directoryStats };
+}
+
+async function assertProjectRecoveryCurrent(target: ProjectConfigTarget, recovery: ProjectRecoveryTarget): Promise<void> {
+  const rootStats = await lstat(target.root);
+  const directoryStats = await lstat(recovery.directory);
+  if (rootStats.isSymbolicLink() || !sameObject(target.rootStats, rootStats)) throw new Error("Project recovery path changed during removal; retained safely");
+  if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) throw new Error("Refusing linked project recovery path");
+  if (!sameObject(recovery.directoryStats, directoryStats)) throw new Error("Project recovery path changed during removal; retained safely");
 }
 
 async function removeProjectConfig(target: ProjectConfigTarget, dependencies: UninstallDependencies): Promise<string> {
   await dependencies.beforeProjectConfigCapture?.();
-  // Node has no fd-relative rename. This is a revalidated identity window, not a destructive unlink: any mismatch fails and leaves the capture for recovery.
+  // Node has no fd-relative rename. This is a revalidated identity window, not a destructive unlink: any mismatch fails before capture.
   await assertProjectTargetCurrent(target);
-  const recoveryDirectory = await ensureProjectRecoveryDirectory(target.root);
-  const recoveryPath = join(recoveryDirectory, `config.${randomUUID()}.recovery`);
+  const recovery = await projectRecoveryTarget(target);
+  const recoveryPath = join(recovery.directory, `config.${randomUUID()}.recovery`);
+  await dependencies.beforeProjectConfigRename?.({ recoveryDirectory: recovery.directory });
   await assertProjectTargetCurrent(target);
+  await assertProjectRecoveryCurrent(target, recovery);
   await rename(target.path, recoveryPath);
   const rootStats = await lstat(target.root);
   const directoryStats = await lstat(target.directory);
+  const recoveryStats = await lstat(recovery.directory);
   const recovered = await lstat(recoveryPath);
   if (rootStats.isSymbolicLink() || directoryStats.isSymbolicLink() || !sameObject(target.rootStats, rootStats)
-    || !sameObject(target.directoryStats, directoryStats) || recovered.isSymbolicLink() || !recovered.isFile()) {
+    || !sameObject(target.directoryStats, directoryStats) || recoveryStats.isSymbolicLink() || !recoveryStats.isDirectory()
+    || !sameObject(recovery.directoryStats, recoveryStats) || recovered.isSymbolicLink() || !recovered.isFile()) {
     throw new Error("Project configuration changed during removal; captured file retained in recovery");
   }
   return recoveryPath;
@@ -182,7 +201,7 @@ export async function runUninstall(options: UninstallRequest, dependencies: Unin
   const home = absolutePath(options.home ?? homedir(), "home directory");
   const result: UninstallResult = { removed: [], retainedModified: [], wouldRemove: [], removedProjectConfig: false, wouldRemoveProjectConfig: false, recoveryArtifacts: [] };
   const transactionDependencies = installDependencies(dependencies);
-  return withHostIntegrationLock(home, async () => {
+  const action = async (): Promise<UninstallResult> => {
     if (options.dryRun !== true) await recoverPendingHostIntegrationJournal(home);
     let receipt = await readInstallReceipt(home);
     if (receipt !== undefined) {
@@ -229,5 +248,6 @@ export async function runUninstall(options: UninstallRequest, dependencies: Unin
     result.retainedModified = orderedHosts(result.retainedModified);
     result.wouldRemove = orderedHosts(result.wouldRemove);
     return result;
-  });
+  };
+  return options.dryRun === true ? action() : withHostIntegrationLock(home, action);
 }

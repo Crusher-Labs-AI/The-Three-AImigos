@@ -91,6 +91,31 @@ describe("host skill uninstallation", () => {
     }
   });
 
+  it("refuses a swapped project recovery directory before moving project configuration", async () => {
+    const data = await installedFixture();
+    try {
+      const outside = join(data.root, "outside-recovery");
+      const externalConfig = join(outside, "config.json");
+      await mkdir(outside, { recursive: true });
+      await writeFile(externalConfig, "external recovery target\n", "utf8");
+      try {
+        await expect(runUninstall({ home: data.home, projectRoot: data.projectRoot, removeProjectConfig: true }, {
+          beforeProjectConfigRename: async ({ recoveryDirectory }) => {
+            await rm(recoveryDirectory, { recursive: true, force: true });
+            await symlink(outside, recoveryDirectory, process.platform === "win32" ? "junction" : "dir");
+          }
+        })).rejects.toThrow("linked project recovery path");
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "EPERM") return;
+        throw error;
+      }
+      await expect(readFile(configPath(data.projectRoot), "utf8")).resolves.toBe("{}\n");
+      await expect(readFile(externalConfig, "utf8")).resolves.toBe("external recovery target\n");
+    } finally {
+      await rm(data.root, { recursive: true, force: true });
+    }
+  });
+
   it("refuses linked project configuration paths when the host permits directory links", async () => {
     const data = await installedFixture();
     try {
@@ -155,6 +180,23 @@ describe("host skill uninstallation", () => {
       expect(await exists(configPath(data.projectRoot))).toBe(false);
     } finally {
       await rm(data.root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not create lock or recovery state for a dry-run uninstall with a fresh home", async () => {
+    const root = await mkdtemp(join(tmpdir(), "three-aimigos-uninstall-dry-"));
+    const home = join(root, "fresh-home");
+    const projectRoot = join(root, "project");
+    try {
+      await mkdir(configDirectory(projectRoot), { recursive: true });
+      await writeFile(configPath(projectRoot), "{}\n", "utf8");
+      const result = await runUninstall({ home, projectRoot, dryRun: true, removeProjectConfig: true });
+      expect(result.wouldRemoveProjectConfig).toBe(true);
+      expect(await exists(join(home, ".three-aimigos"))).toBe(false);
+      expect(await exists(join(projectRoot, ".three-aimigos-recovery"))).toBe(false);
+      await expect(readFile(configPath(projectRoot), "utf8")).resolves.toBe("{}\n");
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 

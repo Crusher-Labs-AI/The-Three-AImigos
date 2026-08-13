@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -275,6 +275,53 @@ describe("host skill installation", () => {
     }
   });
 
+  it("preserves a concurrent destination replacement when receipt rollback cannot prove ownership", async () => {
+    const data = await fixture();
+    try {
+      await runInstall(request(data, ["codex"]));
+      const destination = installedSkillPath(data.home, "codex");
+      await writeFile(data.sourceSkillPath, "# Three AIMigos v2\n", "utf8");
+      await expect(runInstall(request(data, ["codex"]), {
+        beforeReceiptPublish: async () => {
+          await writeFile(destination, "concurrent replacement\n", "utf8");
+          throw new Error("receipt write failed");
+        }
+      })).rejects.toThrow("Destination changed during rollback");
+      await expect(readFile(destination, "utf8")).resolves.toBe("concurrent replacement\n");
+      expect(await exists(hostIntegrationJournalPath(data.home))).toBe(true);
+    } finally {
+      await rm(join(data.home, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a host-root swap during publish without writing the external destination", async () => {
+    const data = await fixture();
+    try {
+      await runInstall(request(data, ["codex"]));
+      await writeFile(data.sourceSkillPath, "# Three AIMigos v2\n", "utf8");
+      const root = join(data.home, ".codex");
+      const parked = join(data.home, "..", "parked-codex");
+      const outside = join(data.home, "..", "outside-codex");
+      const externalDestination = join(outside, "skills", "the-three-aimigos", "SKILL.md");
+      await mkdir(join(externalDestination, ".."), { recursive: true });
+      await writeFile(externalDestination, "external skill\n", "utf8");
+      try {
+        await expect(runInstall(request(data, ["codex"]), {
+          beforeDestinationPublish: async () => {
+            await rename(root, parked);
+            await symlink(outside, root, process.platform === "win32" ? "junction" : "dir");
+          }
+        })).rejects.toThrow("Managed root changed during publish");
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "EPERM") return;
+        throw error;
+      }
+      await expect(readFile(externalDestination, "utf8")).resolves.toBe("external skill\n");
+    } finally {
+      await rm(join(data.home, ".."), { recursive: true, force: true });
+    }
+  });
+
   it("keeps earlier hosts recoverable when a later host fails", async () => {
     const data = await fixture();
     try {
@@ -312,6 +359,7 @@ describe("host skill installation", () => {
       expect(result.wouldInstall).toEqual(["codex"]);
       expect(await exists(installedSkillPath(data.home, "codex"))).toBe(false);
       expect(await exists(installReceiptPath(data.home))).toBe(false);
+      expect(await exists(join(data.home, ".three-aimigos"))).toBe(false);
     } finally {
       await rm(join(data.home, ".."), { recursive: true, force: true });
     }

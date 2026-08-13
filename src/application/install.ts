@@ -105,6 +105,12 @@ interface HostPlan {
   modified: boolean;
 }
 interface AppliedChange { recovery: RecoveryArtifact | undefined; rollback(): Promise<void>; }
+interface ManagedRootSnapshot {
+  configRoot: string;
+  configRootStats: Stats;
+  skillRoot: string;
+  skillRootStats: Stats;
+}
 interface HostIntegrationJournal {
   schemaVersion: 1;
   previous: InstallReceipt;
@@ -115,9 +121,10 @@ interface HostIntegrationJournal {
     beforeSha256: string | null;
     afterSha256: string | null;
     recovery?: RecoveryArtifact | undefined;
+    rollbackRecovery?: RecoveryArtifact | undefined;
   };
 }
-type FileState = { state: "missing" } | { state: "not-regular" } | { state: "regular"; content: Buffer };
+type FileState = { state: "missing" } | { state: "not-regular" } | { state: "regular"; content: Buffer; stats: Stats };
 
 function isCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;
@@ -136,6 +143,10 @@ function assertInside(base: string, candidate: string): void {
 function sameIdentity(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino && left.size === right.size
     && left.birthtimeMs === right.birthtimeMs && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
+}
+
+function sameObject(left: Stats, right: Stats): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.birthtimeMs === right.birthtimeMs;
 }
 
 function sha256(value: Buffer): string { return createHash("sha256").update(value).digest("hex"); }
@@ -275,7 +286,7 @@ async function fileState(path: string): Promise<FileState> {
     const named = await lstat(path);
     if (named.isSymbolicLink() || !named.isFile()) return { state: "not-regular" };
     if (!sameIdentity(before, after) || !sameIdentity(after, named)) throw new Error("File changed while reading");
-    return { state: "regular", content };
+    return { state: "regular", content, stats: after };
   } finally { await handle.close(); }
 }
 
@@ -449,7 +460,8 @@ function validateJournal(value: unknown): HostIntegrationJournal {
   const afterSha256 = destination.afterSha256 === null ? null : validHash(destination.afterSha256) ? destination.afterSha256 : undefined;
   if (beforeSha256 === undefined || afterSha256 === undefined) throw new Error("Installation journal is invalid");
   const recovery = destination.recovery === undefined ? undefined : parseRecovery([destination.recovery])[0];
-  return { schemaVersion: 1, previous: validateReceipt(journal.previous), next: validateReceipt(journal.next), destination: { configRoot, path, beforeSha256, afterSha256, recovery } };
+  const rollbackRecovery = destination.rollbackRecovery === undefined ? undefined : parseRecovery([destination.rollbackRecovery])[0];
+  return { schemaVersion: 1, previous: validateReceipt(journal.previous), next: validateReceipt(journal.next), destination: { configRoot, path, beforeSha256, afterSha256, recovery, rollbackRecovery } };
 }
 
 async function writeJournal(home: string, journal: HostIntegrationJournal): Promise<void> {
@@ -488,10 +500,11 @@ export async function recoverPendingHostIntegrationJournal(home: string): Promis
   }
   if (stateMatches(destination, journal.destination.beforeSha256)) {
     let fallback = journal.previous;
-    if (journal.destination.recovery !== undefined) {
-      await assertManagedPath(journal.destination.configRoot, journal.destination.recovery.path);
-      const recovered = await fileState(journal.destination.recovery.path);
-      if (recovered.state === "regular") fallback = addRecovery(fallback, journal.destination.recovery);
+    for (const artifact of [journal.destination.recovery, journal.destination.rollbackRecovery]) {
+      if (artifact === undefined) continue;
+      await assertManagedPath(journal.destination.configRoot, artifact.path);
+      const recovered = await fileState(artifact.path);
+      if (recovered.state === "regular") fallback = addRecovery(fallback, artifact);
     }
     await writeInstallReceipt(home, fallback);
     await clearHostIntegrationJournal(home);
@@ -525,16 +538,43 @@ async function prepareDestination(configRoot: string, skillRoot: string, path: s
   await assertManagedPath(configRoot, path);
 }
 
+async function managedRootSnapshot(configRoot: string, skillRoot: string, destination: string): Promise<ManagedRootSnapshot> {
+  await assertManagedPath(configRoot, destination);
+  const configRootStats = await lstat(configRoot);
+  const skillRootStats = await lstat(skillRoot);
+  if (configRootStats.isSymbolicLink() || !configRootStats.isDirectory() || skillRootStats.isSymbolicLink() || !skillRootStats.isDirectory()) {
+    throw new Error("Managed root changed during publish");
+  }
+  return { configRoot, configRootStats, skillRoot, skillRootStats };
+}
+
+async function assertManagedRootsCurrent(snapshot: ManagedRootSnapshot, destination: string): Promise<void> {
+  try {
+    await assertManagedPath(snapshot.configRoot, destination);
+    const configRootStats = await lstat(snapshot.configRoot);
+    const skillRootStats = await lstat(snapshot.skillRoot);
+    if (configRootStats.isSymbolicLink() || !configRootStats.isDirectory() || skillRootStats.isSymbolicLink() || !skillRootStats.isDirectory()
+      || !sameObject(snapshot.configRootStats, configRootStats) || !sameObject(snapshot.skillRootStats, skillRootStats)) {
+      throw new Error("Managed root changed during publish");
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message === "Managed root changed during publish") throw error;
+    throw new Error("Managed root changed during publish", { cause: error });
+  }
+}
+
 function recoveryArtifact(home: string, host: HostId, configRoot: string, skillRoot: string, logical: string, expectedHash: string, operation: "replace" | "remove"): RecoveryArtifact {
   const base = hostRecoveryDirectory(home, configRoot);
   return { host, configRoot, skillRoot, logicalPath: logical, originalSha256: expectedHash, operation, path: join(base, `${logical.split("/").join("--")}.${randomUUID()}.recovery`) };
 }
 
-async function captureOwned(change: ReceiptChange, artifact: RecoveryArtifact): Promise<"captured" | "changed"> {
+async function captureOwned(change: ReceiptChange, artifact: RecoveryArtifact, roots: ManagedRootSnapshot): Promise<"captured" | "changed"> {
   await ensureManagedDirectory(change.configRoot, dirname(artifact.path));
   await assertManagedPath(change.configRoot, change.destination);
   await assertManagedPath(change.configRoot, artifact.path);
   await change.dependencies?.beforeOwnedFileCapture?.({ host: change.host, logicalPath: change.logicalPath, path: change.destination, recoveryPath: artifact.path });
+  await assertManagedRootsCurrent(roots, change.destination);
+  await assertManagedPath(change.configRoot, artifact.path);
   await rename(change.destination, artifact.path);
   const captured = await fileState(artifact.path);
   if (captured.state !== "regular" || sha256(captured.content) !== change.expectedHash) {
@@ -556,26 +596,31 @@ async function publishNoClobber(path: string, content: Buffer): Promise<boolean>
 
 export async function applyReceiptChange(change: ReceiptChange): Promise<AppliedChange | "retained"> {
   const recovery = change.recovery;
+  if (change.expectedHash === undefined && change.replacement !== undefined) await prepareDestination(change.configRoot, change.skillRoot, change.destination);
+  const roots = await managedRootSnapshot(change.configRoot, change.skillRoot, change.destination);
+  const rollbackRecovery = change.replacement !== undefined && change.replacementHash !== undefined
+    ? recoveryArtifact(change.home, change.host, change.configRoot, change.skillRoot, change.logicalPath, change.replacementHash, "replace")
+    : undefined;
   const journal: HostIntegrationJournal = {
     schemaVersion: 1,
     previous: change.previous,
     next: change.next,
-    destination: { configRoot: change.configRoot, path: change.destination, beforeSha256: change.expectedHash ?? null, afterSha256: change.replacementHash ?? null, recovery }
+    destination: { configRoot: change.configRoot, path: change.destination, beforeSha256: change.expectedHash ?? null, afterSha256: change.replacementHash ?? null, recovery, rollbackRecovery }
   };
   await writeJournal(change.home, journal);
   if (change.expectedHash !== undefined) {
     if (recovery === undefined) throw new Error("Installation transaction is invalid");
-    const captured = await captureOwned(change, recovery);
+    const captured = await captureOwned(change, recovery, roots);
     if (captured === "changed") {
       await writeInstallReceipt(change.home, addRecovery(change.previous, recovery));
       await clearHostIntegrationJournal(change.home);
       return "retained";
     }
-  } else if (change.replacement !== undefined) {
-    await prepareDestination(change.configRoot, change.skillRoot, change.destination);
   }
+  let replacementSnapshot: { content: Buffer; stats: Stats } | undefined;
   if (change.replacement !== undefined) {
     await change.dependencies?.beforeDestinationPublish?.({ host: change.host, logicalPath: change.logicalPath, path: change.destination });
+    await assertManagedRootsCurrent(roots, change.destination);
     if (!(await publishNoClobber(change.destination, change.replacement))) {
       if (recovery !== undefined) {
         try { await link(recovery.path, change.destination); } catch (error) { if (!isCode(error, "EEXIST")) throw error; }
@@ -584,6 +629,12 @@ export async function applyReceiptChange(change: ReceiptChange): Promise<Applied
       await clearHostIntegrationJournal(change.home);
       return "retained";
     }
+    await assertManagedRootsCurrent(roots, change.destination);
+    const published = await fileState(change.destination);
+    if (published.state !== "regular" || change.replacementHash === undefined || sha256(published.content) !== change.replacementHash) {
+      throw new Error("Published destination changed before receipt publication");
+    }
+    replacementSnapshot = { content: published.content, stats: published.stats };
     await change.dependencies?.afterDestinationPublish?.({ host: change.host, logicalPath: change.logicalPath, path: change.destination });
   } else {
     await change.dependencies?.afterDestinationPublish?.({ host: change.host, logicalPath: change.logicalPath, path: change.destination });
@@ -591,7 +642,21 @@ export async function applyReceiptChange(change: ReceiptChange): Promise<Applied
   return {
     recovery,
     rollback: async () => {
-      if (change.replacement !== undefined) await rm(change.destination, { force: true });
+      await assertManagedRootsCurrent(roots, change.destination);
+      if (change.replacement !== undefined) {
+        if (rollbackRecovery === undefined) throw new Error("Installation transaction is invalid");
+        await ensureManagedDirectory(change.configRoot, dirname(rollbackRecovery.path));
+        await assertManagedRootsCurrent(roots, change.destination);
+        await assertManagedPath(change.configRoot, rollbackRecovery.path);
+        await rename(change.destination, rollbackRecovery.path);
+        const captured = await fileState(rollbackRecovery.path);
+        if (replacementSnapshot === undefined || captured.state !== "regular" || change.replacementHash === undefined
+          || sha256(captured.content) !== change.replacementHash || !sameObject(replacementSnapshot.stats, captured.stats)) {
+          await assertManagedRootsCurrent(roots, change.destination);
+          try { await link(rollbackRecovery.path, change.destination); } catch (error) { if (!isCode(error, "EEXIST")) throw error; }
+          throw new Error("Destination changed during rollback; journal retained for manual recovery");
+        }
+      }
       if (recovery !== undefined) {
         try { await link(recovery.path, change.destination); } catch (error) { if (!isCode(error, "EEXIST")) throw error; }
       }
@@ -689,8 +754,9 @@ export async function runInstall(options: InstallRequest, dependencies: InstallD
   const home = absolutePath(options.home ?? homedir(), "home directory");
   const source = await sourceSnapshot(sourceDirectory(options), dependencies);
   const request = { ...options, home, environment: options.environment ?? process.env };
+  if (request.dryRun === true) return installUnlocked(request, source, dependencies);
   return withHostIntegrationLock(home, async () => {
-    if (request.dryRun !== true) await recoverPendingHostIntegrationJournal(home);
+    await recoverPendingHostIntegrationJournal(home);
     return installUnlocked(request, source, dependencies);
   });
 }

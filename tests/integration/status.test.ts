@@ -101,6 +101,35 @@ describe("status and CLI", () => {
     expect(await runCli(["doctor"], { services, writeOut: value => output.push(value) })).toBe(2);
   });
 
+  it("cannot forge help by mutating the caller's arguments after an action starts", async () => {
+    const arguments_ = ["doctor"];
+    const services = {
+      doctor: () => {
+        arguments_.push("--help");
+        return Promise.reject(new CommanderError(0, "commander.helpDisplayed", "help"));
+      },
+      status: () => Promise.resolve(report),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 })
+    };
+    expect(await runCli(arguments_, { services, writeOut: vi.fn(), writeErr: vi.fn() })).toBe(2);
+    expect(await runCli(["--help"], { services, writeOut: vi.fn(), writeErr: vi.fn() })).toBe(0);
+  });
+
+  it("rejects dependency-container accessors without executing them", () => {
+    for (const key of ["registry", "context", "candidates", "now"] as const) {
+      let getterCalls = 0;
+      const access = Object.defineProperty({}, key, {
+        enumerable: true,
+        get: () => {
+          getterCalls += 1;
+          throw new Error("SECRET_DEPENDENCY");
+        }
+      });
+      expect(() => createDefaultCliServices("C:/repo", access)).toThrow("Invalid provider access dependencies");
+      expect(getterCalls).toBe(0);
+    }
+  });
+
   it("preflights hostile candidates and invalid time before invoking adapters", async () => {
     const invoke = vi.fn();
     const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel: vi.fn(), invoke };
@@ -144,6 +173,25 @@ describe("status and CLI", () => {
       await expect(services.refreshModels({ allowProbe: true })).resolves.toMatchObject(index === results.length - 1 ? { verified: 1, unavailable: 0 } : { verified: 0, unavailable: 1 });
     }
     expect(outputGetterCalls).toBe(0);
+  });
+
+  it("allows only ASCII edge whitespace around an exact OK probe response", async () => {
+    const outputs = [
+      { output: " OK\t\r\n", verified: 1 },
+      { output: "\u00a0OK", verified: 0 },
+      { output: "OK\u00a0", verified: 0 },
+      { output: "\ufeffOK", verified: 0 },
+      { output: "OK\ufeff", verified: 0 },
+      { output: "\u200bOK", verified: 0 },
+      { output: "OK\u200b", verified: 0 },
+      { output: "O K", verified: 0 }
+    ];
+    for (const entry of outputs) {
+      const adapter = { id: "anthropic" as const, invoke: vi.fn(() => Promise.resolve({ provider: "anthropic" as const, role: "auditor" as const, modelId: "claude-probe", state: "completed" as const, output: entry.output, recovery: [] })) };
+      const registry = { get: () => adapter, all: () => [adapter] };
+      const services = createDefaultCliServices("C:/repo", { registry: registry as never, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "claude-probe" }], now: () => "2026-08-12T00:00:00Z" });
+      await expect(services.refreshModels({ allowProbe: true })).resolves.toMatchObject({ verified: entry.verified, unavailable: 1 - entry.verified });
+    }
   });
 
   it("invokes with a frozen adapter snapshot as the receiver", async () => {

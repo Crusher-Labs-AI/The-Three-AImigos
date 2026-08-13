@@ -27,6 +27,25 @@ export interface CliServices {
 export interface CliOptions { services: CliServices; writeOut(value: string): void; writeErr?(value: string): void; writeError?(value: string): void }
 export interface ProviderAccessDependencies { registry?: ProviderRegistry; context?: ProviderContext; candidates?: readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[]; now?: () => string }
 
+const providerAccessKeys = new Set(["registry", "context", "candidates", "now"]);
+
+function snapshotProviderAccessDependencies(value: unknown): ProviderAccessDependencies {
+  try {
+    if (value === null || typeof value !== "object" || isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype) throw new Error();
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    const snapshot: ProviderAccessDependencies = {};
+    for (const key of Reflect.ownKeys(descriptors)) {
+      if (typeof key !== "string" || !providerAccessKeys.has(key)) throw new Error();
+      const descriptor = descriptors[key];
+      if (descriptor === undefined || !("value" in descriptor)) throw new Error();
+      Object.defineProperty(snapshot, key, { value: descriptor.value, enumerable: true, writable: false, configurable: false });
+    }
+    return Object.freeze(snapshot);
+  } catch {
+    throw new Error("Invalid provider access dependencies");
+  }
+}
+
 const candidateIdSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/).refine(value => !value.includes("://"));
 const observedAtSchema = z.iso.datetime({ offset: true }).transform(value => new Date(value).toISOString());
 const providerIds = new Set(["anthropic", "openai", "google-antigravity", "google-gemini", "xai"]);
@@ -76,7 +95,7 @@ function exactProbeSuccess(value: unknown, provider: string, modelId: string): b
   if (!Array.isArray(recovery) || isProxy(recovery) || Object.getPrototypeOf(recovery) !== Array.prototype || recovery.length !== 0 || Reflect.ownKeys(recovery).some(key => key !== "length")) return false;
   const output = data("output");
   return data("provider") === provider && data("modelId") === modelId && data("role") === "auditor" && data("state") === "completed"
-    && typeof output === "string" && output.trim() === "OK";
+    && typeof output === "string" && /^[ \t\r\n]*OK[ \t\r\n]*$/.test(output);
 }
 
 function snapshotProbeCwd(value: unknown): string {
@@ -112,8 +131,11 @@ function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly {
 }
 
 export function createDefaultCliServices(root: string = process.cwd(), access: ProviderAccessDependencies = {}): CliServices {
-  const registry = access.registry ?? createDefaultProviderRegistry();
-  const context = access.context ?? { cwd: root, runProcess };
+  const accessSnapshot = snapshotProviderAccessDependencies(access);
+  const registry = accessSnapshot.registry ?? createDefaultProviderRegistry();
+  const context = accessSnapshot.context ?? { cwd: root, runProcess };
+  const candidates = accessSnapshot.candidates ?? officialModels.map(model => ({ provider: model.provider, id: model.id }));
+  const now = accessSnapshot.now ?? (() => new Date().toISOString());
   const health: HealthDependencies = {
     loadConfig: () => loadProjectConfig(root),
     inspectState: async () => {
@@ -128,14 +150,13 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
     status: () => runStatus({ inspect: () => doctor() }),
     refreshModels: options => refreshModels(options, { refresh: async ({ allowProbe }) => {
       if (!allowProbe) return { refreshed: (await refreshCatalog()).models.length, verified: 0, unavailable: 0 };
-      const candidates = snapshotCandidates(access.candidates ?? officialModels.map(model => ({ provider: model.provider, id: model.id })));
-      const now = access.now ?? (() => new Date().toISOString());
+      const candidateSnapshots = snapshotCandidates(candidates);
       if (typeof now !== "function" || isProxy(now)) throw new Error("Invalid clock");
       const observed = observedAtSchema.safeParse(now());
       if (!observed.success) throw new Error("Invalid clock");
       const observedAt = observed.data;
       const cwd = snapshotProbeCwd(context);
-      const targets = snapshotProbeTargets(registry, candidates);
+      const targets = snapshotProbeTargets(registry, candidateSnapshots);
       const records = await Promise.all(targets.map(async ({ candidate, receiver, invoke }) => {
         let availability: "verified" | "unavailable" = "unavailable";
         if (receiver !== undefined) {
@@ -153,11 +174,12 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
   };
 }
 
-export function createProgram(options: CliOptions, state: { exitCode: number } = { exitCode: 0 }): Command {
+export function createProgram(options: CliOptions, state: { exitCode: number; actionStarted: boolean } = { exitCode: 0, actionStarted: false }): Command {
   const program = new Command().name("three-aimigos").description("Configure and run The Three AIMigos").version(packageJson.version).helpCommand(true).exitOverride();
   program.configureOutput({ writeOut: value => { options.writeOut(value); }, writeErr: () => {} });
   const reportCommand = (name: "doctor" | "status", service: () => Promise<HealthReport>): void => {
     program.command(name).option("--json").action(async (_commandOptions, command: Command) => {
+      state.actionStarted = true;
       const report = sanitizeHealthReport(await service(), name); state.exitCode = report.exitCode;
       options.writeOut(presentReport(report, command.opts<{ json?: unknown }>().json === true ? "json" : "text"));
     });
@@ -165,6 +187,7 @@ export function createProgram(options: CliOptions, state: { exitCode: number } =
   reportCommand("doctor", () => options.services.doctor());
   reportCommand("status", () => options.services.status());
   program.command("models").command("refresh").option("--allow-probe").action(async (_commandOptions, command: Command) => {
+    state.actionStarted = true;
     const allowProbe = command.opts<{ allowProbe?: unknown }>().allowProbe === true;
     const result = await options.services.refreshModels({ allowProbe });
     const safe = validateModelsRefreshResult(result, { allowProbe });
@@ -174,19 +197,20 @@ export function createProgram(options: CliOptions, state: { exitCode: number } =
 }
 
 export async function runCli(arguments_: readonly string[], options: CliOptions): Promise<number> {
-  if (arguments_.length === 1 && (arguments_[0] === "--version" || arguments_[0] === "-V")) {
+  const argumentSnapshot = Object.freeze([...arguments_]);
+  if (argumentSnapshot.length === 1 && (argumentSnapshot[0] === "--version" || argumentSnapshot[0] === "-V")) {
     options.writeOut(`${packageJson.version}\n`);
     return 0;
   }
-  const state = { exitCode: 0 };
+  const requestedHelp = argumentSnapshot.includes("-h") || argumentSnapshot.includes("--help") || argumentSnapshot[0] === "help";
+  const state = { exitCode: 0, actionStarted: false };
   try {
-    await createProgram(options, state).parseAsync([...arguments_], { from: "user" });
+    await createProgram(options, state).parseAsync(argumentSnapshot, { from: "user" });
     return state.exitCode;
   } catch (error) {
-    const requestedHelp = arguments_.includes("-h") || arguments_.includes("--help") || arguments_[0] === "help";
-    if (requestedHelp && !isProxy(error) && error instanceof CommanderError && error.exitCode === 0
+    if (requestedHelp && !state.actionStarted && !isProxy(error) && error instanceof CommanderError && error.exitCode === 0
       && (error.code === "commander.helpDisplayed" || error.code === "commander.help")) return 0;
-    const json = arguments_.some(argument => argument === "--json");
+    const json = argumentSnapshot.some(argument => argument === "--json");
     const message = json ? '{"error":"command failed"}\n' : "Error: command failed\n";
     if (json) options.writeOut(message);
     else if (options.writeErr !== undefined) options.writeErr(message);

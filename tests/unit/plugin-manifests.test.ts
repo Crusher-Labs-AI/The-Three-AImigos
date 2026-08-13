@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { readdir, readFile } from "node:fs/promises";
+import { relative, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -9,6 +9,7 @@ const codexManifestPath = resolve(root, ".codex-plugin", "plugin.json");
 const claudeManifestPath = resolve(root, ".claude-plugin", "plugin.json");
 const marketplacePath = resolve(root, ".claude-plugin", "marketplace.json");
 const geminiManifestPath = resolve(root, "gemini-extension.json");
+const skillsRoot = resolve(root, "skills");
 const canonicalSkillPath = resolve(root, "skills", "the-three-aimigos", "SKILL.md");
 
 const identity = {
@@ -64,6 +65,14 @@ function expectCanonicalSkillPath(path: unknown): void {
   expect(resolve(root, path as string, "the-three-aimigos", "SKILL.md")).toBe(canonicalSkillPath);
 }
 
+async function discoveredSkillPaths(): Promise<string[]> {
+  const entries = await readdir(skillsRoot, { recursive: true });
+  return entries
+    .filter(entry => entry.endsWith("SKILL.md"))
+    .map(entry => relative(skillsRoot, resolve(skillsRoot, entry)).replaceAll("\\", "/"))
+    .sort();
+}
+
 describe("plugin manifests", () => {
   it("parses JSON and aligns the shared package identity", async () => {
     const [pkg, codex, claude, marketplace, gemini] = await Promise.all([
@@ -101,6 +110,7 @@ describe("plugin manifests", () => {
     expectCanonicalSkillPath(codex.skills);
     expectCanonicalSkillPath(claude.skills);
     expect(skill).toMatch(/^---\r?\nname: the-three-aimigos\r?\n/);
+    expect(await discoveredSkillPaths()).toEqual(["the-three-aimigos/SKILL.md"]);
     for (const manifest of [codex, claude, marketplace, gemini]) expectNoProhibitedComponents(manifest);
     expect(Object.keys(gemini).sort()).toEqual(["description", "name", "version"]);
     expect(Object.keys(codex).sort()).toEqual([

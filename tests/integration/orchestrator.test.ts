@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommanderError } from "commander";
 
 import { createDefaultCliServices, runCli, type CliServices } from "../../src/cli.js";
-import { runStart } from "../../src/application/start.js";
+import { runStart, type StartRequest } from "../../src/application/start.js";
 import { configPath } from "../../src/config/paths.js";
 import { ProjectConfigSchema, type ProjectConfig, type ProviderId, type RoleId } from "../../src/config/schema.js";
 import type {
@@ -569,6 +569,93 @@ describe("workflow orchestration", () => {
 });
 
 describe("start command", () => {
+  it("parses each documented whole-repository start route into its intended request", async () => {
+    const cases: ReadonlyArray<{
+      name: string;
+      arguments_: string[];
+      expected: StartRequest;
+    }> = [
+      {
+        name: "Focused Visionary media",
+        arguments_: ["start", "Inspect media at media/demo.mp4", "--whole-repository", "--role", "visionary", "--capability", "multimodal"],
+        expected: {
+          objective: "Inspect media at media/demo.mp4",
+          acceptanceCriteria: [],
+          paths: [],
+          capabilityNeeds: ["multimodal"],
+          materialDeliverable: false,
+          wholeRepository: true,
+          focusedRole: "visionary"
+        }
+      },
+      {
+        name: "Standard media",
+        arguments_: ["start", "Inspect media at media/demo.mp4", "--whole-repository", "--capability", "multimodal"],
+        expected: {
+          objective: "Inspect media at media/demo.mp4",
+          acceptanceCriteria: [],
+          paths: [],
+          capabilityNeeds: ["multimodal"],
+          materialDeliverable: false,
+          wholeRepository: true
+        }
+      },
+      {
+        name: "Standard material",
+        arguments_: ["start", "Review the release", "--whole-repository", "--material"],
+        expected: {
+          objective: "Review the release",
+          acceptanceCriteria: [],
+          paths: [],
+          capabilityNeeds: [],
+          materialDeliverable: true,
+          wholeRepository: true
+        }
+      },
+      {
+        name: "Focused Auditor review",
+        arguments_: ["start", "Review the authentication flow", "--whole-repository", "--role", "auditor"],
+        expected: {
+          objective: "Review the authentication flow",
+          acceptanceCriteria: [],
+          paths: [],
+          capabilityNeeds: [],
+          materialDeliverable: false,
+          wholeRepository: true,
+          focusedRole: "auditor"
+        }
+      },
+      {
+        name: "Full Council-compatible start",
+        arguments_: ["start", "Coordinate release analysis", "--whole-repository"],
+        expected: {
+          objective: "Coordinate release analysis",
+          acceptanceCriteria: [],
+          paths: [],
+          capabilityNeeds: [],
+          materialDeliverable: false,
+          wholeRepository: true
+        }
+      }
+    ];
+
+    for (const route of cases) {
+      const captured: StartRequest[] = [];
+      const services = {
+        doctor: vi.fn(),
+        status: vi.fn(),
+        refreshModels: vi.fn(),
+        start: vi.fn((request: StartRequest) => {
+          captured.push(request);
+          return Promise.resolve(resultForCli());
+        })
+      } as unknown as CliServices;
+
+      expect(await runCli(route.arguments_, { services, writeOut: vi.fn() }), route.name).toBe(0);
+      expect(captured).toEqual([route.expected]);
+    }
+  });
+
   it("passes an immutable request through the CLI and keeps post-action failures generic", async () => {
     const arguments_ = [
       "start",
@@ -620,7 +707,7 @@ describe("start command", () => {
     expect(output.join("")).toBe("Error: command failed\n");
   });
 
-  it("executes a whole-repository Focused request through the injected provider", async () => {
+  it("executes a whole-repository Focused Visionary request through the injected provider", async () => {
     const root = await mkdtemp(join(tmpdir(), "three-aimigos-start-"));
     roots.push(root);
     await mkdir(dirname(configPath(root)), { recursive: true });
@@ -636,35 +723,68 @@ describe("start command", () => {
     const output: string[] = [];
     const services = createDefaultCliServices(root, { registry }, value => output.push(value));
     const current = config("focused");
-    current.roles.architect.model = "current-config-model";
+    current.roles.visionary.model = "current-visionary-model";
     await writeFile(configPath(root), `${JSON.stringify(current)}\n`, "utf8");
 
     expect(await runCli([
       "start",
       "Use current configuration",
       "--role",
-      "architect",
+      "visionary",
+      "--capability",
+      "multimodal",
       "--whole-repository"
     ], { services, writeOut: value => output.push(value) })).toBe(0);
 
     expect(invocations).toHaveLength(1);
     expect(invocations[0]).toMatchObject({
-      role: "architect",
-      modelId: "current-config-model",
+      role: "visionary",
+      modelId: "current-visionary-model",
       cwd: root,
-      readOnly: false
+      readOnly: true
     });
     expect(output.join("")).toContain("Notice: Whole-repository context will be shared with configured providers before dispatch.\n");
     expect(output.join("")).toContain("Workflow state: completed\n");
   });
 
-  it("renders actual call context, response confidence and verdicts, and sanitized disagreements", async () => {
+  it("executes a whole-repository Standard material request through Architect and a read-only Auditor", async () => {
+    const root = await mkdtemp(join(tmpdir(), "three-aimigos-start-"));
+    roots.push(root);
+    await mkdir(dirname(configPath(root)), { recursive: true });
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "index.ts"), "export {};\n", "utf8");
+    await writeFile(configPath(root), `${JSON.stringify(config("standard"))}\n`, "utf8");
+
+    const invocations: ProviderInvocation[] = [];
+    const registry = registryFor((provider, invocation) => {
+      invocations.push(invocation);
+      return Promise.resolve(completed(provider, invocation));
+    });
+    const output: string[] = [];
+    const services = createDefaultCliServices(root, { registry }, value => output.push(value));
+
+    expect(await runCli([
+      "start",
+      "Review the release",
+      "--whole-repository",
+      "--material"
+    ], { services, writeOut: value => output.push(value) })).toBe(0);
+
+    expect(invocations).toHaveLength(2);
+    expect(invocations).toMatchObject([
+      { role: "architect", cwd: root, readOnly: false },
+      { role: "auditor", cwd: root, readOnly: true }
+    ]);
+    expect(output.join("")).toContain("Notice: Whole-repository context will be shared with configured providers before dispatch.\n");
+  });
+
+  it("redacts credentials and terminal controls from every newly-presented workflow field", async () => {
     const attack = (label: string): string => `${label}\u001B[31m visible\u001B[0m\u001B]8;;https://example.invalid\u0007\u001B]8;;\u0007\u202E`;
     const result = resultForCli();
     result.providerCalls = [{
       role: "architect",
       provider: "anthropic",
-      model: attack("model"),
+      model: attack("OPENAI_API_KEY=model-secret"),
       availability: "verified",
       phase: "execution",
       readOnly: false,
@@ -673,12 +793,21 @@ describe("start command", () => {
     const architectResponse = result.responses[0];
     if (architectResponse === undefined) throw new Error("Missing Architect fixture response");
     result.responses = [
-      architectResponse,
+      {
+        ...architectResponse,
+        result: attack("Bearer result-secret"),
+        evidence: [attack("OPENAI_API_KEY=evidence-secret")],
+        assumptions: [attack("postgres://aimigo:database-secret@db.example.test/three")],
+        risks: [attack("access_token=risk-secret")],
+        nextAction: attack("Password=next-secret"),
+        files: [attack("google_token=file-secret")],
+        verification: [attack("Bearer verification-secret")]
+      },
       {
         role: "auditor",
         verdict: "CHANGES_REQUIRED",
-        result: attack("Audit result"),
-        evidence: [attack("Audit evidence")],
+        result: "Auditor review complete",
+        evidence: ["Auditor evidence"],
         assumptions: [],
         risks: [],
         confidence: "medium",
@@ -688,12 +817,17 @@ describe("start command", () => {
       }
     ];
     result.disagreements = [{
-      topic: attack("Scope"),
+      topic: attack("Cookie: topic-secret"),
       positions: [
-        { role: "architect", result: attack("Ship"), evidence: [attack("Build evidence")] },
-        { role: "auditor", result: attack("Revise"), evidence: [attack("Review evidence")], verdict: "BLOCKED" }
+        {
+          role: "architect",
+          result: attack("refresh_token=position-secret"),
+          evidence: [attack("Server=db.example.test;Password=position-password;Database=three")]
+        },
+        { role: "auditor", result: "Revise the change", evidence: ["Review evidence"], verdict: "BLOCKED" }
       ]
     }];
+    result.recovery = ["retry", "reconfigure-role"];
     const services = {
       doctor: vi.fn(),
       status: vi.fn(),
@@ -708,13 +842,35 @@ describe("start command", () => {
     })).toBe(0);
     const rendered = output.join("");
     expect(rendered).toContain("Profile: standard\n");
-    expect(rendered).toContain("Provider calls:\n- Architect: anthropic / model visible (execution)\n");
+    expect(rendered).toContain("Provider calls:\n- Architect: anthropic / OPENAI_API_KEY=[REDACTED] visible (execution)\n");
+    expect(rendered).toContain("Architect result: [REDACTED] visible\n");
+    expect(rendered).toContain("Evidence: OPENAI_API_KEY=[REDACTED] visible\n");
+    expect(rendered).toContain("Assumptions: postgres://aimigo:[REDACTED]@db.example.test/three visible\n");
+    expect(rendered).toContain("Risks: access_token=[REDACTED] visible\n");
+    expect(rendered).toContain("Next action: Password=[REDACTED] visible\n");
+    expect(rendered).toContain("Files: google_token=[REDACTED] visible\n");
+    expect(rendered).toContain("Verification: [REDACTED] visible\n");
     expect(rendered).toContain("Confidence: high\n");
+    expect(rendered).toContain("Auditor result: Auditor review complete\n");
     expect(rendered).toContain("Auditor verdict: CHANGES_REQUIRED\n");
     expect(rendered).toContain("Confidence: medium\n");
-    expect(rendered).toContain("Disagreements:\nTopic: Scope visible\n");
-    expect(rendered).toContain("- Architect: Ship visible | Evidence: Build evidence visible\n");
-    expect(rendered).toContain("- Auditor: Revise visible | Evidence: Review evidence visible | Verdict: BLOCKED\n");
+    expect(rendered).toContain("Disagreements:\nTopic: Cookie: [REDACTED]\n");
+    expect(rendered).toContain("- Architect: refresh_token=[REDACTED] visible | Evidence: Server=db.example.test;Password=[REDACTED];Database=three visible\n");
+    expect(rendered).toContain("- Auditor: Revise the change | Evidence: Review evidence | Verdict: BLOCKED\n");
+    expect(rendered).toContain("Recovery: retry, reconfigure-role\n");
+    for (const secret of [
+      "model-secret",
+      "result-secret",
+      "evidence-secret",
+      "database-secret",
+      "risk-secret",
+      "next-secret",
+      "file-secret",
+      "verification-secret",
+      "topic-secret",
+      "position-secret",
+      "position-password"
+    ]) expect(rendered).not.toContain(secret);
     expect(rendered).not.toContain("\u001B");
     expect(rendered).not.toContain("\u202E");
     expect(rendered).not.toContain("https://example.invalid");

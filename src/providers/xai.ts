@@ -4,23 +4,24 @@ import type { ModelDescriptor, ProviderAdapter, ProviderContext, ProviderProcess
 const timeoutMs = 5_000;
 const helpExposesModelsCommand = (help: string): boolean => {
   const lines = help.split(/\r?\n/);
-  const commandsIndex = lines.findIndex(line => /^commands:$/i.test(line));
+  const commandsIndex = lines.indexOf("Commands:");
   if (commandsIndex < 0) return false;
 
-  let entryIndex = commandsIndex + 1;
-  while (entryIndex < lines.length && /^[ \t]*$/.test(lines[entryIndex] ?? "")) entryIndex += 1;
+  const entryIndex = commandsIndex + 1;
   const firstEntry = lines[entryIndex];
-  const indentation = firstEntry?.match(/^([ \t]+)/)?.[1];
+  if (firstEntry === undefined || /^[ \t]*$/.test(firstEntry)) return false;
+  const indentation = firstEntry.match(/^([ \t]+)/)?.[1];
   if (indentation === undefined) return false;
 
   for (const line of lines.slice(entryIndex)) {
-    if (/^[ \t]*$/.test(line) || !line.startsWith(indentation) || /^[ \t]+/.exec(line)?.[0] !== indentation) break;
+    if (/^[ \t]*$/.test(line) || /^[ \t]+/.exec(line)?.[0] !== indentation) return false;
     const entry = line.slice(indentation.length);
     const separator = /\t| {2,}/.exec(entry);
-    if (separator === null) continue;
-    const signature = entry.slice(0, separator.index).trim().replace(/\s+/g, " ");
-    const description = entry.slice(separator.index + separator[0].length).trim();
-    if (signature === "models" && description !== "") return true;
+    if (separator === null) return false;
+    const signature = entry.slice(0, separator.index);
+    const description = entry.slice(separator.index + separator[0].length);
+    if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(signature) || !/[A-Za-z0-9]/.test(description)) return false;
+    if (signature === "models") return true;
   }
   return false;
 };

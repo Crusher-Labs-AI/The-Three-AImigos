@@ -20,7 +20,7 @@ describe("xAI adapter and default registry", () => {
   });
 
   it("lists models only after help confirms the models subcommand and marks aliases", async () => {
-    const h = harness([ok("COMMANDS:\n  models  List models\nOptions:\n  --help  Show help"), ok('{"models":[{"id":"grok-4","name":"Grok 4"},{"id":"latest","alias":true}]}')]);
+    const h = harness([ok("Commands:\n  models  List models\nOptions:\n  --help  Show help"), ok('{"models":[{"id":"grok-4","name":"Grok 4"},{"id":"latest","alias":true}]}')]);
     const models = await createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run });
     expect(h.requests.map(request => request.args)).toEqual([["--help"], ["models"]]);
     expect(models).toEqual(expect.arrayContaining([expect.objectContaining({ id: "latest", capabilities: ["alias"] })]));
@@ -43,8 +43,29 @@ describe("xAI adapter and default registry", () => {
     expect(h.requests.map(request => request.args)).toEqual([["--help"]]);
   });
 
+  it.each([
+    ["rejects a blank line after Commands", "Commands:\n\n  models  List models"],
+    ["rejects prose after Commands", "Commands:\n  Available commands follow\n  models  List models"],
+    ["rejects a non-ASCII separator", "Commands:\n  models\u00a0  List models"],
+    ["rejects a zero-width-only description", "Commands:\n  models  \u200b\u200c\u200d\ufeff"],
+    ["rejects a malformed preceding entry", "Commands:\n  chat [options]  Start chat\n  models  List models"],
+    ["rejects a Unicode-whitespace-only description", "Commands:\n  models  \u00a0\u2003\u200b"],
+    ["rejects a case-insensitive heading match", "COMMANDS:\n  models  List models"],
+    ["does not recover from a malformed first Commands section", "Commands:\n  chat [options]  Start chat\nCommands:\n  models  List models"]
+  ])("%s", async (_name, help) => {
+    const h = harness([ok(help)]);
+    await expect(createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run })).resolves.toEqual([]);
+    expect(h.requests.map(request => request.args)).toEqual([["--help"]]);
+  });
+
+  it("accepts models after a valid same-indent command entry", async () => {
+    const h = harness([ok("Commands:\n  chat  Start chat\n  models  List models"), ok('{"models":[]}')]);
+    await expect(createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run })).resolves.toEqual([]);
+    expect(h.requests.map(request => request.args)).toEqual([["--help"], ["models"]]);
+  });
+
   it("accepts only an exact models signature with a nonblank description", async () => {
-    const h = harness([ok("commands:\n\tmodels\tList models"), ok('{"models":[]}')]);
+    const h = harness([ok("Commands:\n\tmodels\tList models"), ok('{"models":[]}')]);
     await expect(createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run })).resolves.toEqual([]);
     expect(h.requests.map(request => request.args)).toEqual([["--help"], ["models"]]);
   });

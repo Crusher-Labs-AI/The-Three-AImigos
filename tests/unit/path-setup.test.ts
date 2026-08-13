@@ -13,6 +13,7 @@ describe("Windows PATH setup helper", () => {
     expect(source).toMatch(/\$env:Path\s*=/);
     expect(source).toMatch(/SetEnvironmentVariable\(\s*["']Path["']/);
     expect(source).toMatch(/EnvironmentVariableTarget\]::User/);
+    expect(source).toMatch(/EnvironmentVariableTarget\]::Machine/);
     expect(source).toContain("OrdinalIgnoreCase");
     expect(source).toMatch(/Get-Command/);
     for (const command of ["node", "npm", "git", "claude", "codex", "gemini", "three-aimigos"]) {
@@ -22,5 +23,8 @@ describe("Windows PATH setup helper", () => {
       /if \(-not \[string\]::IsNullOrWhiteSpace\(\$npmPrefix\)\)\s*\{\s*Add-ExistingDirectory \$npmPrefix/
     );
     expect(source).toMatch(/& npm prefix -g/);
+    expect(source).toMatch(/\$userKnownDirectories\s*=\s*New-PathDirectorySet @\(\$machinePath, \$userPath\)/);
+    expect(source).toMatch(/return ,\$knownDirectories/);
+    expect(source).toMatch(/\$MyInvocation\.InvocationName\s+-eq\s+["']\.["']/);
   });
 });

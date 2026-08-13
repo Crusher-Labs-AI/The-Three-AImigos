@@ -145,6 +145,24 @@ three-aimigos --version
 
 `npm link` is a development link to this checkout. Rebuild after source changes. It is not the future end-user installation route.
 
+## Windows PATH setup
+
+From a repository checkout, run the persistent user-PATH setup command:
+
+```powershell
+npm run setup:path
+```
+
+This command runs through an npm child process, so it does not update the calling PowerShell session. Open a new PowerShell session after it completes.
+
+To use newly found command directories in the current PowerShell session immediately, dot-source the helper instead:
+
+```powershell
+. .\scripts\setup-path.ps1
+```
+
+Both routes add only verified existing directories and leave unrelated PATH entries in their existing order.
+
 ## Install a host integration
 
 The canonical and most reliable local route is the Three Aimigos installer:

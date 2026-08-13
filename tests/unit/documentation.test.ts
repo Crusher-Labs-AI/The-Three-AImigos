@@ -12,7 +12,8 @@ const publicDocPaths = [
   "docs/troubleshooting.md",
   "CONTRIBUTING.md",
   "SECURITY.md",
-  "CHANGELOG.md"
+  "CHANGELOG.md",
+  "LICENSE"
 ] as const;
 
 async function readPublicDocs(): Promise<{ all: string; readme: string }> {
@@ -163,5 +164,14 @@ describe("public documentation", () => {
     for (const stable of ["the-three-aimigos", "three-aimigos", ".three-aimigos", "iambigd60/The-Three-AImigos"]) {
       expect(all).toContain(stable);
     }
+  });
+
+  it("documents the Windows PATH setup routes without overstating npm session updates", async () => {
+    const { all } = await readPublicDocs();
+
+    expect(all).toContain(". .\\scripts\\setup-path.ps1");
+    expect(all).toContain("npm run setup:path");
+    expect(all).toContain("does not update the calling PowerShell session");
+    expect(all).toContain("Open a new PowerShell session");
   });
 });

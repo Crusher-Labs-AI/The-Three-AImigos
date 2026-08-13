@@ -132,9 +132,9 @@ describe("model catalog", () => {
   });
 
   it("rejects invisible and directional Unicode controls in display names", () => {
-    const valid = { provider: "openai", id: "unicode", displayName: "Normal 日本語", availability: "known", capabilities: {}, source: { type: "cli-metadata" }, observedAt: "2026-08-12T00:00:00Z" } as const;
-    expect(createModelCatalog([valid]).models[0]?.displayName).toBe("Normal 日本語");
-    for (const displayName of ["safe\u202Etxt", "safe\u2066txt", "zero\u200Bwidth", "bom\uFEFFname", "line\u2028break", "para\u2029break"])
+    const valid = { provider: "openai", id: "unicode", displayName: "  Normal \u65E5\u672C\u8A9E  ", availability: "known", capabilities: {}, source: { type: "cli-metadata" }, observedAt: "2026-08-12T00:00:00Z" } as const;
+    expect(createModelCatalog([valid]).models[0]?.displayName).toBe("Normal \u65E5\u672C\u8A9E");
+    for (const displayName of ["\uFEFFleading bom", "trailing line\u2028", "trailing para\u2029", "safe\u202Etxt", "safe\u2066txt", "zero\u200Bwidth", "bom\uFEFFname", "line\u2028break", "para\u2029break"])
       expect(() => createModelCatalog([{ ...valid, displayName }])).toThrow(/catalog model.*index 0/i);
   });
 
@@ -159,6 +159,27 @@ describe("model catalog", () => {
     };
     const catalog = await refreshCatalog({ sources: [catalogSource], includeOfficial: false });
     expect(catalog.models[0]).toMatchObject({ id: "cli-metadata", displayName: "Receiver Model" });
+  });
+
+  it("invokes a callable loader with an own null call property", async () => {
+    const load = Object.assign(function (this: { type: string }) {
+      return [{ provider: "openai" as const, id: this.type, displayName: "Own Call", availability: "known" as const, capabilities: {}, observedAt: "2026-08-12T00:00:00Z" }];
+    }, { call: null });
+    const catalog = await refreshCatalog({ sources: [{ type: "cli-metadata", load }], includeOfficial: false });
+    expect(catalog.models[0]).toMatchObject({ id: "cli-metadata", displayName: "Own Call" });
+  });
+
+  it("invokes a proxy callable without reading its call property", async () => {
+    const load = new Proxy(function (this: { helper: string }) {
+      return [{ provider: "openai" as const, id: "proxy-call", displayName: this.helper, availability: "known" as const, capabilities: {}, observedAt: "2026-08-12T00:00:00Z" }];
+    }, {
+      get(target, key, receiver): unknown {
+        if (key === "call") throw new Error("CALL_TRAP");
+        return Reflect.get(target, key, receiver) as unknown;
+      }
+    });
+    const catalog = await refreshCatalog({ sources: [{ type: "cli-metadata", helper: "Proxy Call", load }], includeOfficial: false });
+    expect(catalog.models[0]).toMatchObject({ id: "proxy-call", displayName: "Proxy Call" });
   });
 
   it("rejects unsafe ids, display names, and provenance protocols while trimming text", async () => {

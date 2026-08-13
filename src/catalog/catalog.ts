@@ -66,7 +66,10 @@ const capabilitiesSchema = z.object({
 const modelFields = {
   provider: ProviderIdSchema,
   id: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/).refine(value => !value.includes("://")),
-  displayName: z.string().trim().min(1).refine(value => !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)),
+  displayName: z.string()
+    .refine(value => !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value))
+    .transform(value => value.trim())
+    .refine(value => value.length > 0),
   availability: availabilitySchema,
   capabilities: capabilitiesSchema,
   observedAt: observedAtSchema
@@ -230,7 +233,7 @@ export async function refreshCatalog(context: unknown = {}): Promise<ModelCatalo
     if (!loadValue.ok || typeof loadValue.value !== "function") throw validationError(`Invalid catalog source load at index ${String(sourceIndex)}`);
     const load = loadValue.value as unknown as (this: object) => Promise<unknown>;
     let result: unknown;
-    try { result = await load.call(catalogSource); }
+    try { result = await Reflect.apply(load, catalogSource, []); }
     catch (cause) { throw new CatalogSourceLoadError(type, sourceIndex, cause); }
     const models = arrayValues(result, index => index === undefined
       ? validationError(`Invalid ${type} source result at index ${String(sourceIndex)}`)

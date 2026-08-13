@@ -1,6 +1,6 @@
 {
   "name": "the-three-aimigos",
-  "version": "0.1.0-alpha.0",
+  "version": "0.2.0-alpha.0",
   "description": "A multi-provider AI orchestration plugin for IDE terminals.",
   "author": {
     "name": "iambigd60"

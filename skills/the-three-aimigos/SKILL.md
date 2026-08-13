@@ -1,9 +1,9 @@
 ---
 name: the-three-aimigos
-description: Use when a user requests multi-role help, independent review, research or multimodal analysis, consequential development, or explicitly invokes Three AIMigos.
+description: Use when a user requests multi-role help, independent review, research or multimodal analysis, consequential development, or explicitly invokes Three Aimigos.
 ---
 
-# The Three AIMigos
+# The Three Aimigos
 
 Use the installed `three-aimigos` CLI for every role invocation. Do not impersonate a configured role or call a provider tool directly. The CLI owns provider and model selection, process execution, retry limits, and audit loops.
 

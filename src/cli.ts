@@ -291,7 +291,7 @@ function safeInstallError(error: unknown): string | undefined {
 }
 
 export function createProgram(options: CliOptions, state: { exitCode: number; actionStarted: boolean } = { exitCode: 0, actionStarted: false }): Command {
-  const program = new Command().name("three-aimigos").description("Configure and run The Three AIMigos").version(packageJson.version).helpCommand(true).exitOverride();
+  const program = new Command().name("three-aimigos").description("Configure and run The Three Aimigos").version(packageJson.version).helpCommand(true).exitOverride();
   program.configureOutput({ writeOut: value => { options.writeOut(value); }, writeErr: () => {} });
   const reportCommand = (name: "doctor" | "status", service: () => Promise<HealthReport>): void => {
     program.command(name).option("--json").action(async (_commandOptions, command: Command) => {

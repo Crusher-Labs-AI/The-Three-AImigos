@@ -43,7 +43,7 @@ Access probes run from a fresh temporary working directory. They do not load the
 
 ## Selection and fallback
 
-Three AIMigos uses the configured assignment or stops with an explicit state and recovery action. There is no silent fallback between model IDs, providers, or required and optional roles. Google Antigravity is detection-only in the current runtime and cannot be selected or invoked; Gemini CLI is the supported Google execution route. Use `three-aimigos configure` to make an intentional supported selection change.
+Three Aimigos uses the configured assignment or stops with an explicit state and recovery action. There is no silent fallback between model IDs, providers, or required and optional roles. Google Antigravity is detection-only in the current runtime and cannot be selected or invoked; Gemini CLI is the supported Google execution route. Use `three-aimigos configure` to make an intentional supported selection change.
 
 The Auditor is cross-provider by default. Reducing that independence requires an explicit configuration decision; it is not a model availability fallback.
 
@@ -60,4 +60,4 @@ Provider documentation and availability can change. Refresh locally and treat th
 
 ## Cost and affiliation
 
-Three AIMigos does not bundle provider access or make provider use free. Provider calls are governed and billed by the user's provider account. The project is independent and is not affiliated with Anthropic, OpenAI, Google, or xAI.
+Three Aimigos does not bundle provider access or make provider use free. Provider calls are governed and billed by the user's provider account. The project is independent and is not affiliated with Anthropic, OpenAI, Google, or xAI.

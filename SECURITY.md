@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The project is in unreleased `0.1.0-alpha.0` development. No npm version is currently published or supported for general use. Security fixes are made on the active development branch until a public prerelease policy is announced.
+The project is in unreleased `0.2.0-alpha.0` development. No npm version is currently published or supported for general use. Security fixes are made on the active development branch until a public prerelease policy is announced.
 
 ## Report a vulnerability privately
 
@@ -31,7 +31,7 @@ Reports are especially useful for:
 - unauthorized provider invocation, model substitution, or permission expansion;
 - command injection or malformed provider output that crosses a trust boundary.
 
-Provider service vulnerabilities, account disputes, pricing, and provider CLI defects should normally be reported to the provider. Report them here only when Three AIMigos introduces or materially worsens the issue.
+Provider service vulnerabilities, account disputes, pricing, and provider CLI defects should normally be reported to the provider. Report them here only when Three Aimigos introduces or materially worsens the issue.
 
 ## Response expectations
 

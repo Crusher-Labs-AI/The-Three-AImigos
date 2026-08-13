@@ -1,6 +1,6 @@
-# The Three AIMigos
+# The Three Aimigos
 
-The Three AIMigos coordinates several provider-owned AI command-line tools through three deliberately different roles: the Architect, the Auditor, and the Visionary. One shared Agent Skill teaches Codex, Claude Code, or Gemini CLI when to use the workflow; the `three-aimigos` CLI owns project configuration, model selection, context boundaries, provider invocation, handoffs, and recovery reporting.
+The Three Aimigos coordinates several provider-owned AI command-line tools through three deliberately different roles: the Architect, the Auditor, and the Visionary. One shared Agent Skill teaches Codex, Claude Code, or Gemini CLI when to use the workflow; the `three-aimigos` CLI owns project configuration, model selection, context boundaries, provider invocation, handoffs, and recovery reporting.
 
 > **Release status:** This repository is still private and `the-three-aimigos@next` is not yet published. The public npm command shown below is the future prerelease route, not an installation that works today. Repository collaborators can build and link the CLI from an authorized checkout.
 
@@ -63,11 +63,11 @@ All access probes use a fresh temporary working directory, so they do not load t
 
 ## Privacy and cost
 
-Three AIMigos does not add telemetry and does not host your work. It launches local provider CLIs, so prompts and permitted context are handled under each provider's account, product, and data policies. Provider usage may consume subscriptions, credits, or API charges. Do not put credentials in project configuration or prompts.
+Three Aimigos does not add telemetry and does not host your work. It launches local provider CLIs, so prompts and permitted context are handled under each provider's account, product, and data policies. Provider usage may consume subscriptions, credits, or API charges. Do not put credentials in project configuration or prompts.
 
 Current CLI starts write redacted summaries under `.three-aimigos/runs/`. The lower-level full-record path requires explicit per-run confirmation and is not exposed by the current `start` command. Redaction is defense in depth, not permission to include secrets.
 
-The Three AIMigos project is independent and is not affiliated with Anthropic, OpenAI, Google, or xAI. Provider names identify compatibility only.
+The Three Aimigos project is independent and is not affiliated with Anthropic, OpenAI, Google, or xAI. Provider names identify compatibility only.
 
 ## Documentation
 

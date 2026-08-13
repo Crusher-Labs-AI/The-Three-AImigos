@@ -14,7 +14,7 @@ const canonicalSkillPath = resolve(root, "skills", "the-three-aimigos", "SKILL.m
 
 const identity = {
   name: "the-three-aimigos",
-  version: "0.1.0-alpha.0",
+  version: "0.2.0-alpha.0",
   repository: "https://github.com/iambigd60/The-Three-AImigos",
   license: "MIT",
   author: { name: "iambigd60" }
@@ -124,13 +124,13 @@ describe("plugin manifests", () => {
       "version"
     ]);
     expect(codex.interface).toEqual({
-      displayName: "The Three AIMigos",
+      displayName: "The Three Aimigos",
       shortDescription: "A multi-provider AI orchestration plugin for IDE terminals.",
       longDescription: "A multi-provider AI orchestration plugin for IDE terminals.",
       developerName: "iambigd60",
       category: "productivity",
       capabilities: ["Interactive capability only"],
-      defaultPrompt: "Use the Three AIMigos skill for the requested work."
+      defaultPrompt: "Use the Three Aimigos skill for the requested work."
     });
   });
 

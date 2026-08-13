@@ -24,7 +24,7 @@ async function installedFixture(): Promise<{ root: string; home: string; package
   await mkdir(join(packageRoot, "skills", "the-three-aimigos"), { recursive: true });
   await mkdir(join(home), { recursive: true });
   await mkdir(join(projectRoot, ".three-aimigos"), { recursive: true });
-  await writeFile(join(packageRoot, "skills", "the-three-aimigos", "SKILL.md"), "# Three AIMigos\n", "utf8");
+  await writeFile(join(packageRoot, "skills", "the-three-aimigos", "SKILL.md"), "# Three Aimigos\n", "utf8");
   await mkdir(join(packageRoot, "skills", "the-three-aimigos", "references"), { recursive: true });
   await writeFile(join(packageRoot, "skills", "the-three-aimigos", "references", "handoff.md"), "Use the bounded handoff.\n", "utf8");
   await writeFile(configPath(projectRoot), "{}\n", "utf8");

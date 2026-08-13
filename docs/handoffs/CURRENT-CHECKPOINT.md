@@ -1,4 +1,4 @@
-# The Three AIMigos Development Checkpoint
+# The Three Aimigos Development Checkpoint
 
 Updated: 2026-08-13
 

@@ -11,7 +11,7 @@ const statusLabel = (status: PrerequisiteCheck["status"]): string => ({
 export function presentPrerequisites(report: unknown, format: "text" | "json"): string {
   const safe = sanitizePrerequisitesReport(report);
   if (format === "json") return `${JSON.stringify(safe, null, 2)}\n`;
-  const lines = [`Three AIMigos prerequisites: ${safe.overall === "ready" ? "Ready to initialize" : safe.overall === "action-required" ? "Action required" : "Diagnostic failure"}`];
+  const lines = [`Three Aimigos prerequisites: ${safe.overall === "ready" ? "Ready to initialize" : safe.overall === "action-required" ? "Action required" : "Diagnostic failure"}`];
   for (const item of safe.checks) {
     lines.push(`${item.label}: ${statusLabel(item.status)}${item.required ? " (required)" : " (optional)"}`);
     if (item.action !== null) lines.push(`  Next: ${item.action}`);

@@ -62,17 +62,17 @@ describe("Anthropic adapter", () => {
     expect(JSON.stringify(status)).not.toMatch(/example\.com/);
   });
 
-  it("uses the exact tool-free Auditor arguments and forwards prompt, timeout, and cancellation", async () => {
-    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"result":"normalized answer","email":"must-not-leak@example.com"}')]);
+  it("uses tool-free read-only arguments for any role and forwards prompt, timeout, and cancellation", async () => {
+    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"normalized answer","email":"must-not-leak@example.com"}')]);
     const controller = new AbortController();
-    const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 1234, readOnly: true, cancelSignal: controller.signal });
+    const result = await h.adapter.invoke({ role: "architect", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 1234, readOnly: true, cancelSignal: controller.signal });
     expect(h.requests[0]).toEqual({ command: "claude", args: ["--print", "--model", "claude-explicit", "--output-format", "json", "--permission-mode", "plan", "--tools", ""], cwd: "C:/repo", input: "audit", timeoutMs: 1234, cancelSignal: controller.signal });
-    expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "completed", output: "normalized answer", recovery: [] });
+    expect(result).toEqual({ provider: "anthropic", role: "architect", modelId: "claude-explicit", observedModelId: "claude-explicit", state: "completed", output: "normalized answer", recovery: [] });
   });
 
   it("forwards a copied explicit invocation environment", async () => {
     const environment = { ANTHROPIC_CONFIG_DIR: "C:/isolated" };
-    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"result":"answer"}')]);
+    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"answer"}')]);
     await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true, environment });
     expect(h.requests[0]?.env).toEqual(environment);
     expect(h.requests[0]?.env).not.toBe(environment);
@@ -88,8 +88,14 @@ describe("Anthropic adapter", () => {
       .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", recovery: ["retry"] });
   });
 
+  it("fails closed when the provider response does not observe the configured model", async () => {
+    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"result":"answer"}')]);
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response" });
+  });
+
   it("rejects an empty Anthropic result", async () => {
-    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"result":"   "}')]);
+    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"   "}')]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
       .resolves.toMatchObject({ state: "malformed-response" });
   });

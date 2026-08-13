@@ -117,30 +117,36 @@ describe("xAI adapter and default registry", () => {
 
   it("fails closed unless installed help exposes explicit model invocation", async () => {
     const h = harness([ok("Usage: grok")]);
-    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+    const result = await createXAIAdapter(h.run).invoke({ role: "architect", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
     expect(h.requests[0]?.args).toEqual(["--help"]);
     expect(result).toMatchObject({ state: "unsupported-command-surface", recovery: ["continue-without-role"] });
   });
 
   it("fails closed for read-only xAI even when mutable invocation flags exist", async () => {
     const h = harness([ok("Usage: grok --model <id> --output-format json")]);
-    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+    const result = await createXAIAdapter(h.run).invoke({ role: "architect", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
     expect(h.requests).toHaveLength(1);
     expect(result).toMatchObject({ state: "unsupported-command-surface" });
   });
 
   it("uses the explicit model surface for mutable requests only when help confirms every required flag", async () => {
-    const h = harness([ok("Usage: grok --model <id> --output-format json"), ok('{"response":"answer"}')]);
+    const h = harness([ok("Usage: grok --model <id> --output-format json"), ok('{"model":"grok-explicit","response":"answer"}')]);
     const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false });
     expect(h.requests.map(request => request.args)).toEqual([["--help"], ["--model", "grok-explicit", "--output-format", "json"]]);
     expect(h.requests[1]?.input).toBe("think");
-    expect(result).toMatchObject({ state: "completed", output: "answer" });
+    expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-explicit" });
   });
 
   it("preserves completed xAI response whitespace", async () => {
-    const h = harness([ok("Usage: grok --model <id> --output-format json"), ok('{"response":"  answer\\n"}')]);
+    const h = harness([ok("Usage: grok --model <id> --output-format json"), ok('{"model":"grok-explicit","response":"  answer\\n"}')]);
     const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false });
-    expect(result).toMatchObject({ state: "completed", output: "  answer\n" });
+    expect(result).toMatchObject({ state: "completed", output: "  answer\n", observedModelId: "grok-explicit" });
+  });
+
+  it("fails closed when mutable xAI output does not observe a provider model", async () => {
+    const h = harness([ok("Usage: grok --model <id> --output-format json"), ok('{"response":"answer"}')]);
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false }))
+      .resolves.toMatchObject({ state: "malformed-response" });
   });
 
   it("builds the complete default registry and still rejects duplicates", () => {

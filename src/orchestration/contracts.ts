@@ -91,22 +91,35 @@ const roleRequestShape = {
 export const ArchitectRoleRequestSchema = z.object({
   ...roleRequestShape,
   role: z.literal("architect"),
-  allowedOperations: z.array(AllowedOperationSchema).min(1)
-}).strict();
+  phase: z.literal("analysis"),
+  allowedOperations: z.tuple([z.literal("read")])
+}).strict().or(z.object({
+  ...roleRequestShape,
+  role: z.literal("architect"),
+  phase: z.union([z.literal("execution"), z.literal("correction")]),
+  allowedOperations: z.tuple([z.literal("read"), z.literal("write"), z.literal("terminal")])
+}).strict());
 
 export const AuditorRoleRequestSchema = z.object({
   ...roleRequestShape,
   role: z.literal("auditor"),
+  phase: z.union([z.literal("analysis"), z.literal("review")]),
   allowedOperations: z.tuple([z.literal("read")])
 }).strict();
 
+const VisionaryOperationSchema = z.enum(["read", "research", "multimodal"]);
 export const VisionaryRoleRequestSchema = z.object({
   ...roleRequestShape,
   role: z.literal("visionary"),
-  allowedOperations: z.array(AllowedOperationSchema).min(1)
+  phase: z.literal("analysis"),
+  allowedOperations: z.array(VisionaryOperationSchema).min(1).superRefine((operations, context) => {
+    if (!operations.includes("read") || new Set(operations).size !== operations.length) {
+      context.addIssue({ code: "custom", message: "Visionary operations must include unique read-only capabilities" });
+    }
+  })
 }).strict();
 
-export const RoleRequestSchema = z.discriminatedUnion("role", [
+export const RoleRequestSchema = z.union([
   ArchitectRoleRequestSchema,
   AuditorRoleRequestSchema,
   VisionaryRoleRequestSchema
@@ -183,7 +196,7 @@ export const WorkflowRequestSchema = z.object({
   objective: z.string().trim().min(1),
   acceptanceCriteria: z.array(z.string().trim().min(1)),
   projectRoot: z.string().trim().min(1),
-  permittedPaths: z.array(z.string().trim().min(1)),
+  permittedPaths: z.array(z.string().trim().min(1)).min(1),
   context: ContextManifestSchema,
   capabilityNeeds: z.array(CapabilityNeedSchema),
   materialDeliverable: z.boolean(),
@@ -245,7 +258,11 @@ export const WorkflowResultSchema = z.object({
   disagreements: z.array(DisagreementSchema),
   providerCalls: z.array(ExpectedProviderCallSchema),
   recovery: z.array(z.enum(recoveryStates))
-}).strict();
+}).strict().superRefine((result, context) => {
+  if (result.state === "completed" && result.responses.length === 0) {
+    context.addIssue({ code: "custom", path: ["responses"], message: "Completed workflows require a normalized response" });
+  }
+});
 
 export type CapabilityNeed = z.infer<typeof CapabilityNeedSchema>;
 export type ContextManifest = z.infer<typeof ContextManifestSchema>;

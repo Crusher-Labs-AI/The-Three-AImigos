@@ -1,3 +1,4 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -44,21 +45,24 @@ function config(profile: ProjectConfig["profile"] = "standard", overrides: Parti
 }
 
 function request(projectConfig: ProjectConfig, overrides: Partial<WorkflowRequest> = {}): WorkflowRequest {
-  const projectRoot = resolve("orchestration-fixture-project");
+  const projectRoot = mkdtempSync(join(tmpdir(), "three-aimigos-workflow-"));
+  roots.push(projectRoot);
+  mkdirSync(join(projectRoot, "src"), { recursive: true });
+  writeFileSync(join(projectRoot, "src", "index.ts"), "export {};\n", "utf8");
   return {
     runId: "run-fixture",
     config: projectConfig,
     objective: "Deliver the requested change",
     acceptanceCriteria: ["All requested behavior is verified"],
     projectRoot,
-    permittedPaths: ["src"],
+    permittedPaths: ["."],
     context: {
-      entries: [{ kind: "file", path: "src/index.ts", roles: ["architect", "auditor", "visionary"] }],
+      entries: [{ kind: "repository", path: ".", roles: ["architect", "auditor", "visionary"] }],
       priorDecisions: []
     },
     capabilityNeeds: [],
     materialDeliverable: true,
-    wholeRepository: false,
+    wholeRepository: true,
     deadlineMs: null,
     retryBudget: 0,
     ...overrides
@@ -111,6 +115,7 @@ function completed(
     provider,
     role: invocation.role,
     modelId: invocation.modelId,
+    observedModelId: invocation.modelId,
     state: "completed",
     output,
     recovery: []
@@ -124,6 +129,29 @@ function emptyResult(state: WorkflowResult["state"] = "completed"): WorkflowResu
     state,
     auditRounds: 0,
     responses: [],
+    disagreements: [],
+    providerCalls: [],
+    recovery: []
+  };
+}
+
+function resultForCli(): WorkflowResult {
+  return {
+    runId: "run-cli",
+    profile: "standard",
+    state: "completed",
+    auditRounds: 0,
+    responses: [{
+      role: "architect",
+      result: "Implemented the requested change",
+      evidence: ["src/index.ts updated"],
+      assumptions: [],
+      risks: ["No integration environment was available"],
+      confidence: "high",
+      nextAction: "Review the change",
+      files: ["src/index.ts"],
+      verification: ["npm test"]
+    }],
     disagreements: [],
     providerCalls: [],
     recovery: []
@@ -349,6 +377,81 @@ describe("workflow orchestration", () => {
     expect(invoke).not.toHaveBeenCalled();
     expect(disclose).not.toHaveBeenCalled();
   });
+
+  it("fails closed on a narrow manifest before provider lookup because the CLI cwd cannot enforce it", async () => {
+    const get = vi.fn();
+    const disclose = vi.fn();
+    const result = await runWorkflow(request(config("focused"), {
+      focusedRole: "architect",
+      wholeRepository: false,
+      permittedPaths: ["src"],
+      context: {
+        entries: [{ kind: "file", path: "src/index.ts", roles: ["architect"] }],
+        priorDecisions: []
+      }
+    }), { registry: { get }, disclose });
+
+    expect(result).toMatchObject({ state: "permission-denied", responses: [] });
+    expect(get).not.toHaveBeenCalled();
+    expect(disclose).not.toHaveBeenCalled();
+  });
+
+  it("keeps provider output and role-only context out of other role prompts", async () => {
+    const prompts = new Map<RoleId, string[]>();
+    const secret = "ARCHITECT_ONLY_SECRET";
+    const registry = registryFor((provider, invocation) => {
+      const entries = prompts.get(invocation.role) ?? [];
+      entries.push(invocation.prompt);
+      prompts.set(invocation.role, entries);
+      return Promise.resolve(completed(provider, invocation, roleOutput(invocation.role, {
+        result: invocation.role === "architect" ? secret : `${invocation.role} result`,
+        ...(invocation.role === "auditor" ? { verdict: "APPROVED" } : {})
+      })));
+    });
+
+    const result = await runWorkflow(request(config(), { capabilityNeeds: ["research"] }), { registry, disclose: vi.fn() });
+
+    expect(result.state).toBe("completed");
+    expect(prompts.get("visionary")?.join("\n")).not.toContain(secret);
+    expect(prompts.get("auditor")?.join("\n")).not.toContain(secret);
+  });
+
+  it("treats an initial Full Council CHANGES_REQUIRED verdict as advisory before post-write auditing", async () => {
+    const calls: Array<{ role: RoleId; phase: string }> = [];
+    const registry = registryFor((provider, invocation) => {
+      const roleRequest = JSON.parse(invocation.prompt) as { phase: string };
+      calls.push({ role: invocation.role, phase: roleRequest.phase });
+      const verdict = invocation.role === "auditor" && roleRequest.phase === "analysis"
+        ? "CHANGES_REQUIRED" : "APPROVED";
+      return Promise.resolve(completed(provider, invocation, roleOutput(invocation.role, {
+        result: "Shared recommendation",
+        ...(invocation.role === "auditor" ? { verdict } : {})
+      })));
+    });
+
+    const result = await runWorkflow(request(config("full-council")), { registry, disclose: vi.fn() });
+
+    expect(result.state).toBe("completed");
+    expect(calls).toEqual([
+      expect.objectContaining({ role: "architect", phase: "analysis" }),
+      expect.objectContaining({ role: "auditor", phase: "analysis" }),
+      expect.objectContaining({ role: "visionary", phase: "analysis" }),
+      { role: "architect", phase: "execution" },
+      { role: "auditor", phase: "review" }
+    ]);
+    expect(result.disagreements).toEqual([]);
+  });
+
+  it("rejects completed adapter results without a provider-observed configured model", async () => {
+    const registry = registryFor((provider, invocation) => Promise.resolve({
+      ...completed(provider, invocation),
+      observedModelId: "substituted-model"
+    }));
+
+    const result = await runWorkflow(request(config("focused"), { focusedRole: "architect" }), { registry, disclose: vi.fn() });
+
+    expect(result).toMatchObject({ state: "malformed-response", responses: [] });
+  });
 });
 
 describe("start command", () => {
@@ -370,7 +473,7 @@ describe("start command", () => {
       expect(Object.isFrozen(parsed.acceptanceCriteria)).toBe(true);
       expect(Object.isFrozen(parsed.paths)).toBe(true);
       expect(Object.isFrozen(parsed.capabilityNeeds)).toBe(true);
-      return Promise.resolve(emptyResult());
+      return Promise.resolve(resultForCli());
     });
     const services = {
       doctor: vi.fn(),
@@ -389,7 +492,7 @@ describe("start command", () => {
       materialDeliverable: true,
       wholeRepository: false
     });
-    expect(output.join("")).toBe("Workflow state: completed\n");
+    expect(output.join("")).toBe("Workflow state: completed\nArchitect result: Implemented the requested change\nEvidence: src/index.ts updated\nRisks: No integration environment was available\nNext action: Review the change\nVerification: npm test\n");
 
     start.mockImplementation(() => {
       arguments_.push("--help");
@@ -407,6 +510,8 @@ describe("start command", () => {
     const root = await mkdtemp(join(tmpdir(), "three-aimigos-start-"));
     roots.push(root);
     await mkdir(dirname(configPath(root)), { recursive: true });
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "index.ts"), "export {};\n", "utf8");
     await writeFile(configPath(root), `${JSON.stringify(config("focused"))}\n`, "utf8");
 
     const invocations: ProviderInvocation[] = [];
@@ -425,8 +530,7 @@ describe("start command", () => {
       "Use current configuration",
       "--role",
       "architect",
-      "--path",
-      "src/index.ts"
+      "--whole-repository"
     ], { services, writeOut: value => output.push(value) })).toBe(0);
 
     expect(invocations).toHaveLength(1);
@@ -458,12 +562,35 @@ describe("start command", () => {
     expect(start).not.toHaveBeenCalled();
     expect(output.join("")).toBe("Error: command failed\n");
 
-    start.mockResolvedValue({ ...emptyResult(), state: "SECRET_STATE" } as never);
+    start.mockResolvedValue(emptyResult());
+    output.length = 0;
+    expect(await runCli([
+      "start",
+      "Empty completed result"
+    ], { services, writeOut: value => output.push(value) })).toBe(2);
+    expect(output.join("")).toBe("Error: command failed\n");
+
+    start.mockResolvedValue({ ...resultForCli(), rawOutput: "SECRET_RAW" } as never);
     output.length = 0;
     expect(await runCli([
       "start",
       "Malformed result"
     ], { services, writeOut: value => output.push(value) })).toBe(2);
+    expect(output.join("")).toBe("Error: command failed\n");
+  });
+
+  it("rejects a start with no permitted path before a write-capable provider can be launched", async () => {
+    const start = vi.fn(() => Promise.resolve(resultForCli()));
+    const services = {
+      doctor: vi.fn(),
+      status: vi.fn(),
+      refreshModels: vi.fn(),
+      start
+    } as unknown as CliServices;
+    const output: string[] = [];
+
+    expect(await runCli(["start", "Unsafe empty scope"], { services, writeOut: value => output.push(value) })).toBe(2);
+    expect(start).not.toHaveBeenCalled();
     expect(output.join("")).toBe("Error: command failed\n");
   });
 

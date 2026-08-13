@@ -20,9 +20,9 @@ describe("OpenAI adapter", () => {
     expect(JSON.stringify(status)).not.toMatch(/example\.com|organization|secret/i);
   });
 
-  it("uses read-only for Auditor and workspace-write for Architect with stdin and no fallback", async () => {
-    const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"audit result"}}\n{"type":"turn.completed"}'), ok('{"type":"item.completed","item":{"type":"agent_message","text":"design result"}}\n{"type":"turn.completed"}')]);
-    await h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 500, readOnly: true });
+  it("uses read-only for an Architect analysis and workspace-write only for an Architect execution", async () => {
+    const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"audit result"}}\n{"type":"turn.completed","model":"gpt-explicit"}'), ok('{"type":"item.completed","item":{"type":"agent_message","text":"design result"}}\n{"type":"turn.completed","model":"gpt-explicit"}')]);
+    await h.adapter.invoke({ role: "architect", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 500, readOnly: true });
     await h.adapter.invoke({ role: "architect", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "design", timeoutMs: 600, readOnly: false });
     expect(h.requests[0]).toMatchObject({ command: "codex", args: ["exec", "--model", "gpt-explicit", "--sandbox", "read-only", "--json", "-"], input: "audit" });
     expect(h.requests[1]).toMatchObject({ command: "codex", args: ["exec", "--model", "gpt-explicit", "--sandbox", "workspace-write", "--json", "-"], input: "design" });
@@ -136,10 +136,21 @@ describe("OpenAI adapter", () => {
       .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", recovery: ["retry"] });
   });
 
-  it("permits normal lifecycle and progress items before the terminal", async () => {
-    const h = harness([ok('{"type":"thread.started"}\n{"type":"turn.started"}\n{"type":"item.started","item":{"type":"reasoning"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}')]);
+  it("permits normal lifecycle and progress items before a model-observing terminal", async () => {
+    const h = harness([ok('{"type":"thread.started"}\n{"type":"turn.started"}\n{"type":"item.started","item":{"type":"reasoning"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","model":"gpt-explicit"}')]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toMatchObject({ state: "completed", output: "answer" });
+      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "gpt-explicit" });
+  });
+
+  it("requires a terminal model observation and preserves an observed substitute for orchestration to reject", async () => {
+    const h = harness([
+      ok('{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}'),
+      ok('{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","model":"gpt-substitute"}')
+    ]);
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response" });
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", observedModelId: "gpt-substitute" });
   });
 
   it("rejects whitespace OpenAI agent text and forwards a copied environment", async () => {

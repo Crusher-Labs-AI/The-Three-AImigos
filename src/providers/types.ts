@@ -80,6 +80,7 @@ export interface ProviderInvocationResult {
   provider: ProviderId;
   role: RoleId;
   modelId: string;
+  observedModelId?: string;
   state: ProviderInvocationState;
   output?: string;
   diagnostics?: string;

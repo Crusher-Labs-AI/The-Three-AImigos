@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { RoleIdSchema, type RoleId } from "../config/schema.js";
@@ -43,12 +44,30 @@ function normalizeRelative(path: string): string {
   return path === "" ? "." : path.split(/[\\/]+/u).join("/");
 }
 
+function resolvedFilesystemPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    throw new ContextScopeError("Path could not be resolved within project scope");
+  }
+}
+
 function resolveProjectPath(projectRoot: string, candidate: string): ResolvedProjectPath {
   if (candidate.length === 0 || candidate.includes("\0") || hasTraversal(candidate)) {
     throw new ContextScopeError("Path is outside project scope");
   }
-  const root = resolve(projectRoot);
-  const absolute = resolve(root, candidate);
+  const lexicalRoot = resolve(projectRoot);
+  const lexicalCandidate = resolve(lexicalRoot, candidate);
+  const lexicalRelativePath = relative(lexicalRoot, lexicalCandidate);
+  if (
+    isAbsolute(lexicalRelativePath)
+    || lexicalRelativePath === ".."
+    || lexicalRelativePath.startsWith(`..${sep}`)
+  ) {
+    throw new ContextScopeError("Path is outside project scope");
+  }
+  const root = resolvedFilesystemPath(lexicalRoot);
+  const absolute = resolvedFilesystemPath(lexicalCandidate);
   const relativePath = relative(root, absolute);
   if (
     isAbsolute(relativePath)
@@ -68,10 +87,19 @@ function isWithin(allowed: string, candidate: string): boolean {
 
 export function resolvePermittedPaths(options: PathScopeOptions): string[] {
   const resolved = options.permittedPaths.map(path => resolveProjectPath(options.projectRoot, path));
-  if (!options.wholeRepository && resolved.some(path => path.relative === ".")) {
+  const permitted = [...new Set(resolved.map(path => path.absolute))];
+  const root = resolveProjectPath(options.projectRoot, ".").absolute;
+  if (options.wholeRepository) {
+    if (permitted.length !== 1 || permitted[0] !== root) {
+      throw new ContextScopeError("Whole-repository context requires root permission");
+    }
+    return [root];
+  }
+  if (permitted.length === 0) throw new ContextScopeError("At least one permitted path is required");
+  if (resolved.some(path => path.relative === ".")) {
     throw new ContextScopeError("Whole-repository context requires an explicit request flag");
   }
-  return [...new Set(resolved.map(path => path.absolute))];
+  return permitted;
 }
 
 function resolveManifest(

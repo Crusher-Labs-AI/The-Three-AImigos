@@ -81,7 +81,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       const base = { provider: "anthropic" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const args = ["--print", "--model", request.modelId, "--output-format", "json"];
-      if (request.role === "auditor") args.push("--permission-mode", "plan", "--tools", "");
+      if (request.readOnly) args.push("--permission-mode", "plan", "--tools", "");
       const result = await invokeProcess({ command: "claude", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
       if (state !== undefined) return { ...base, state, recovery: ["retry"] };
@@ -90,8 +90,10 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
         const envelope = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined;
         const output = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false && typeof envelope.result === "string" && envelope.result.trim() !== ""
           ? envelope.result : undefined;
-        if (output === undefined) throw new Error("missing result");
-        return { ...base, state: "completed", output, recovery: [] };
+        const observedModelId = typeof envelope?.model === "string" && envelope.model.trim() !== ""
+          ? envelope.model : undefined;
+        if (output === undefined || observedModelId === undefined) throw new Error("missing result");
+        return { ...base, observedModelId, state: "completed", output, recovery: [] };
       } catch {
         return { ...base, state: "malformed-response", recovery: ["retry"] };
       }

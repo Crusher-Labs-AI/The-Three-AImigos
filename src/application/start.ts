@@ -28,7 +28,11 @@ export const StartRequestSchema = z.object({
   materialDeliverable: z.boolean(),
   wholeRepository: z.boolean(),
   focusedRole: RoleIdSchema.optional()
-}).strict();
+}).strict().superRefine((request, context) => {
+  if (!request.wholeRepository && request.paths.length === 0) {
+    context.addIssue({ code: "custom", path: ["paths"], message: "A permitted path or whole-repository request is required" });
+  }
+});
 
 export type StartRequest = z.infer<typeof StartRequestSchema>;
 
@@ -68,7 +72,14 @@ export function presentWorkflowResult(result: WorkflowResult): string {
   const recovery = result.recovery.length === 0
     ? ""
     : `Recovery: ${result.recovery.join(", ")}\n`;
-  return `Workflow state: ${result.state}\n${recovery}`;
+  const responses = result.responses.flatMap(response => [
+    `${response.role === "architect" ? "Architect" : response.role === "auditor" ? "Auditor" : "Visionary"} result: ${response.result}`,
+    `Evidence: ${response.evidence.join("; ") || "None provided"}`,
+    `Risks: ${response.risks.join("; ") || "None provided"}`,
+    `Next action: ${response.nextAction}`,
+    `Verification: ${response.verification.join("; ") || "None provided"}`
+  ]);
+  return `Workflow state: ${result.state}\n${responses.join("\n")}${responses.length === 0 ? "" : "\n"}${recovery}`;
 }
 
 export function workflowExitCode(result: WorkflowResult): 0 | 1 | 2 {

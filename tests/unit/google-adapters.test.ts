@@ -14,13 +14,13 @@ function harness(results: ProcessResult[]) {
 }
 
 describe("Google adapters", () => {
-  it("invokes Gemini with an explicit model, JSON, and stdin while forwarding controls", async () => {
-    const h = harness([ok('{"response":"answer"}')]);
+  it("invokes a read-only Architect analysis with an explicit model, JSON, and stdin while forwarding controls", async () => {
+    const h = harness([ok('{"model":"gemini-explicit","response":"answer"}')]);
     const controller = new AbortController();
     const adapter = createGoogleGeminiAdapter(h.run);
-    const result = await adapter.invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true, environment: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
+    const result = await adapter.invoke({ role: "architect", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true, environment: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
     expect(h.requests[0]).toEqual({ command: "gemini", args: ["--prompt", "", "--model", "gemini-explicit", "--output-format", "json", "--approval-mode", "plan"], cwd: "C:/repo", input: "think", timeoutMs: 99, env: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
-    expect(result).toMatchObject({ state: "completed", output: "answer" });
+    expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "gemini-explicit" });
   });
 
   it("detects installed Gemini without making a billable auth probe", async () => {
@@ -47,7 +47,7 @@ describe("Google adapters", () => {
   it("fails closed for Antigravity invocation when help has no confirmed surface", async () => {
     const h = harness([ok("agy 1.2.3"), ok("Usage: agy [command]")]);
     const adapter = createGoogleAntigravityAdapter(h.run);
-    await expect(adapter.invoke({ role: "visionary", modelId: "agy-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true }))
+    await expect(adapter.invoke({ role: "architect", modelId: "agy-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true }))
       .resolves.toMatchObject({ state: "unsupported-command-surface", recovery: ["reconfigure-google-backend"] });
     expect(h.requests.map(request => request.args)).toEqual([["--help"]]);
   });
@@ -97,9 +97,15 @@ describe("Google adapters", () => {
   });
 
   it("preserves completed Gemini response whitespace", async () => {
-    const h = harness([ok('{"response":"  answer\\n"}')]);
+    const h = harness([ok('{"model":"gemini-explicit","response":"  answer\\n"}')]);
     const result = await createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false });
-    expect(result).toMatchObject({ state: "completed", output: "  answer\n" });
+    expect(result).toMatchObject({ state: "completed", output: "  answer\n", observedModelId: "gemini-explicit" });
+  });
+
+  it("fails closed when Gemini omits provider-observed model identity", async () => {
+    const h = harness([ok('{"response":"answer"}')]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toMatchObject({ state: "malformed-response" });
   });
 
   it.each([

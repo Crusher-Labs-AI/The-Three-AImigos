@@ -26,8 +26,9 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
   return undefined;
 }
 
-function codexOutput(stdout: string): { state: "completed"; output: string } | { state: "failed" | "malformed-response" } {
+function codexOutput(stdout: string): { state: "completed"; output: string; observedModelId: string } | { state: "failed" | "malformed-response" } {
   let output: string | undefined;
+  let observedModelId: string | undefined;
   let messageCount = 0;
   let turnCompleted = false;
   let turnFailed = false;
@@ -42,6 +43,7 @@ function codexOutput(stdout: string): { state: "completed"; output: string } | {
     if (event.type === "turn.completed") {
       if (turnCompleted || turnFailed) invalidOrder = true;
       turnCompleted = true;
+      if (typeof event.model === "string" && event.model.trim() !== "") observedModelId = event.model;
     }
     if (event.type === "turn.failed" || event.type === "turn.cancelled" || event.type === "turn.canceled" || event.type === "error") {
       if (turnCompleted || turnFailed) invalidOrder = true;
@@ -60,8 +62,8 @@ function codexOutput(stdout: string): { state: "completed"; output: string } | {
     }
   }
   if (turnFailed) return { state: "failed" };
-  if (invalidOrder || !turnCompleted || messageCount !== 1 || output === undefined || output.trim() === "") return { state: "malformed-response" };
-  return { state: "completed", output };
+  if (invalidOrder || !turnCompleted || messageCount !== 1 || output === undefined || output.trim() === "" || observedModelId === undefined) return { state: "malformed-response" };
+  return { state: "completed", output, observedModelId };
 }
 
 export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
@@ -99,14 +101,14 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
     async invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
       const base = { provider: "openai" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
-      const sandbox = request.role === "auditor" ? "read-only" : "workspace-write";
+      const sandbox = request.readOnly ? "read-only" : "workspace-write";
       const result = await invokeProcess({ command: "codex", args: ["exec", "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
       if (state !== undefined) return { ...base, state, recovery: ["retry"] };
       try {
         const parsed = codexOutput(result.stdout);
         if (parsed.state !== "completed") return { ...base, state: parsed.state, recovery: ["retry"] };
-        return { ...base, state: "completed", output: parsed.output, recovery: [] };
+        return { ...base, observedModelId: parsed.observedModelId, state: "completed", output: parsed.output, recovery: [] };
       } catch {
         return { ...base, state: "malformed-response", recovery: ["retry"] };
       }

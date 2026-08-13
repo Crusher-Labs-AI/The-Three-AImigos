@@ -21,6 +21,15 @@ import { sanitizeHealthReport } from "./application/doctor.js";
 import { runInit } from "./application/init.js";
 import { runConfigure } from "./application/configure.js";
 import { createPromptWizardIO } from "./ui/wizard.js";
+import {
+  presentWorkflowDisclosure,
+  presentWorkflowResult,
+  runStart,
+  StartRequestSchema,
+  workflowExitCode,
+  type StartRequest
+} from "./application/start.js";
+import { WorkflowResultSchema, type WorkflowResult } from "./orchestration/contracts.js";
 
 export interface CliServices {
   doctor(): Promise<HealthReport>;
@@ -28,6 +37,7 @@ export interface CliServices {
   refreshModels(options: { allowProbe: boolean }): Promise<ModelsRefreshResult>;
   init?(): Promise<void>;
   configure?(): Promise<void>;
+  start?(request: StartRequest): Promise<WorkflowResult>;
 }
 export interface CliOptions { services: CliServices; writeOut(value: string): void; writeErr?(value: string): void; writeError?(value: string): void }
 export interface ProviderAccessDependencies { registry?: ProviderRegistry; context?: ProviderContext; candidates?: readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[]; now?: () => string }
@@ -176,6 +186,10 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       const result = await adapter.validateModel(model.id, { allowBillableProbe: true, context });
       return result.availability === "verified";
     } }); },
+    start: request => runStart(root, request, {
+      registry,
+      disclose: disclosure => { writeOut(presentWorkflowDisclosure(disclosure)); }
+    }),
     refreshModels: options => refreshModels(options, { refresh: async ({ allowProbe }) => {
       if (!allowProbe) return { refreshed: (await refreshCatalog()).models.length, verified: 0, unavailable: 0 };
       const candidateSnapshots = snapshotCandidates(candidates);
@@ -231,6 +245,55 @@ export function createProgram(options: CliOptions, state: { exitCode: number; ac
     if (options.services.configure === undefined) throw new Error("Configuration unavailable");
     await options.services.configure();
   });
+  const collect = (value: string, previous: string[]): string[] => [...previous, value];
+  const snapshotStrings = (value: unknown): readonly string[] => {
+    if (!Array.isArray(value) || !value.every((entry: unknown): entry is string => typeof entry === "string")) {
+      throw new Error("Invalid command options");
+    }
+    return Object.freeze(value.map(entry => entry));
+  };
+  program.command("start")
+    .argument("<objective>")
+    .option("--acceptance <criterion>", "Acceptance criterion", collect, [])
+    .option("--path <path>", "Permitted project path", collect, [])
+    .option("--capability <need>", "Declared capability need", collect, [])
+    .option("--role <role>", "Focused workflow role")
+    .option("--material", "Treat the result as a material deliverable")
+    .option("--whole-repository", "Allow whole-repository context")
+    .action(async (objective: string, _commandOptions: unknown, command: Command) => {
+      state.actionStarted = true;
+      if (options.services.start === undefined) throw new Error("Workflow start unavailable");
+      const parsed = command.opts<{
+        acceptance?: unknown;
+        path?: unknown;
+        capability?: unknown;
+        role?: unknown;
+        material?: unknown;
+        wholeRepository?: unknown;
+      }>();
+      const candidate = StartRequestSchema.parse({
+        objective,
+        acceptanceCriteria: snapshotStrings(parsed.acceptance),
+        paths: snapshotStrings(parsed.path),
+        capabilityNeeds: snapshotStrings(parsed.capability),
+        materialDeliverable: parsed.material === true,
+        wholeRepository: parsed.wholeRepository === true,
+        ...(typeof parsed.role === "string" ? { focusedRole: parsed.role } : {})
+      });
+      const request: StartRequest = {
+        ...candidate,
+        acceptanceCriteria: [...candidate.acceptanceCriteria],
+        paths: [...candidate.paths],
+        capabilityNeeds: [...candidate.capabilityNeeds]
+      };
+      Object.freeze(request.acceptanceCriteria);
+      Object.freeze(request.paths);
+      Object.freeze(request.capabilityNeeds);
+      Object.freeze(request);
+      const result = WorkflowResultSchema.parse(await options.services.start(request));
+      state.exitCode = workflowExitCode(result);
+      options.writeOut(presentWorkflowResult(result));
+    });
   return program;
 }
 

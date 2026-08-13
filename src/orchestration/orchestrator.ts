@@ -1,0 +1,496 @@
+import { resolve } from "node:path";
+import { isProxy } from "node:util/types";
+import { z } from "zod";
+
+import {
+  ProviderIdSchema,
+  RoleIdSchema,
+  type ProviderId,
+  type RoleId
+} from "../config/schema.js";
+import type { ProviderRegistry } from "../providers/registry.js";
+import {
+  recoveryStates,
+  type ProviderAdapter,
+  type ProviderInvocation,
+  type RecoveryState
+} from "../providers/types.js";
+import {
+  AuditorRoleResponseSchema,
+  ExpectedProviderCallSchema,
+  RoleContextSchema,
+  RoleRequestSchema,
+  RoleResponseSchema,
+  WorkflowRequestSchema,
+  WorkflowResultSchema,
+  type Disagreement,
+  type ExpectedProviderCall,
+  type RoleContext,
+  type RoleRequest,
+  type RoleResponse,
+  type WorkflowDisclosure,
+  type WorkflowRequest,
+  type WorkflowResult,
+  type WorkflowState
+} from "./contracts.js";
+import {
+  buildRoleContext,
+  ContextScopeError,
+  normalizeResponseFiles,
+  resolvePermittedPaths
+} from "./context.js";
+import { createWorkflowPlan, WorkflowPolicyError } from "./profiles.js";
+
+const ProviderInvocationResultSchema = z.object({
+  provider: ProviderIdSchema,
+  role: RoleIdSchema,
+  modelId: z.string().min(1),
+  state: z.enum([
+    "completed",
+    "failed",
+    "timed-out",
+    "malformed-response",
+    "canceled",
+    "unsupported-command-surface"
+  ]),
+  output: z.string().optional(),
+  diagnostics: z.string().optional(),
+  recovery: z.array(z.enum(recoveryStates))
+}).strict();
+
+const baseResponseFields = [
+  "result",
+  "evidence",
+  "assumptions",
+  "risks",
+  "confidence",
+  "nextAction",
+  "files",
+  "verification"
+] as const;
+
+interface WorkflowDependencies {
+  registry: Pick<ProviderRegistry, "get">;
+  disclose(disclosure: WorkflowDisclosure): void | Promise<void>;
+  cancelSignal?: AbortSignal;
+}
+
+interface InvocationSuccess {
+  ok: true;
+  response: RoleResponse;
+}
+
+interface InvocationFailure {
+  ok: false;
+  state: WorkflowState;
+  recovery: RecoveryState[];
+}
+
+type InvocationOutcome = InvocationSuccess | InvocationFailure;
+
+interface AdapterInvocationTarget {
+  readonly receiver: Readonly<Record<PropertyKey, unknown>>;
+  readonly invoke: ProviderAdapter["invoke"];
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const nested of Object.values(value)) deepFreeze(nested);
+  }
+  return value;
+}
+
+function uniqueRecovery(states: readonly RecoveryState[], extras: readonly RecoveryState[] = []): RecoveryState[] {
+  return [...new Set([...states, ...extras])];
+}
+
+function snapshotAdapter(value: unknown, provider: ProviderId): AdapterInvocationTarget | undefined {
+  try {
+    if (
+      value === null
+      || typeof value !== "object"
+      || isProxy(value)
+      || Object.getPrototypeOf(value) !== Object.prototype
+    ) return undefined;
+    const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(value);
+    if (Reflect.ownKeys(descriptors).some(key => {
+      const descriptor = descriptors[key as keyof PropertyDescriptorMap] as PropertyDescriptor;
+      return !("value" in descriptor);
+    })) return undefined;
+    const id = descriptors.id;
+    const invoke = descriptors.invoke;
+    if (
+      id === undefined
+      || !("value" in id)
+      || id.value !== provider
+      || invoke === undefined
+      || !("value" in invoke)
+      || typeof invoke.value !== "function"
+    ) return undefined;
+    const receiver: Record<PropertyKey, unknown> = {};
+    for (const key of Reflect.ownKeys(descriptors)) {
+      const descriptor = descriptors[key as keyof PropertyDescriptorMap] as PropertyDescriptor & { value: unknown };
+      Object.defineProperty(receiver, key, {
+        value: descriptor.value,
+        enumerable: descriptor.enumerable === true,
+        writable: false,
+        configurable: false
+      });
+    }
+    return Object.freeze({
+      receiver: Object.freeze(receiver),
+      invoke: invoke.value as ProviderAdapter["invoke"]
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function invalidResult(): WorkflowResult {
+  return deepFreeze(WorkflowResultSchema.parse({
+    runId: "invalid-request",
+    profile: "standard",
+    state: "invalid-request",
+    auditRounds: 0,
+    responses: [],
+    disagreements: [],
+    providerCalls: [],
+    recovery: ["stop"]
+  }));
+}
+
+function allowedOperations(role: RoleId, phase: RoleRequest["phase"], request: WorkflowRequest): RoleRequest["allowedOperations"] {
+  if (role === "auditor") return ["read"];
+  if (role === "architect" && phase !== "analysis") return ["read", "write", "terminal"];
+  if (role === "visionary") {
+    return [
+      "read",
+      ...(request.capabilityNeeds.includes("research") ? ["research" as const] : []),
+      ...(request.capabilityNeeds.includes("multimodal") ? ["multimodal" as const] : [])
+    ];
+  }
+  return ["read"];
+}
+
+function responseSummary(response: RoleResponse): string {
+  const verdict = response.role === "auditor" ? ` Verdict: ${response.verdict}.` : "";
+  return `${response.role} result: ${response.result}.${verdict} Evidence: ${response.evidence.join("; ")}`;
+}
+
+function councilDisagreements(objective: string, responses: readonly RoleResponse[]): Disagreement[] {
+  const positions = responses.map(response => ({
+    role: response.role,
+    result: response.result,
+    evidence: response.evidence,
+    ...(response.role === "auditor" ? { verdict: response.verdict } : {})
+  }));
+  const distinct = new Set(positions.map(position => `${position.result.trim().toLocaleLowerCase()}\0${"verdict" in position ? position.verdict : ""}`));
+  return distinct.size > 1 ? [{ topic: objective, positions }] : [];
+}
+
+function expectedFullCouncilCalls(request: WorkflowRequest): ExpectedProviderCall[] {
+  const call = (
+    role: RoleId,
+    phase: ExpectedProviderCall["phase"],
+    readOnly: boolean,
+    conditional: boolean
+  ): ExpectedProviderCall => ExpectedProviderCallSchema.parse({
+    role,
+    provider: request.config.roles[role].provider,
+    model: request.config.roles[role].model,
+    availability: request.config.roles[role].availability,
+    phase,
+    readOnly,
+    conditional
+  });
+  const calls: ExpectedProviderCall[] = [
+    call("architect", "analysis", true, false),
+    call("auditor", "analysis", true, false),
+    call("visionary", "analysis", true, false),
+    call("architect", "execution", false, true),
+    call("auditor", "review", true, true)
+  ];
+  for (let round = 0; round < request.config.maxAuditRounds; round += 1) {
+    calls.push(call("architect", "correction", false, true));
+    calls.push(call("auditor", "review", true, true));
+  }
+  return calls;
+}
+
+export async function runWorkflow(
+  input: unknown,
+  dependencies: WorkflowDependencies
+): Promise<WorkflowResult> {
+  const parsed = WorkflowRequestSchema.safeParse(input);
+  if (!parsed.success) return invalidResult();
+  const request = deepFreeze(parsed.data);
+
+  let plan: ReturnType<typeof createWorkflowPlan>;
+  let roleContexts: Record<RoleId, RoleContext>;
+  let permittedPaths: string[];
+  try {
+    plan = createWorkflowPlan(request);
+    permittedPaths = resolvePermittedPaths(request);
+    roleContexts = {
+      architect: buildRoleContext({ ...request, role: "architect", manifest: request.context }),
+      auditor: buildRoleContext({ ...request, role: "auditor", manifest: request.context }),
+      visionary: buildRoleContext({ ...request, role: "visionary", manifest: request.context })
+    };
+  } catch (error) {
+    const denied = error instanceof ContextScopeError || error instanceof WorkflowPolicyError;
+    return deepFreeze(WorkflowResultSchema.parse({
+      runId: request.runId,
+      profile: request.config.profile,
+      state: denied ? "permission-denied" : "invalid-request",
+      auditRounds: 0,
+      responses: [],
+      disagreements: [],
+      providerCalls: [],
+      recovery: ["stop"]
+    }));
+  }
+
+  const responses: RoleResponse[] = [];
+  const providerCalls: ExpectedProviderCall[] = [];
+  let disagreements: Disagreement[] = [];
+  let auditRounds = 0;
+  let writeTail = Promise.resolve();
+
+  const finish = (state: WorkflowState, recovery: readonly RecoveryState[] = []): WorkflowResult => deepFreeze(WorkflowResultSchema.parse({
+    runId: request.runId,
+    profile: request.config.profile,
+    state,
+    auditRounds,
+    responses,
+    disagreements,
+    providerCalls,
+    recovery
+  }));
+
+  const failed = (outcome: InvocationFailure): WorkflowResult => finish(
+    outcome.state,
+    uniqueRecovery(outcome.recovery, ["stop"])
+  );
+
+  try {
+    if (request.wholeRepository) {
+      await dependencies.disclose(deepFreeze({
+        type: "whole-repository",
+        message: "Whole-repository context will be shared with configured providers before dispatch.",
+        calls: []
+      }));
+    }
+    if (plan.profile === "full-council") {
+      const calls = expectedFullCouncilCalls(request);
+      await dependencies.disclose(deepFreeze({
+        type: "expected-provider-calls",
+        message: "Full Council provider calls and conditional audit corrections are shown before dispatch.",
+        calls
+      }));
+    }
+  } catch {
+    return finish("permission-denied", ["stop"]);
+  }
+
+  const dispatch = async (target: AdapterInvocationTarget, invocation: ProviderInvocation): Promise<unknown> => {
+    if (invocation.readOnly) return Reflect.apply(target.invoke, target.receiver, [invocation]);
+    const previous = writeTail;
+    let release!: () => void;
+    writeTail = new Promise<void>(resolveWrite => { release = resolveWrite; });
+    await previous;
+    try {
+      return await Reflect.apply(target.invoke, target.receiver, [invocation]);
+    } finally {
+      release();
+    }
+  };
+
+  const invokeRole = async (
+    role: RoleId,
+    phase: RoleRequest["phase"],
+    priorDecisions: readonly string[] = []
+  ): Promise<InvocationOutcome> => {
+    const assignment = request.config.roles[role];
+    let adapter: unknown;
+    try {
+      adapter = dependencies.registry.get(assignment.provider);
+    } catch {
+      return { ok: false, state: "failed", recovery: ["reconfigure-role"] };
+    }
+    const target = snapshotAdapter(adapter, assignment.provider);
+    if (target === undefined) {
+      return { ok: false, state: "failed", recovery: ["reconfigure-role"] };
+    }
+
+    const context = RoleContextSchema.parse({
+      ...roleContexts[role],
+      priorDecisions: [...roleContexts[role].priorDecisions, ...priorDecisions]
+    });
+    const roleRequest = deepFreeze(RoleRequestSchema.parse({
+      runId: request.runId,
+      role,
+      objective: request.objective,
+      acceptanceCriteria: request.acceptanceCriteria,
+      projectRoot: resolve(request.projectRoot),
+      permittedPaths,
+      allowedOperations: allowedOperations(role, phase, request),
+      context,
+      expectedResponseFields: role === "auditor" ? [...baseResponseFields, "verdict"] : baseResponseFields,
+      deadlineMs: request.deadlineMs,
+      retryBudget: request.retryBudget,
+      phase
+    }));
+    const readOnly = !roleRequest.allowedOperations.some(operation => operation === "write" || operation === "terminal");
+    providerCalls.push(ExpectedProviderCallSchema.parse({
+      role,
+      provider: assignment.provider,
+      model: assignment.model,
+      availability: assignment.availability,
+      phase,
+      readOnly,
+      conditional: false
+    }));
+    const invocation = deepFreeze<ProviderInvocation>({
+      role,
+      modelId: assignment.model,
+      cwd: resolve(request.projectRoot),
+      prompt: JSON.stringify(roleRequest),
+      timeoutMs: request.deadlineMs ?? 0,
+      readOnly,
+      ...(dependencies.cancelSignal === undefined ? {} : { cancelSignal: dependencies.cancelSignal })
+    });
+
+    let rawResult: unknown;
+    try {
+      rawResult = await dispatch(target, invocation);
+    } catch {
+      return { ok: false, state: "failed", recovery: ["retry", "reconfigure-role"] };
+    }
+
+    let invocationResult: z.infer<typeof ProviderInvocationResultSchema>;
+    try {
+      invocationResult = ProviderInvocationResultSchema.parse(rawResult);
+    } catch {
+      return { ok: false, state: "malformed-response", recovery: ["retry", "reconfigure-role"] };
+    }
+    if (
+      invocationResult.provider !== assignment.provider
+      || invocationResult.role !== role
+      || invocationResult.modelId !== assignment.model
+    ) {
+      return { ok: false, state: "malformed-response", recovery: ["retry", "reconfigure-role"] };
+    }
+    if (invocationResult.state !== "completed") {
+      const recovery = invocationResult.state === "malformed-response"
+        ? uniqueRecovery(invocationResult.recovery, ["retry", "reconfigure-role"])
+        : uniqueRecovery(invocationResult.recovery);
+      return {
+        ok: false,
+        state: invocationResult.state,
+        recovery
+      };
+    }
+    if (invocationResult.output === undefined || invocationResult.recovery.length !== 0) {
+      return { ok: false, state: "malformed-response", recovery: ["retry", "reconfigure-role"] };
+    }
+
+    let response: RoleResponse;
+    try {
+      const decoded: unknown = JSON.parse(invocationResult.output);
+      const roleResponse = role === "auditor"
+        ? AuditorRoleResponseSchema.parse(decoded)
+        : RoleResponseSchema.parse(decoded);
+      if (roleResponse.role !== role) throw new Error("Role response mismatch");
+      response = RoleResponseSchema.parse({
+        ...roleResponse,
+        files: normalizeResponseFiles({
+          projectRoot: request.projectRoot,
+          permittedPaths: request.permittedPaths,
+          wholeRepository: request.wholeRepository,
+          files: roleResponse.files
+        })
+      });
+    } catch {
+      return { ok: false, state: "malformed-response", recovery: ["retry", "reconfigure-role"] };
+    }
+    return { ok: true, response: deepFreeze(response) };
+  };
+
+  const auditAndCorrect = async (priorDecisions: readonly string[]): Promise<WorkflowResult> => {
+    let continuity = [...priorDecisions];
+    let audit = await invokeRole("auditor", "review", continuity);
+    if (!audit.ok) return failed(audit);
+    responses.push(audit.response);
+    if (audit.response.role !== "auditor") return finish("malformed-response", ["retry", "reconfigure-role", "stop"]);
+    if (audit.response.verdict === "APPROVED") return finish("completed");
+    if (audit.response.verdict === "BLOCKED") return finish("blocked", ["stop"]);
+
+    for (let round = 1; round <= request.config.maxAuditRounds; round += 1) {
+      auditRounds = round;
+      const correction = await invokeRole("architect", "correction", [
+        ...continuity,
+        responseSummary(audit.response)
+      ]);
+      if (!correction.ok) return failed(correction);
+      responses.push(correction.response);
+      continuity = [...continuity, responseSummary(audit.response), responseSummary(correction.response)];
+      audit = await invokeRole("auditor", "review", continuity);
+      if (!audit.ok) return failed(audit);
+      responses.push(audit.response);
+      if (audit.response.role !== "auditor") return finish("malformed-response", ["retry", "reconfigure-role", "stop"]);
+      if (audit.response.verdict === "APPROVED") return finish("completed");
+      if (audit.response.verdict === "BLOCKED") return finish("blocked", ["stop"]);
+    }
+    return finish("user-decision-required", ["stop"]);
+  };
+
+  if (plan.profile === "focused") {
+    const phase = plan.selectedRole === "architect"
+      ? "execution"
+      : plan.selectedRole === "auditor" ? "review" : "analysis";
+    const outcome = await invokeRole(plan.selectedRole, phase);
+    if (!outcome.ok) return failed(outcome);
+    responses.push(outcome.response);
+    if (outcome.response.role !== "auditor") return finish("completed");
+    if (outcome.response.verdict === "APPROVED") return finish("completed");
+    if (outcome.response.verdict === "BLOCKED") return finish("blocked", ["stop"]);
+    return finish("user-decision-required", ["stop"]);
+  }
+
+  if (plan.profile === "standard") {
+    const architect = await invokeRole("architect", "execution");
+    if (!architect.ok) return failed(architect);
+    responses.push(architect.response);
+    const continuity = [responseSummary(architect.response)];
+    if (plan.includeVisionary) {
+      const visionary = await invokeRole("visionary", "analysis", continuity);
+      if (!visionary.ok) return failed(visionary);
+      responses.push(visionary.response);
+      continuity.push(responseSummary(visionary.response));
+    }
+    return plan.requiresAudit ? auditAndCorrect(continuity) : finish("completed");
+  }
+
+  const analysisOutcomes = await Promise.all(plan.analysisRoles.map(role => invokeRole(role, "analysis")));
+  for (const outcome of analysisOutcomes) {
+    if (outcome.ok) responses.push(outcome.response);
+  }
+  const councilFailure = analysisOutcomes.find((outcome): outcome is InvocationFailure => !outcome.ok);
+  if (councilFailure !== undefined) return failed(councilFailure);
+  disagreements = councilDisagreements(request.objective, responses);
+  const councilAudit = responses.find(response => response.role === "auditor");
+  if (councilAudit === undefined) {
+    return finish("malformed-response", ["retry", "reconfigure-role", "stop"]);
+  }
+  if (councilAudit.verdict === "BLOCKED") return finish("blocked", ["stop"]);
+  if (councilAudit.verdict === "CHANGES_REQUIRED") return finish("user-decision-required", ["stop"]);
+
+  const councilContinuity = responses.map(responseSummary);
+  const implementation = await invokeRole("architect", "execution", councilContinuity);
+  if (!implementation.ok) return failed(implementation);
+  responses.push(implementation.response);
+  return auditAndCorrect([...councilContinuity, responseSummary(implementation.response)]);
+}
+
+export type { WorkflowDependencies };

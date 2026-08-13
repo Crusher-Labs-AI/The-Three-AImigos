@@ -73,27 +73,39 @@ describe("Three AIMigos skill package", () => {
   });
 
   it("stops on inaccessible models without silent fallback", async () => {
-    const { routing } = await readPackage();
+    const { routing, skill } = await readPackage();
 
-    expect(routing).toMatch(/unavailable|inaccessible/i);
-    expect(routing).toContain("No silent fallback.");
-    expect(routing).toMatch(/`three-aimigos doctor`/);
-    expect(routing).toMatch(/`three-aimigos models refresh`/);
-    expect(routing).toMatch(/`three-aimigos configure`/);
+    expect(skill).toMatch(/unavailable|inaccessible/i);
+    expect(skill).toContain("No silent fallback.");
+    expect(routing).toContain("mandatory pre-start guard in `SKILL.md`");
   });
 
   it("does not start or invent an override for an inaccessible selected provider or model", async () => {
-    const { all, routing } = await readPackage();
+    const { all, skill } = await readPackage();
 
-    expect(routing).toContain(
+    expect(skill).toContain(
       "Before `three-aimigos start`, if the selected provider or model is unavailable or inaccessible, do not invoke `three-aimigos start`."
     );
-    expect(routing).toContain("Do not invent a provider or model override.");
-    expect(routing).toContain(
-      "Present one of exactly: `three-aimigos doctor`; `three-aimigos models refresh`; `three-aimigos configure`; or stop."
+    expect(skill).toContain("Do not invent `--model`, `--provider`, or another override.");
+    expect(skill).toContain(
+      "Use one of exactly: `three-aimigos doctor`; `three-aimigos models refresh`; `three-aimigos configure`; or stop."
     );
-    expect(routing).toContain("Start only after configuration is usable.");
+    expect(skill).toContain("Start only after configuration is usable.");
     expect(all).not.toMatch(/--(?:model|provider)(?:\s|=|<)/i);
+  });
+
+  it("places the unavailable-model pre-start guard in the main skill", async () => {
+    const { skill } = await readPackage();
+
+    expect(skill).toContain(
+      "Before `three-aimigos start`, if the selected provider or model is unavailable or inaccessible, do not invoke `three-aimigos start`."
+    );
+    expect(skill).toContain("Do not invent `--model`, `--provider`, or another override.");
+    expect(skill).toContain(
+      "Use one of exactly: `three-aimigos doctor`; `three-aimigos models refresh`; `three-aimigos configure`; or stop."
+    );
+    expect(skill).toContain("Start only after configuration is usable.");
+    expect(skill).toContain("No silent fallback.");
   });
 
   it("preserves cross-provider audit independence", async () => {

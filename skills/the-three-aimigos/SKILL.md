@@ -26,4 +26,6 @@ The active host coordinates the workflow; it is not another role. Keep the Audit
 
 Before unusually broad context or Full Council work, disclose the configured provider/model, shared context, and expected calls. Never expose or store credentials.
 
-Never silently fall back from an unavailable provider or model. Use the CLI recovery commands or stop. Stop when provider or audit limits are exhausted; do not retry indefinitely.
+Before `three-aimigos start`, if the selected provider or model is unavailable or inaccessible, do not invoke `three-aimigos start`. Do not invent `--model`, `--provider`, or another override. Use one of exactly: `three-aimigos doctor`; `three-aimigos models refresh`; `three-aimigos configure`; or stop. Start only after configuration is usable. No silent fallback.
+
+Stop when provider or audit limits are exhausted; do not retry indefinitely.

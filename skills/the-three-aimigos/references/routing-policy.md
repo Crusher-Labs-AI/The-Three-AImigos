@@ -31,7 +31,7 @@ Do not reproduce provider selection, model catalogs, process execution, retries,
 
 ## Failure Route
 
-Before `three-aimigos start`, if the selected provider or model is unavailable or inaccessible, do not invoke `three-aimigos start`. Do not invent a provider or model override. Present one of exactly: `three-aimigos doctor`; `three-aimigos models refresh`; `three-aimigos configure`; or stop. Start only after configuration is usable. No silent fallback.
+For an unavailable or inaccessible selection, apply the mandatory pre-start guard in `SKILL.md`. Keep recovery within its exact list and do not add provider or model command overrides here.
 
 Stop when the provider retry or audit budget is exhausted. Preserve partial work and evidence, then present a recovery action rather than retrying indefinitely.
 

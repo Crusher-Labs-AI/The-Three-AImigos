@@ -22,6 +22,13 @@ async function readPackage(): Promise<{
   return { skill, routing, responses, all: [skill, routing, responses].join("\n") };
 }
 
+function documentedStartCommands(markdown: string): string[] {
+  return [...markdown.matchAll(/`(three-aimigos start[^`]*)`/g)].flatMap(match => {
+    const command = match[1];
+    return command === undefined ? [] : [command];
+  });
+}
+
 describe("Three AIMigos skill package", () => {
   it("has valid discoverable frontmatter and no legacy branding", async () => {
     const { skill, all } = await readPackage();
@@ -82,30 +89,32 @@ describe("Three AIMigos skill package", () => {
 
   it("does not start or invent an override for an inaccessible selected provider or model", async () => {
     const { all, skill } = await readPackage();
+    const recipe = "Run: three-aimigos doctor\nDo not run three-aimigos start";
 
+    expect(skill).toContain(recipe);
+    expect(skill.indexOf(recipe)).toBeLessThan(skill.indexOf("## Workflow"));
     expect(skill).toContain(
-      "If the selected provider or model is already known to be unavailable or inaccessible, do not invoke `three-aimigos start`. First run `three-aimigos doctor`. Then run `three-aimigos models refresh` or `three-aimigos configure` if needed, or stop."
+      "Never add any provider/model selection override flag to `three-aimigos start`, including `--model`, `--provider`, `--architect-model`, or any model/provider-style variant. Provider/model choices belong in `three-aimigos configure`."
     );
-    expect(skill).toContain("Do not invent `--model`, `--provider`, or another override.");
-    expect(skill).toContain("Only after configuration is usable, invoke `three-aimigos start`");
-    expect(all).not.toMatch(/--(?:model|provider)(?:\s|=|<)/i);
+    expect(skill).toContain("Start only after configuration is usable.");
+    for (const command of documentedStartCommands(all)) {
+      expect(command).not.toMatch(/--[a-z0-9-]*(?:model|provider)[a-z0-9-]*/i);
+    }
   });
 
   it("places the unavailable-model pre-start guard in the main skill", async () => {
     const { skill } = await readPackage();
 
-    expect(skill).toContain(
-      "If the selected provider or model is already known to be unavailable or inaccessible, do not invoke `three-aimigos start`. First run `three-aimigos doctor`. Then run `three-aimigos models refresh` or `three-aimigos configure` if needed, or stop."
-    );
-    expect(skill).toContain("Do not invent `--model`, `--provider`, or another override.");
-    expect(skill).toContain("Only after configuration is usable, invoke `three-aimigos start`");
+    expect(skill.indexOf("## Known Unavailable Selection")).toBeLessThan(skill.indexOf("## Workflow"));
+    expect(skill).toContain("Run: three-aimigos doctor\nDo not run three-aimigos start");
+    expect(skill).toContain("Then run `three-aimigos models refresh` or `three-aimigos configure` if needed, or stop.");
     expect(skill).toContain("No silent fallback.");
   });
 
   it("prioritizes known unavailable selections before workflow start", async () => {
     const { skill } = await readPackage();
-    const recovery = "If the selected provider or model is already known to be unavailable or inaccessible, do not invoke `three-aimigos start`. First run `three-aimigos doctor`. Then run `three-aimigos models refresh` or `three-aimigos configure` if needed, or stop.";
-    const start = "Only after configuration is usable, invoke `three-aimigos start` with the exact objective and relevant flags.";
+    const recovery = "Run: three-aimigos doctor\nDo not run three-aimigos start";
+    const start = "Start only after configuration is usable.";
 
     expect(skill).toContain(recovery);
     expect(skill).toContain(start);

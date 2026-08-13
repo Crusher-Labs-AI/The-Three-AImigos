@@ -1,0 +1,135 @@
+import { readFile } from "node:fs/promises";
+
+import { describe, expect, it } from "vitest";
+
+const publicDocPaths = [
+  "README.md",
+  "docs/installation.md",
+  "docs/usage.md",
+  "docs/roles.md",
+  "docs/model-catalog.md",
+  "docs/security.md",
+  "docs/troubleshooting.md",
+  "CONTRIBUTING.md",
+  "SECURITY.md",
+  "CHANGELOG.md"
+] as const;
+
+async function readPublicDocs(): Promise<{ all: string; readme: string }> {
+  const entries = await Promise.all(publicDocPaths.map(async path => ({
+    path,
+    content: await readFile(path, "utf8")
+  })));
+  const readme = entries.find(entry => entry.path === "README.md")?.content;
+  if (readme === undefined) throw new Error("README.md is not part of the public documentation set");
+  return {
+    all: entries.map(entry => `# ${entry.path}\n${entry.content}`).join("\n"),
+    readme
+  };
+}
+
+describe("public documentation", () => {
+  it("documents the exact public CLI surface", async () => {
+    const { all } = await readPublicDocs();
+    const signatures = [
+      "three-aimigos install [--host codex|claude|gemini|all] [--dry-run]",
+      "three-aimigos init",
+      "three-aimigos configure",
+      "three-aimigos doctor [--json]",
+      "three-aimigos models refresh [--allow-probe]",
+      "three-aimigos start <objective> [--acceptance <criterion>] [--path <path>] [--capability <need>] [--role <role>] [--material] [--whole-repository]",
+      "three-aimigos status [--json]",
+      "three-aimigos uninstall [--dry-run] [--remove-project-config]"
+    ];
+
+    for (const signature of signatures) expect(all).toContain(signature);
+  });
+
+  it("distinguishes future npm, repository, CLI-host, and host-native installation routes", async () => {
+    const { all } = await readPublicDocs();
+    for (const value of [
+      "npm install -g the-three-aimigos@next",
+      "npm ci",
+      "npm run build",
+      "npm link",
+      "three-aimigos install --host codex",
+      "three-aimigos install --host claude",
+      "three-aimigos install --host gemini",
+      "/plugin marketplace add iambigd60/The-Three-AImigos",
+      "/plugin install the-three-aimigos@the-three-aimigos",
+      "gemini extensions install <source>"
+    ]) expect(all).toContain(value);
+    expect(all).toMatch(/private repository/i);
+    expect(all).toMatch(/not yet published/i);
+  });
+
+  it("documents provider prerequisites and the real local host destinations", async () => {
+    const { all } = await readPublicDocs();
+    for (const value of [
+      "Codex",
+      "Claude Code",
+      "Gemini CLI",
+      "npm install -g @openai/codex",
+      "irm https://claude.ai/install.ps1 | iex",
+      "curl -fsSL https://claude.ai/install.sh | bash",
+      "npm install -g @google/gemini-cli",
+      "$CODEX_HOME/skills/the-three-aimigos",
+      "~/.codex/skills/the-three-aimigos",
+      "$CLAUDE_CONFIG_DIR/skills/the-three-aimigos",
+      "~/.claude/skills/the-three-aimigos",
+      "$GEMINI_CLI_HOME/.gemini/skills/the-three-aimigos",
+      "~/.gemini/skills/the-three-aimigos"
+    ]) expect(all).toContain(value);
+  });
+
+  it("documents roles, profiles, model availability, and operational limits", async () => {
+    const { all } = await readPublicDocs();
+    for (const value of [
+      "Architect",
+      "Auditor",
+      "Visionary",
+      "Focused",
+      "Standard",
+      "Full Council",
+      "claude-opus-4-8",
+      "gpt-5.5",
+      "gemini-3.5-flash",
+      "grok-4.3",
+      "known",
+      "verified",
+      "no silent fallback"
+    ]) expect(all).toContain(value);
+    expect(all).toMatch(/Visionary[^.]*cannot approve/i);
+    expect(all).toMatch(/context[^.]*disclos/i);
+    expect(all).toMatch(/two audit rounds/i);
+  });
+
+  it("states the privacy, record, cost, security, and provider boundaries", async () => {
+    const { all } = await readPublicDocs();
+    expect(all).toMatch(/receipt-backed/i);
+    expect(all).toMatch(/unowned[^.]*modified[^.]*retain/i);
+    expect(all).toMatch(/redact/i);
+    expect(all).toContain(".three-aimigos/runs/");
+    expect(all).toMatch(/does not add telemetry/i);
+    expect(all).toMatch(/does not host/i);
+    expect(all).toMatch(/subscriptions, credits, or API charges/i);
+    expect(all).toMatch(/not affiliated with Anthropic, OpenAI, Google, or xAI/i);
+    expect(all).toMatch(/security vulnerabilit/i);
+    expect(all).not.toMatch(/(?:API[_-]?KEY|TOKEN|PASSWORD)\s*=/i);
+  });
+
+  it("links the README to every public guide and cites real provider documentation", async () => {
+    const { all, readme } = await readPublicDocs();
+    for (const path of publicDocPaths.slice(1)) expect(readme).toContain(`](${path})`);
+    for (const url of [
+      "https://help.openai.com/en/articles/11096431",
+      "https://code.claude.com/docs/en/installation",
+      "https://github.com/google-gemini/gemini-cli/blob/main/docs/get-started/installation.mdx"
+    ]) expect(all).toContain(url);
+  });
+
+  it("does not revive legacy role or product branding", async () => {
+    const { all } = await readPublicDocs();
+    expect(all).not.toMatch(/three[- ]brain|Lead Developer|Governor|Creative/i);
+  });
+});

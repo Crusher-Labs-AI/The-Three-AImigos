@@ -1,0 +1,71 @@
+# The Three AIMigos
+
+The Three AIMigos coordinates several provider-owned AI command-line tools through three deliberately different roles: the Architect, the Auditor, and the Visionary. One shared Agent Skill teaches Codex, Claude Code, or Gemini CLI when to use the workflow; the `three-aimigos` CLI owns project configuration, model selection, context boundaries, provider invocation, handoffs, and recovery reporting.
+
+> **Release status:** This repository is still private and `the-three-aimigos@next` is not yet published. The public npm command shown below is the future prerelease route, not an installation that works today. Repository collaborators can build and link the CLI from an authorized checkout.
+
+## Why three roles?
+
+- **Architect:** analyzes and, when allowed, implements the requested work.
+- **Auditor:** independently reviews evidence, remains read-only, and is the only role that can return an approval verdict.
+- **Visionary:** researches alternatives and analyzes accessible multimodal context. The Visionary cannot approve work.
+
+The profiles scale that separation from one selected role to all three. Provider and model assignments are explicit, and there is no silent fallback to a different model or provider.
+
+## Installation routes
+
+After the prerelease is published, the canonical npm route will be:
+
+```powershell
+npm install -g the-three-aimigos@next
+```
+
+To work from this repository today, use an authorized checkout:
+
+```powershell
+npm ci
+npm run build
+npm link
+```
+
+Host-native plugin and extension routes are separate distribution mechanisms. They do not replace the CLI executable. See [Installation](docs/installation.md) for provider prerequisites, current repository steps, future marketplace commands, and exact integration destinations.
+
+## Five-minute repository quick start
+
+Node.js 22 or later is required. Install and authenticate the provider CLIs first, then run these commands from the repository and project you intend to use:
+
+```powershell
+npm ci
+npm run build
+npm link
+three-aimigos install --host codex
+three-aimigos doctor
+three-aimigos init
+three-aimigos status
+three-aimigos start "Review the current change and implement the accepted fixes" --whole-repository --material --acceptance "Tests pass"
+```
+
+Replace `codex` with `claude` or `gemini` for another host. Before `init`, `doctor` can correctly report that configuration is unavailable; follow its recovery instruction, initialize the project, and run it again. During `init`, select the **Standard** profile for the example above.
+
+Use `--path <path>` instead of `--whole-repository` when a narrower set of files is enough. The CLI discloses whole-repository context, expected provider calls, and coordination handoffs before they occur.
+
+## Privacy and cost
+
+Three AIMigos does not add telemetry and does not host your work. It launches local provider CLIs, so prompts and permitted context are handled under each provider's account, product, and data policies. Provider usage may consume subscriptions, credits, or API charges. Do not put credentials in project configuration or prompts.
+
+Current CLI starts write redacted summaries under `.three-aimigos/runs/`. The lower-level full-record path requires explicit per-run confirmation and is not exposed by the current `start` command. Redaction is defense in depth, not permission to include secrets.
+
+The Three AIMigos project is independent and is not affiliated with Anthropic, OpenAI, Google, or xAI. Provider names identify compatibility only.
+
+## Documentation
+
+- [Installation](docs/installation.md)
+- [Usage and CLI reference](docs/usage.md)
+- [Roles and profiles](docs/roles.md)
+- [Model catalog](docs/model-catalog.md)
+- [Security and privacy](docs/security.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+- [MIT license](LICENSE)

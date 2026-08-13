@@ -1,0 +1,94 @@
+# Usage
+
+Run Three AIMigos from the project root. Initialize once with `three-aimigos init`, inspect the effective state with `three-aimigos status`, and then start bounded work.
+
+## CLI reference
+
+```text
+three-aimigos install [--host codex|claude|gemini|all] [--dry-run]
+three-aimigos init
+three-aimigos configure
+three-aimigos doctor [--json]
+three-aimigos models refresh [--allow-probe]
+three-aimigos start <objective> [--acceptance <criterion>] [--path <path>] [--capability <need>] [--role <role>] [--material] [--whole-repository]
+three-aimigos status [--json]
+three-aimigos uninstall [--dry-run] [--remove-project-config]
+```
+
+### `install`
+
+Installs or updates the shared skill for one host or all hosts. Use `--dry-run` to inspect the plan. Receipt-backed ownership prevents overwriting unowned or locally modified files.
+
+### `init`
+
+Creates `.three-aimigos/config.json` through an interactive wizard. It checks the local environment, displays provider health, asks for model assignments and a Focused, Standard, or Full Council profile, and requires confirmation before a model access probe that may incur provider charges.
+
+### `configure`
+
+Changes role assignments and the workflow profile. Use it instead of editing model fallbacks into prompts. Reconfiguration does not make unavailable provider access available.
+
+### `doctor`
+
+Checks project configuration, local state, provider installation, authentication status, and the selected Google backend. `--json` emits a sanitized machine-readable report. Doctor reports recovery commands and does not grant missing credentials.
+
+### `models refresh`
+
+Without `--allow-probe`, refreshes documentation and local discovery data without invoking models; newly documented entries remain `known`. With `--allow-probe`, the CLI may make a bounded provider call to verify exact account access. Probes may consume subscriptions, credits, or API charges.
+
+### `status`
+
+Shows the effective configuration and provider health without allowing model probes. Use `--json` for scripts. Status output is sanitized and does not include credentials.
+
+### `uninstall`
+
+Removes unchanged files owned by the installation receipt. It preserves project configuration unless `--remove-project-config` is explicit and retains modified files rather than deleting them.
+
+## Start a workflow
+
+Every start needs a non-empty objective and either one or more permitted paths or explicit whole-repository permission.
+
+Narrow example:
+
+```powershell
+three-aimigos start "Review the parser change" --path src/parser.ts --path tests/parser.test.ts --acceptance "Malformed input is rejected" --material
+```
+
+Whole-repository example:
+
+```powershell
+three-aimigos start "Implement the approved release fix" --whole-repository --acceptance "npm run verify passes" --material
+```
+
+`--acceptance`, `--path`, and `--capability` are repeatable. Valid capability needs are `research`, `multimodal`, `long-context`, and `alternatives`. A media path must be accessible and included in permitted context; Three AIMigos does not claim to watch inaccessible media.
+
+Use `--role architect`, `--role auditor`, or `--role visionary` only when the configured profile is Focused. Standard and Full Council own their role selection, so do not pass `--role` with those profiles.
+
+## Profile behavior
+
+- **Focused:** invokes exactly the role named by `--role`.
+- **Standard:** starts with the Architect, adds the Visionary when capability needs are declared, and adds the Auditor when `--material` is present.
+- **Full Council:** runs Architect, Auditor, and Visionary analysis, discloses their coordination handoff, and always requires audit. It must be enabled in project configuration.
+
+See [Roles and profiles](roles.md) for permissions and verdict rules.
+
+## Context disclosure
+
+`--path` is the preferred boundary for focused work. Paths must resolve inside the project and links cannot be used to escape the permitted scope. `--whole-repository` is an explicit permission, not a default.
+
+Before provider work, the CLI presents context disclosure notices for whole-repository access and expected provider calls. It also discloses structured coordination handoffs. The expected-call list identifies role, provider, model, phase, availability, and whether the call is conditional.
+
+## Results and limits
+
+Results identify workflow state, profile, provider calls, normalized role responses, evidence, assumptions, risks, confidence, files, verification, disagreements, and recovery actions. Only a real Auditor response can include `APPROVED`, `CHANGES_REQUIRED`, or `BLOCKED`.
+
+The current start path has no automatic provider retry budget. A material correction loop is capped at two audit rounds. Timeouts, malformed responses, unsupported command surfaces, denied permissions, and provider failures return explicit states and recovery actions instead of changing providers or models.
+
+Exit code `0` means the workflow completed. Exit code `1` covers blocked, timed out, canceled, malformed, failed, unsupported, or user-decision states. Exit code `2` is reserved for invalid requests and permission-denied results.
+
+## Records and redaction
+
+The configuration schema supports `none`, `summary`, or `full` retention, and `init` sets `summary`. The current `start` command writes a summary for any non-`none` setting. Summary files under `.three-aimigos/runs/` contain timestamps, profile, role/provider/model availability, relative file paths, verdict, workflow state, and an error category.
+
+The record layer can write full content only with explicit confirmation captured before that run starts. The current CLI does not expose that confirmation path, so normal `three-aimigos start` runs do not write full-content records.
+
+Terminal output, process output, file paths, model labels, and full JSON records pass through redaction. Treat redaction as defense in depth: keep secrets, account identifiers, and sensitive content out of objectives and configuration.

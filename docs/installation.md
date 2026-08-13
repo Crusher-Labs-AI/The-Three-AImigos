@@ -1,0 +1,215 @@
+# Installation
+
+## Current release status
+
+The source repository is currently a private repository and the `next` npm prerelease is not yet published. Commands in this guide are labeled as either usable by authorized repository collaborators now or available only after publication. Do not treat a host marketplace manifest as proof that the CLI package is public.
+
+## Prerequisites
+
+Three AIMigos requires Node.js 22 or later, npm, and Git. Check the local tools before installing:
+
+```powershell
+node --version
+npm --version
+git --version
+```
+
+The orchestrator calls provider-owned command-line tools and relies on their local sign-in state. It cannot use a provider whose CLI or account access is missing.
+
+### Codex
+
+Install the Codex CLI with npm, then run `codex` and sign in locally:
+
+```powershell
+npm install -g @openai/codex
+codex
+```
+
+Source: [OpenAI Codex CLI documentation](https://help.openai.com/en/articles/11096431).
+
+### Claude Code
+
+On native Windows PowerShell:
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+claude
+```
+
+On macOS, Linux, or WSL:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+claude
+```
+
+Complete Claude Code's local authentication flow. Source: [Claude Code installation documentation](https://code.claude.com/docs/en/installation).
+
+### Gemini CLI
+
+Install Gemini CLI, then run `gemini` to authenticate:
+
+```powershell
+npm install -g @google/gemini-cli
+gemini
+```
+
+Source: [Gemini CLI installation documentation](https://github.com/google-gemini/gemini-cli/blob/main/docs/get-started/installation.mdx).
+
+Gemini CLI is the documented Google provider route. Google Antigravity is a separate optional backend that may be selected during configuration when already available. Three AIMigos does not silently substitute one Google backend for the other.
+
+### Optional Grok
+
+xAI/Grok support is optional. Configure it only when a compatible local command surface and account access are already available. A missing optional Grok integration does not grant free provider use and must not be replaced silently.
+
+## Install the Three AIMigos CLI
+
+### Future public prerelease
+
+After the npm prerelease is published, install or update the `next` channel with:
+
+```powershell
+npm install -g the-three-aimigos@next
+```
+
+This does not work until the package is published.
+
+### Work from this repository now
+
+Authorized collaborators can use an existing checkout:
+
+```powershell
+npm ci
+npm run build
+npm link
+three-aimigos --version
+```
+
+`npm link` is a development link to this checkout. Rebuild after source changes. It is not the future end-user installation route.
+
+## Install a host integration
+
+The canonical and most reliable local route is the Three AIMigos installer:
+
+```text
+three-aimigos install [--host codex|claude|gemini|all] [--dry-run]
+```
+
+Preview and then install one host:
+
+```powershell
+three-aimigos install --host codex --dry-run
+three-aimigos install --host codex
+```
+
+The corresponding commands are:
+
+```powershell
+three-aimigos install --host claude
+three-aimigos install --host gemini
+three-aimigos install --host all
+```
+
+The default host is `all`. A clean Codex install reports fields in this form:
+
+```text
+Installed: codex
+Updated: none
+Unowned retained: none
+Modified retained: none
+Recovery retained: none
+Dry run: none
+```
+
+The CLI copies the canonical skill to these local destinations:
+
+| Host | Environment override | Default |
+| --- | --- | --- |
+| Codex | `$CODEX_HOME/skills/the-three-aimigos` | `~/.codex/skills/the-three-aimigos` |
+| Claude Code | `$CLAUDE_CONFIG_DIR/skills/the-three-aimigos` | `~/.claude/skills/the-three-aimigos` |
+| Gemini CLI | `$GEMINI_CLI_HOME/.gemini/skills/the-three-aimigos` | `~/.gemini/skills/the-three-aimigos` |
+
+The installer owns only files listed in its receipt under the user's home directory. Unowned or modified destination files are retained, and the command reports that it did not replace or remove them. Recovery copies are also retained when a safe update or removal needs one.
+
+## Host-native distribution after publication
+
+Host-native mechanisms package or discover the skill, but users still need the `three-aimigos` executable.
+
+### Claude marketplace
+
+After the GitHub repository is public, run these slash commands inside Claude Code:
+
+```text
+/plugin marketplace add iambigd60/The-Three-AImigos
+/plugin install the-three-aimigos@the-three-aimigos
+```
+
+Adding a marketplace only registers its catalog; the install command is the second required step. Until publication, this route is available only to accounts that can access the private repository.
+
+### Gemini extension
+
+Gemini CLI accepts a Git URL or local directory as the source:
+
+```text
+gemini extensions install <source>
+```
+
+After publication, the source can be the public GitHub repository. For an authorized local checkout today, use the checkout path only when intentionally testing Gemini's extension mechanism.
+
+### Codex plugin surface
+
+Codex has an app and marketplace plugin distribution surface. Until this project is published through a supported catalog, use the reliable local command:
+
+```powershell
+three-aimigos install --host codex
+```
+
+## Diagnose and initialize
+
+Run diagnostics from the target project:
+
+```text
+three-aimigos doctor [--json]
+```
+
+Before project initialization, `doctor` may show `Three AIMigos doctor: Action required` and `Configuration: unavailable`. That is a repairable state. Initialize interactively:
+
+```text
+three-aimigos init
+```
+
+The wizard reports local provider health, asks for role and profile choices, discloses potential provider charges before an access probe, and writes `.three-aimigos/config.json`. A fully configured healthy project begins with:
+
+```text
+Three AIMigos doctor: Healthy
+Configuration: healthy
+```
+
+Use `three-aimigos doctor --json` for automation. Exit code `0` is healthy, `1` needs a repairable action, and `2` indicates invalid or unsafe configuration.
+
+## Updates
+
+For a repository checkout, pull through your normal reviewed Git workflow, then run:
+
+```powershell
+npm ci
+npm run build
+three-aimigos install --host all
+```
+
+After npm publication, rerun `npm install -g the-three-aimigos@next`, then rerun the host installer so receipt-backed skill files match the CLI package. Host-native installations follow their host's own update command and release channel.
+
+## Uninstall
+
+Preview removal first:
+
+```text
+three-aimigos uninstall [--dry-run] [--remove-project-config]
+```
+
+```powershell
+three-aimigos uninstall --dry-run
+three-aimigos uninstall
+```
+
+By default, uninstall removes only unchanged, receipt-backed host files and preserves `.three-aimigos/config.json`. Add `--remove-project-config` only from the intended project and only when that configuration should also be removed. Modified host files are retained.

@@ -6,8 +6,8 @@ Updated: 2026-08-13
 
 - Repository: `https://github.com/iambigd60/The-Three-AImigos`
 - Branch: `codex/three-aimigos-v1`
-- Completed through: Task 13, Agent Skill Baseline, Implementation, and Forward Tests
-- Next task: Task 14, Codex, Claude, and Gemini Plugin Packaging
+- Completed through: Task 14, Codex, Claude, and Gemini Plugin Packaging
+- Next task: Task 15, Complete Public Documentation
 - Implementation plan: `docs/superpowers/plans/2026-08-12-the-three-aimigos-v1.md`
 - Design specification: `docs/superpowers/specs/2026-08-12-the-three-aimigos-design.md`
 
@@ -15,9 +15,11 @@ Task 12 added a cross-host installer and uninstaller that installs the complete 
 
 Task 13 added the canonical `skills/the-three-aimigos/` package, routing and response-contract references, six baseline cases with observed failures, and static package validation. The skill delegates only to the public CLI and makes provider/context disclosure, unavailable-model recovery, cross-provider auditing, bounded stops, and whole-repository scope explicit. Presenter output now sanitizes terminal controls, collapses all visual line boundaries before redaction, and keeps provider-derived values from forging trusted output lines. Actual host/provider-backed forward scenarios remain intentionally parked for Task 17 because they require explicit approval for provider use.
 
+Task 14 packaged that exact canonical skill for Codex, Claude Code, and Gemini CLI. All three manifests share the package identity and expose no MCP server, app, hook, agent, credential, setting, or command component. The contract tests now enumerate automatic skill discovery so a future second `SKILL.md` fails verification instead of silently reaching all three hosts. Local Codex validation plus Claude strict and Gemini extension validators all pass.
+
 ## Verified State
 
-- Full verification: 360 of 360 tests passed
+- Full verification: 363 of 363 tests passed
 - Type checking, linting, and production build passed
 - Production dependency audit: 0 known vulnerabilities
 - No live-provider or billable acceptance calls have been run
@@ -43,7 +45,7 @@ npm ci
 npm run verify
 ```
 
-Then open Task 14 in the implementation plan. Start with minimal host manifests that all point to the canonical skill package, add manifest consistency tests, and validate against each available host validator without adding unsupported integrations.
+Then open Task 15 in the implementation plan. Write the complete installation, usage, role, model, security, troubleshooting, contribution, and release documentation, then validate it against the real CLI help and package contents.
 
 ## Local-Only Evidence
 

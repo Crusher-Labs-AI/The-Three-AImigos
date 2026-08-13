@@ -164,6 +164,23 @@ function resultForCli(): WorkflowResult {
   };
 }
 
+async function renderCliStartResponse(response: WorkflowResult["responses"][number]): Promise<{ exitCode: number; output: string }> {
+  const result = resultForCli();
+  result.responses = [response];
+  const services = {
+    doctor: vi.fn(),
+    status: vi.fn(),
+    refreshModels: vi.fn(),
+    start: vi.fn(() => Promise.resolve(result))
+  } as unknown as CliServices;
+  const output: string[] = [];
+  const exitCode = await runCli(["start", "Render terminal response", "--path", "src/index.ts"], {
+    services,
+    writeOut: value => output.push(value)
+  });
+  return { exitCode, output: output.join("") };
+}
+
 describe("workflow orchestration", () => {
   it("limits Architect-Auditor correction to exactly two rounds and keeps every audit read-only", async () => {
     const invocations: ProviderInvocation[] = [];
@@ -705,6 +722,110 @@ describe("start command", () => {
       + "Next action: IJ\n"
       + "Files: KLMNOPQ\n"
       + "Verification: RS\nTU\n"
+    );
+  });
+
+  it("cancels CSI and every terminal string state without swallowing later text", async () => {
+    const { exitCode, output } = await renderCliStartResponse({
+      role: "architect",
+      result: "A\u001B[31\u0018B",
+      evidence: ["C\u009B31\u001AD"],
+      assumptions: ["E\u001B]payload\u0018F"],
+      risks: ["G\u0090payload\u001AH"],
+      confidence: "high",
+      nextAction: "I\u001BXpayload\u0018J",
+      files: ["K\u009Epayload\u001AL", "M\u001B_payload\u0018N"],
+      verification: ["O\u009Dpayload\u001AP"]
+    });
+
+    expect(exitCode).toBe(0);
+    expect(output).toBe(
+      "Workflow state: completed\n"
+      + "Architect result: AB\n"
+      + "Evidence: CD\n"
+      + "Assumptions: EF\n"
+      + "Risks: GH\n"
+      + "Next action: IJ\n"
+      + "Files: KL; MN\n"
+      + "Verification: OP\n"
+    );
+  });
+
+  it("restarts CSI and terminal strings from nested ESC and C1 introducers", async () => {
+    const { exitCode, output } = await renderCliStartResponse({
+      role: "architect",
+      result: "A\u001B[31\u001B]osc-hidden\u0007B",
+      evidence: ["C\u009B31\u0090dcs-hidden\u009CD"],
+      assumptions: ["E\u001B]old\u001BPdcs\u0007still-hidden\u001B\\F"],
+      risks: ["G\u0090old\u009Dosc-hidden\u0007H"],
+      confidence: "high",
+      nextAction: "I\u001B]old\u009B31mJ",
+      files: ["K\u0090old\u001B]osc-hidden\u009CL"],
+      verification: ["M\u001B[31\u009Dosc-hidden\u0007N"]
+    });
+
+    expect(exitCode).toBe(0);
+    expect(output).toBe(
+      "Workflow state: completed\n"
+      + "Architect result: AB\n"
+      + "Evidence: CD\n"
+      + "Assumptions: EF\n"
+      + "Risks: GH\n"
+      + "Next action: IJ\n"
+      + "Files: KL\n"
+      + "Verification: MN\n"
+    );
+  });
+
+  it("preserves normalized CR and LF line breaks that interrupt CSI", async () => {
+    const { exitCode, output } = await renderCliStartResponse({
+      role: "architect",
+      result: "A\u001B[31\rB",
+      evidence: ["C\u009B31\nD"],
+      assumptions: ["E\u001B[31\r\nF"],
+      risks: ["GH"],
+      confidence: "high",
+      nextAction: "IJ",
+      files: ["KL"],
+      verification: ["MN"]
+    });
+
+    expect(exitCode).toBe(0);
+    expect(output).toBe(
+      "Workflow state: completed\n"
+      + "Architect result: A\nB\n"
+      + "Evidence: C\nD\n"
+      + "Assumptions: E\nF\n"
+      + "Risks: GH\n"
+      + "Next action: IJ\n"
+      + "Files: KL\n"
+      + "Verification: MN\n"
+    );
+  });
+
+  it("removes a bare ESC while preserving following printable text", async () => {
+    const { exitCode, output } = await renderCliStartResponse({
+      role: "architect",
+      result: "A\u001BpB",
+      evidence: ["C\u001Bplain D"],
+      assumptions: ["E\u001B"],
+      risks: ["FG"],
+      confidence: "high",
+      nextAction: "HI",
+      files: ["JK"],
+      verification: ["LM"]
+    });
+
+    expect(exitCode).toBe(0);
+    expect(output).toBe(
+      "Workflow state: completed\n"
+      + "Architect result: ApB\n"
+      + "Evidence: Cplain D\n"
+      + "Assumptions: E\n"
+      + "Risks: FG\n"
+      + "Next action: HI\n"
+      + "Files: JK\n"
+      + "Verification: LM\n"
     );
   });
 

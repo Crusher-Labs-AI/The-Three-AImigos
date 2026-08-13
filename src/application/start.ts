@@ -62,6 +62,8 @@ const escape = 0x1B;
 const bell = 0x07;
 const carriageReturn = 0x0D;
 const lineFeed = 0x0A;
+const cancel = 0x18;
+const substitute = 0x1A;
 const stringTerminator = 0x9C;
 const csi = 0x9B;
 const dcs = 0x90;
@@ -70,78 +72,106 @@ const sos = 0x98;
 const pm = 0x9E;
 const apc = 0x9F;
 
-function skipCsi(input: string, start: number): number {
-  for (let index = start; index < input.length; index += 1) {
-    const code = input.charCodeAt(index);
-    if (code >= 0x40 && code <= 0x7E) return index + 1;
-  }
-  return input.length;
+type TerminalParserState = "ground" | "escape" | "escape-intermediate" | "csi" | "osc" | "string";
+
+function stateForC1Introducer(code: number): TerminalParserState | undefined {
+  if (code === csi) return "csi";
+  if (code === osc) return "osc";
+  if (code === dcs || code === sos || code === pm || code === apc) return "string";
+  return undefined;
 }
 
-function skipString(input: string, start: number, acceptsBell: boolean): number {
-  for (let index = start; index < input.length; index += 1) {
-    const code = input.charCodeAt(index);
-    if ((acceptsBell && code === bell) || code === stringTerminator) return index + 1;
-    if (code === escape && input.charCodeAt(index + 1) === 0x5C) return index + 2;
-  }
-  return input.length;
+function stateForEscapeIntroducer(code: number): TerminalParserState | undefined {
+  if (code === 0x5B) return "csi";
+  if (code === 0x5D) return "osc";
+  if (code === 0x50 || code === 0x58 || code === 0x5E || code === 0x5F) return "string";
+  if (code === 0x5C) return "ground";
+  return undefined;
 }
 
-function skipEscapeSequence(input: string, start: number): number {
-  let index = start;
-  while (index < input.length) {
-    const code = input.charCodeAt(index);
-    if (code < 0x20 || code > 0x2F) break;
-    index += 1;
-  }
-  return index < input.length && input.charCodeAt(index) >= 0x30 && input.charCodeAt(index) <= 0x7E
-    ? index + 1
-    : start;
+function isResidualControl(code: number): boolean {
+  return (code >= 0 && code <= 0x1F) || (code >= 0x7F && code <= 0x9F);
 }
 
 export function sanitizeTerminalText(value: string): string {
   let sanitized = "";
+  let state: TerminalParserState = "ground";
+
+  // CAN/SUB cancel, while ESC and C1 introducers replace any active sequence.
+  // A CSI line break is emitted once and resets parsing to ground.
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
-    if (code === carriageReturn) {
-      sanitized += "\n";
-      if (value.charCodeAt(index + 1) === lineFeed) index += 1;
-      continue;
-    }
-    if (code === lineFeed) {
-      sanitized += "\n";
+
+    if (code === cancel || code === substitute) {
+      state = "ground";
       continue;
     }
     if (code === escape) {
-      const introducer = value.charCodeAt(index + 1);
-      if (introducer === 0x5B) {
-        index = skipCsi(value, index + 2) - 1;
+      state = "escape";
+      continue;
+    }
+    if (code === stringTerminator) {
+      state = "ground";
+      continue;
+    }
+    const c1State = stateForC1Introducer(code);
+    if (c1State !== undefined) {
+      state = c1State;
+      continue;
+    }
+
+    const lineBreakIsVisible = state === "ground"
+      || state === "escape"
+      || state === "escape-intermediate"
+      || state === "csi";
+    if (lineBreakIsVisible && code === carriageReturn) {
+      sanitized += "\n";
+      if (value.charCodeAt(index + 1) === lineFeed) index += 1;
+      state = "ground";
+      continue;
+    }
+    if (lineBreakIsVisible && code === lineFeed) {
+      sanitized += "\n";
+      state = "ground";
+      continue;
+    }
+
+    if (state === "osc") {
+      if (code === bell) state = "ground";
+      continue;
+    }
+    if (state === "string") continue;
+
+    if (state === "csi") {
+      if (code >= 0x40 && code <= 0x7E) state = "ground";
+      continue;
+    }
+
+    if (state === "escape") {
+      const escapeState = stateForEscapeIntroducer(code);
+      if (escapeState !== undefined) {
+        state = escapeState;
         continue;
       }
-      if (introducer === 0x5D) {
-        index = skipString(value, index + 2, true) - 1;
+      if (code >= 0x20 && code <= 0x2F) {
+        state = "escape-intermediate";
         continue;
       }
-      if (introducer === 0x50 || introducer === 0x58 || introducer === 0x5E || introducer === 0x5F) {
-        index = skipString(value, index + 2, false) - 1;
-        continue;
+      state = "ground";
+      if (!isResidualControl(code)) sanitized += String.fromCharCode(code);
+      continue;
+    }
+
+    if (state === "escape-intermediate") {
+      if (code >= 0x20 && code <= 0x2F) continue;
+      state = "ground";
+      if (code < 0x30 || code > 0x7E) {
+        if (!isResidualControl(code)) sanitized += String.fromCharCode(code);
       }
-      index = skipEscapeSequence(value, index + 1) - 1;
       continue;
     }
-    if (code === csi) {
-      index = skipCsi(value, index + 1) - 1;
-      continue;
-    }
-    if (code === osc) {
-      index = skipString(value, index + 1, true) - 1;
-      continue;
-    }
-    if (code === dcs || code === sos || code === pm || code === apc) {
-      index = skipString(value, index + 1, false) - 1;
-      continue;
-    }
-    if ((code >= 0 && code <= 0x1F) || (code >= 0x7F && code <= 0x9F)) continue;
+
+    if (isResidualControl(code)) continue;
     sanitized += String.fromCharCode(code);
   }
   return sanitized.replace(/\p{Cf}/gu, "");

@@ -27,8 +27,8 @@ function anthropicAuth(value: string): ProviderAuthentication {
   } catch {
     // Some CLI versions expose a short human-readable status.
   }
-  if (/\b(logged in|authenticated)\b/i.test(value)) return "authenticated";
   if (/\b(not logged in|unauthenticated)\b/i.test(value)) return "unauthenticated";
+  if (/\b(logged in|authenticated)\b/i.test(value)) return "authenticated";
   return "unknown";
 }
 
@@ -46,6 +46,10 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       return { provider: "anthropic", installed: false, auth: "unknown", recovery: ["install-provider"] };
     }
     const authResult = await context.runProcess({ command: "claude", args: ["auth", "status"], cwd: context.cwd, timeoutMs: detectionTimeoutMs, ...(context.environment === undefined ? {} : { env: context.environment }) });
+    if (authResult.timedOut || authResult.canceled) {
+      const version = versionFrom(versionResult.stdout);
+      return { provider: "anthropic", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), recovery: ["retry"] };
+    }
     const auth = authResult.exitCode === 0 ? anthropicAuth(authResult.stdout) : "unauthenticated";
     const version = versionFrom(versionResult.stdout);
     return {
@@ -67,7 +71,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       const status = await detect(options.context);
       if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
       if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: ["authenticate"] };
-      return { modelId, availability: "known", recovery: [] };
+      return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     },
     async invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
       const base = { provider: "anthropic" as const, role: request.role, modelId: request.modelId };
@@ -79,8 +83,9 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       if (state !== undefined) return { ...base, state, recovery: ["retry"] };
       try {
         const parsed: unknown = JSON.parse(result.stdout);
-        const output = parsed && typeof parsed === "object" && typeof (parsed as Record<string, unknown>).result === "string"
-          ? (parsed as { result: string }).result : undefined;
+        const envelope = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined;
+        const output = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false && typeof envelope.result === "string"
+          ? envelope.result : undefined;
         if (output === undefined) throw new Error("missing result");
         return { ...base, state: "completed", output, recovery: [] };
       } catch {

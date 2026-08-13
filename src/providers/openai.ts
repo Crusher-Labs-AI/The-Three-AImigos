@@ -26,17 +26,24 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
   return undefined;
 }
 
-function codexOutput(stdout: string): string | undefined {
+function codexOutput(stdout: string): { state: "completed"; output: string } | { state: "failed" | "malformed-response" } {
   let output: string | undefined;
+  let turnCompleted = false;
+  let turnFailed = false;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
     const parsed: unknown = JSON.parse(line);
     if (!parsed || typeof parsed !== "object") continue;
-    const item = (parsed as Record<string, unknown>).item;
-    if (item && typeof item === "object" && (item as Record<string, unknown>).type === "agent_message" && typeof (item as Record<string, unknown>).text === "string") {
+    const event = parsed as Record<string, unknown>;
+    if (event.type === "turn.completed") turnCompleted = true;
+    if (event.type === "turn.failed" || event.type === "error") turnFailed = true;
+    const item = event.item;
+    if (event.type === "item.completed" && item && typeof item === "object" && (item as Record<string, unknown>).type === "agent_message" && typeof (item as Record<string, unknown>).text === "string") {
       output = (item as { text: string }).text;
     }
   }
-  return output;
+  if (turnFailed) return { state: "failed" };
+  if (!turnCompleted || output === undefined) return { state: "malformed-response" };
+  return { state: "completed", output };
 }
 
 export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
@@ -46,6 +53,10 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       return { provider: "openai", installed: false, auth: "unknown", recovery: ["install-provider"] };
     }
     const authResult = await context.runProcess({ command: "codex", args: ["login", "status"], cwd: context.cwd, timeoutMs: detectionTimeoutMs, ...(context.environment === undefined ? {} : { env: context.environment }) });
+    if (authResult.timedOut || authResult.canceled) {
+      const version = versionFrom(versionResult.stdout);
+      return { provider: "openai", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), recovery: ["retry"] };
+    }
     const auth = authResult.exitCode === 0 ? openAIAuth(authResult.stdout) : "unauthenticated";
     const version = versionFrom(versionResult.stdout);
     return { provider: "openai", installed: true, auth, ...(version === undefined ? {} : { version }), recovery: auth === "authenticated" ? [] : ["authenticate"] };
@@ -61,7 +72,7 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       const status = await detect(options.context);
       if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
       if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: ["authenticate"] };
-      return { modelId, availability: "known", recovery: [] };
+      return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     },
     async invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
       const base = { provider: "openai" as const, role: request.role, modelId: request.modelId };
@@ -71,9 +82,9 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       const state = processState(result);
       if (state !== undefined) return { ...base, state, recovery: ["retry"] };
       try {
-        const output = codexOutput(result.stdout);
-        if (output === undefined) throw new Error("missing agent message");
-        return { ...base, state: "completed", output, recovery: [] };
+        const parsed = codexOutput(result.stdout);
+        if (parsed.state !== "completed") return { ...base, state: parsed.state, recovery: ["retry"] };
+        return { ...base, state: "completed", output: parsed.output, recovery: [] };
       } catch {
         return { ...base, state: "malformed-response", recovery: ["retry"] };
       }

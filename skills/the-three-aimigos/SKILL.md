@@ -21,7 +21,7 @@ Choose exactly one of these mutually exclusive branches:
 
 1. Run `three-aimigos status` in the project root. If the project is unconfigured, run `three-aimigos init` before any work.
 2. Follow the [Routing policy](references/routing-policy.md). Obey the configured Focused, Standard, or Full Council profile; do not invent an unbounded workflow.
-3. After status confirms usable configuration, invoke `three-aimigos start` with the exact objective and relevant supported flags. Let the CLI enforce assignments, permissions, context, and limits.
+3. After status confirms usable configuration, invoke `three-aimigos start` with the exact objective and a whole-repository route from the policy. Let the CLI enforce assignments, permissions, context, disclosure, and limits.
 4. Present the CLI result using the [Response contracts](references/response-contracts.md).
 
 ## Role Boundaries
@@ -34,6 +34,6 @@ The active host coordinates the workflow; it is not another role. Keep the Audit
 
 ## Safety
 
-Before unusually broad context or Full Council work, disclose the configured provider/model, shared context, and expected calls. Never expose or store credentials.
+Every executable route uses whole-repository context and triggers the CLI's visible whole-repository disclosure before dispatch. Full Council additionally discloses its expected provider/model calls. For Focused and Standard, report only actual call context returned by the CLI; do not predict calls before dispatch. Never expose or store credentials.
 
 Stop when provider or audit limits are exhausted; do not retry indefinitely.

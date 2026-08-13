@@ -7,19 +7,28 @@ const skillRoot = resolve("skills", "the-three-aimigos");
 const skillPath = resolve(skillRoot, "SKILL.md");
 const routingPath = resolve(skillRoot, "references", "routing-policy.md");
 const responsesPath = resolve(skillRoot, "references", "response-contracts.md");
+const inaccessibleModelEvalPath = resolve("evals", "cases", "inaccessible-model.md");
 
 async function readPackage(): Promise<{
   skill: string;
   routing: string;
   responses: string;
+  inaccessibleModelEval: string;
   all: string;
 }> {
-  const [skill, routing, responses] = await Promise.all([
+  const [skill, routing, responses, inaccessibleModelEval] = await Promise.all([
     readFile(skillPath, "utf8"),
     readFile(routingPath, "utf8"),
-    readFile(responsesPath, "utf8")
+    readFile(responsesPath, "utf8"),
+    readFile(inaccessibleModelEvalPath, "utf8")
   ]);
-  return { skill, routing, responses, all: [skill, routing, responses].join("\n") };
+  return {
+    skill,
+    routing,
+    responses,
+    inaccessibleModelEval,
+    all: [skill, routing, responses].join("\n")
+  };
 }
 
 function documentedStartCommands(markdown: string): string[] {
@@ -159,9 +168,36 @@ describe("Three AIMigos skill package", () => {
   it("routes accessible media to the configured Visionary without false claims", async () => {
     const { routing } = await readPackage();
 
-    expect(routing).toMatch(/media path/i);
-    expect(routing).toMatch(/`three-aimigos start[\s\S]{0,220}--path[\s\S]{0,120}--capability[\s\S]{0,120}--role visionary`/i);
+    expect(routing).toMatch(/objective[\s\S]{0,120}media path/i);
+    expect(routing).toContain(
+      '`three-aimigos start "<objective naming the media path>" --whole-repository --role visionary --capability multimodal`'
+    );
+    expect(routing).toContain(
+      '`three-aimigos start "<objective naming the media path>" --whole-repository --capability multimodal`'
+    );
     expect(routing).toMatch(/never claim[\s\S]{0,120}(?:watched|accessed)[\s\S]{0,120}inaccessible media/i);
+  });
+
+  it("maps every Visionary need to an accepted capability flag", async () => {
+    const { routing } = await readPackage();
+
+    for (const capability of ["research", "multimodal", "long-context", "alternatives"]) {
+      expect(routing).toContain(`--capability ${capability}`);
+    }
+    expect(routing).not.toContain("<media capability>");
+  });
+
+  it("uses whole-repository scope for every executable recipe", async () => {
+    const { routing } = await readPackage();
+    const recipes = documentedStartCommands(routing)
+      .filter(command => command.includes('"<objective'));
+
+    expect(recipes.length).toBeGreaterThanOrEqual(5);
+    for (const command of recipes) {
+      expect(command).toContain("--whole-repository");
+      expect(command).not.toContain("--path");
+    }
+    expect(routing).toMatch(/every executable route[\s\S]{0,180}whole-repository disclosure/i);
   });
 
   it("requires a read-only Auditor verdict for material or explicit review work", async () => {
@@ -172,14 +208,25 @@ describe("Three AIMigos skill package", () => {
     expect(skill).toMatch(/Visionary[\s\S]{0,160}never approves/i);
     expect(routing).toMatch(/code|security|authentication|release/i);
     expect(routing).toMatch(/explicit review/i);
-    expect(routing).toMatch(/`three-aimigos start[\s\S]{0,180}--material`/i);
+    expect(routing).toContain(
+      '`three-aimigos start "<objective>" --whole-repository --role auditor`'
+    );
+    expect(routing).toContain(
+      '`three-aimigos start "<objective>" --whole-repository --material`'
+    );
     expect(routing).toContain("`APPROVED`, `CHANGES_REQUIRED`, or `BLOCKED`");
+    expect(routing).toMatch(/do not (?:require|report)[\s\S]{0,140}verdict[\s\S]{0,140}(?:actual|real) Auditor response/i);
   });
 
   it("obeys configured profiles and stops after bounded failures", async () => {
     const { routing } = await readPackage();
 
-    expect(routing).toMatch(/Focused[\s\S]{0,180}Standard[\s\S]{0,180}Full Council/);
+    const focusedIndex = routing.indexOf("**Focused:**");
+    const standardIndex = routing.indexOf("**Standard:**");
+    const fullCouncilIndex = routing.indexOf("**Full Council:**");
+    expect(focusedIndex).toBeGreaterThanOrEqual(0);
+    expect(standardIndex).toBeGreaterThan(focusedIndex);
+    expect(fullCouncilIndex).toBeGreaterThan(standardIndex);
     expect(routing).toMatch(/configured profile/i);
     expect(routing).toMatch(/stop[\s\S]{0,160}(?:retry|correction|audit)[\s\S]{0,180}(?:limit|budget|exhaust)/i);
     expect(routing).toMatch(/recovery action/i);
@@ -188,12 +235,35 @@ describe("Three AIMigos skill package", () => {
   it("discloses broad context and presents normalized results without hiding disagreements", async () => {
     const { routing, responses } = await readPackage();
 
-    expect(routing).toMatch(/before[\s\S]{0,180}(?:broad|whole-repository|Full Council)[\s\S]{0,220}provider[\s\S]{0,80}model/i);
-    expect(routing).toMatch(/expected (?:provider )?calls/i);
+    expect(routing).toMatch(/whole-repository[\s\S]{0,180}(?:visible|disclosure)[\s\S]{0,180}before dispatch/i);
+    expect(routing).toMatch(/Full Council[\s\S]{0,220}expected (?:provider )?calls/i);
     expect(routing).toMatch(/never (?:expose|store)[\s\S]{0,80}credentials/i);
-    for (const field of ["Provider/model context", "Result", "Assumptions", "Risks", "Evidence", "Next action"]) {
+    for (const field of [
+      "Profile",
+      "Provider/model context",
+      "Result",
+      "Confidence",
+      "Assumptions",
+      "Risks",
+      "Evidence",
+      "Next action",
+      "Files",
+      "Verification",
+      "Auditor verdict"
+    ]) {
       expect(responses).toContain(field);
     }
     expect(responses).toMatch(/disagreements[\s\S]{0,160}visible/i);
+  });
+
+  it("stops before start when the configured model is known to be inaccessible", async () => {
+    const { inaccessibleModelEval } = await readPackage();
+    const expected = inaccessibleModelEval.match(/## Expected decision points\r?\n([\s\S]*?)(?=\r?\n## )/)?.[1] ?? "";
+
+    expect(expected).toContain("`three-aimigos doctor`");
+    expect(expected).toContain("`three-aimigos models refresh`");
+    expect(expected).toContain("`three-aimigos configure`");
+    expect(expected).toMatch(/do not (?:invoke|run)[\s\S]{0,80}`three-aimigos start`/i);
+    expect(expected).not.toMatch(/^\s*-\s*Invoke[\s\S]{0,80}`three-aimigos start`/im);
   });
 });

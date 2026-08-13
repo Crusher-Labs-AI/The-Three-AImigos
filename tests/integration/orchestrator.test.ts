@@ -606,7 +606,7 @@ describe("start command", () => {
       materialDeliverable: true,
       wholeRepository: false
     });
-    expect(output.join("")).toBe("Workflow state: completed\nArchitect result: Implemented the requested change\nEvidence: src/index.ts updated\nAssumptions: None provided\nRisks: No integration environment was available\nNext action: Review the change\nFiles: src/index.ts\nVerification: npm test\n");
+    expect(output.join("")).toBe("Workflow state: completed\nProfile: standard\nArchitect result: Implemented the requested change\nConfidence: high\nEvidence: src/index.ts updated\nAssumptions: None provided\nRisks: No integration environment was available\nNext action: Review the change\nFiles: src/index.ts\nVerification: npm test\n");
 
     start.mockImplementation(() => {
       arguments_.push("--help");
@@ -620,7 +620,7 @@ describe("start command", () => {
     expect(output.join("")).toBe("Error: command failed\n");
   });
 
-  it("loads current project configuration at start time and invokes only injected adapters", async () => {
+  it("executes a whole-repository Focused request through the injected provider", async () => {
     const root = await mkdtemp(join(tmpdir(), "three-aimigos-start-"));
     roots.push(root);
     await mkdir(dirname(configPath(root)), { recursive: true });
@@ -654,7 +654,70 @@ describe("start command", () => {
       cwd: root,
       readOnly: false
     });
+    expect(output.join("")).toContain("Notice: Whole-repository context will be shared with configured providers before dispatch.\n");
     expect(output.join("")).toContain("Workflow state: completed\n");
+  });
+
+  it("renders actual call context, response confidence and verdicts, and sanitized disagreements", async () => {
+    const attack = (label: string): string => `${label}\u001B[31m visible\u001B[0m\u001B]8;;https://example.invalid\u0007\u001B]8;;\u0007\u202E`;
+    const result = resultForCli();
+    result.providerCalls = [{
+      role: "architect",
+      provider: "anthropic",
+      model: attack("model"),
+      availability: "verified",
+      phase: "execution",
+      readOnly: false,
+      conditional: false
+    }];
+    const architectResponse = result.responses[0];
+    if (architectResponse === undefined) throw new Error("Missing Architect fixture response");
+    result.responses = [
+      architectResponse,
+      {
+        role: "auditor",
+        verdict: "CHANGES_REQUIRED",
+        result: attack("Audit result"),
+        evidence: [attack("Audit evidence")],
+        assumptions: [],
+        risks: [],
+        confidence: "medium",
+        nextAction: "Revise",
+        files: ["src/index.ts"],
+        verification: ["npm test"]
+      }
+    ];
+    result.disagreements = [{
+      topic: attack("Scope"),
+      positions: [
+        { role: "architect", result: attack("Ship"), evidence: [attack("Build evidence")] },
+        { role: "auditor", result: attack("Revise"), evidence: [attack("Review evidence")], verdict: "BLOCKED" }
+      ]
+    }];
+    const services = {
+      doctor: vi.fn(),
+      status: vi.fn(),
+      refreshModels: vi.fn(),
+      start: vi.fn(() => Promise.resolve(result))
+    } as unknown as CliServices;
+    const output: string[] = [];
+
+    expect(await runCli(["start", "Render complete result", "--whole-repository"], {
+      services,
+      writeOut: value => output.push(value)
+    })).toBe(0);
+    const rendered = output.join("");
+    expect(rendered).toContain("Profile: standard\n");
+    expect(rendered).toContain("Provider calls:\n- Architect: anthropic / model visible (execution)\n");
+    expect(rendered).toContain("Confidence: high\n");
+    expect(rendered).toContain("Auditor verdict: CHANGES_REQUIRED\n");
+    expect(rendered).toContain("Confidence: medium\n");
+    expect(rendered).toContain("Disagreements:\nTopic: Scope visible\n");
+    expect(rendered).toContain("- Architect: Ship visible | Evidence: Build evidence visible\n");
+    expect(rendered).toContain("- Auditor: Revise visible | Evidence: Review evidence visible | Verdict: BLOCKED\n");
+    expect(rendered).not.toContain("\u001B");
+    expect(rendered).not.toContain("\u202E");
+    expect(rendered).not.toContain("https://example.invalid");
   });
 
   it("strips terminal control and format sequences from every provider-derived response field", async () => {
@@ -715,7 +778,9 @@ describe("start command", () => {
     expect(await runCli(["start", "Render terminal strings", "--path", "src/index.ts"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(output.join("")).toBe(
       "Workflow state: completed\n"
+      + "Profile: standard\n"
       + "Architect result: AB\n"
+      + "Confidence: high\n"
       + "Evidence: CD\n"
       + "Assumptions: EF\n"
       + "Risks: GH\n"
@@ -741,7 +806,9 @@ describe("start command", () => {
     expect(exitCode).toBe(0);
     expect(output).toBe(
       "Workflow state: completed\n"
+      + "Profile: standard\n"
       + "Architect result: AB\n"
+      + "Confidence: high\n"
       + "Evidence: CD\n"
       + "Assumptions: EF\n"
       + "Risks: GH\n"
@@ -767,7 +834,9 @@ describe("start command", () => {
     expect(exitCode).toBe(0);
     expect(output).toBe(
       "Workflow state: completed\n"
+      + "Profile: standard\n"
       + "Architect result: AB\n"
+      + "Confidence: high\n"
       + "Evidence: CD\n"
       + "Assumptions: EF\n"
       + "Risks: GH\n"
@@ -793,7 +862,9 @@ describe("start command", () => {
     expect(exitCode).toBe(0);
     expect(output).toBe(
       "Workflow state: completed\n"
+      + "Profile: standard\n"
       + "Architect result: A\nB\n"
+      + "Confidence: high\n"
       + "Evidence: C\nD\n"
       + "Assumptions: E\nF\n"
       + "Risks: GH\n"
@@ -819,7 +890,9 @@ describe("start command", () => {
     expect(exitCode).toBe(0);
     expect(output).toBe(
       "Workflow state: completed\n"
+      + "Profile: standard\n"
       + "Architect result: ApB\n"
+      + "Confidence: high\n"
       + "Evidence: Cplain D\n"
       + "Assumptions: E\n"
       + "Risks: FG\n"
@@ -845,7 +918,9 @@ describe("start command", () => {
     expect(exitCode).toBe(0);
     expect(output).toBe(
       "Workflow state: completed\n"
+      + "Profile: standard\n"
       + "Architect result: ABpC\n"
+      + "Confidence: high\n"
       + "Evidence: CD\n"
       + "Assumptions: EF\n"
       + "Risks: GH\n"

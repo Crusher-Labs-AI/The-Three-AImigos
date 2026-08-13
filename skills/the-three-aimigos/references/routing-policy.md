@@ -19,15 +19,30 @@ Do not reproduce provider selection, model catalogs, process execution, retries,
 
 - **Unconfigured:** run `three-aimigos init` before project work. Continue only after initialization succeeds.
 - **Configured:** inspect `three-aimigos status` and obey the configured profile.
-- **Focused:** invoke only the selected role with `three-aimigos start "<objective>" --role <role>`.
-- **Standard:** use `three-aimigos start "<objective>"` and add only relevant paths, acceptance criteria, capabilities, or `--material`.
-- **Full Council:** use the configured Full Council profile. Before a broad, whole-repository, or Full Council run, show the configured provider/model for each invoked role, shared context paths, and expected provider calls. Use `--whole-repository` only when the task requires it.
+- **Focused:** a role is required. Invoke only that role with `three-aimigos start "<objective>" --whole-repository --role <role>`.
+- **Standard:** never pass `--role`. Use `three-aimigos start "<objective>" --whole-repository`; the CLI invokes the Architect first, adds the Visionary only for declared capability needs, and adds the Auditor for material work.
+- **Full Council:** never pass `--role`. Use `three-aimigos start "<objective>" --whole-repository`; the configured profile owns its calls and disclosure.
+
+Every executable route uses `--whole-repository` because current provider command surfaces cannot enforce a narrower path manifest. The CLI emits its existing visible whole-repository disclosure before dispatch. Do not provide a `--path`-only recipe.
+
+Only Full Council discloses expected provider/model calls before dispatch. For ordinary Focused and Standard work, wait for the normalized result and report the actual calls it contains; never invent expected calls.
+
+## Visionary Capabilities
+
+Map needs only to accepted flags:
+
+- Current external information or source-finding: `--capability research`.
+- Video, image, audio, or other media inspection: `--capability multimodal`.
+- Large-document or extended-context analysis: `--capability long-context`.
+- Deliberate option generation or competing approaches: `--capability alternatives`.
 
 ## Required Routes
 
 - Keep the Auditor cross-provider by default. When configuration has reduced independence without an explicit recorded override, run `three-aimigos configure` and require confirmation before starting. Disclose reduced independence when an override exists.
-- For accessible video or other media, identify the media path and invoke `three-aimigos start "<objective>" --path "<media path>" --capability "<media capability>" --role visionary`. Never claim to have watched or accessed inaccessible media.
-- For material code, security, authentication, release work, or an explicit review request, ensure Auditor review through the CLI. For implementation, invoke `three-aimigos start "<objective>" --path "<path>" --acceptance "<criterion>" --material`. For review-only work, use `--role auditor`. Communicate exactly one verdict: `APPROVED`, `CHANGES_REQUIRED`, or `BLOCKED`.
+- For accessible video or other media under Focused, put the media path in the objective and use `three-aimigos start "<objective naming the media path>" --whole-repository --role visionary --capability multimodal`. Under Standard, use `three-aimigos start "<objective naming the media path>" --whole-repository --capability multimodal`; do not add a role flag. Never claim to have watched or accessed inaccessible media.
+- For a Focused review of code, security, authentication, release work, or another explicit review request, use `three-aimigos start "<objective>" --whole-repository --role auditor`. The Auditor remains read-only.
+- For Standard material code, security, authentication, release work, or explicit review, use `three-aimigos start "<objective>" --whole-repository --material`. Do not add `--role`; the Standard profile invokes the Auditor for material work.
+- Communicate exactly one Auditor verdict, `APPROVED`, `CHANGES_REQUIRED`, or `BLOCKED`, only when the actual CLI result contains an Auditor response. Do not require or report a final verdict before a real Auditor response is available.
 
 ## Failure Route
 

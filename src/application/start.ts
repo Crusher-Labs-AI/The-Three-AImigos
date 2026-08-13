@@ -199,6 +199,12 @@ function presentResponseList(values: readonly string[]): string {
   return rendered || "None provided";
 }
 
+function presentRole(role: "architect" | "auditor" | "visionary"): string {
+  if (role === "architect") return "Architect";
+  if (role === "auditor") return "Auditor";
+  return "Visionary";
+}
+
 export function presentWorkflowDisclosure(disclosure: WorkflowDisclosure): string {
   if (disclosure.type === "whole-repository") {
     return `Notice: ${disclosure.message}\n`;
@@ -216,8 +222,15 @@ export function presentWorkflowResult(result: WorkflowResult): string {
   const recovery = result.recovery.length === 0
     ? ""
     : `Recovery: ${result.recovery.join(", ")}\n`;
+  const providerCalls = result.providerCalls.length === 0
+    ? ""
+    : `Provider calls:\n${result.providerCalls.map(call =>
+      `- ${presentRole(call.role)}: ${presentResponseText(call.provider)} / ${presentResponseText(call.model)} (${presentResponseText(call.phase)})`
+    ).join("\n")}\n`;
   const responses = result.responses.flatMap(response => [
-    `${response.role === "architect" ? "Architect" : response.role === "auditor" ? "Auditor" : "Visionary"} result: ${presentResponseText(response.result)}`,
+    `${presentRole(response.role)} result: ${presentResponseText(response.result)}`,
+    ...(response.role === "auditor" ? [`Auditor verdict: ${response.verdict}`] : []),
+    `Confidence: ${response.confidence}`,
     `Evidence: ${presentResponseList(response.evidence)}`,
     `Assumptions: ${presentResponseList(response.assumptions)}`,
     `Risks: ${presentResponseList(response.risks)}`,
@@ -225,7 +238,15 @@ export function presentWorkflowResult(result: WorkflowResult): string {
     `Files: ${presentResponseList(response.files)}`,
     `Verification: ${presentResponseList(response.verification)}`
   ]);
-  return `Workflow state: ${result.state}\n${responses.join("\n")}${responses.length === 0 ? "" : "\n"}${recovery}`;
+  const disagreements = result.disagreements.length === 0
+    ? ""
+    : `Disagreements:\n${result.disagreements.flatMap(disagreement => [
+      `Topic: ${presentResponseText(disagreement.topic)}`,
+      ...disagreement.positions.map(position =>
+        `- ${presentRole(position.role)}: ${presentResponseText(position.result)} | Evidence: ${presentResponseList(position.evidence)}${position.verdict === undefined ? "" : ` | Verdict: ${position.verdict}`}`
+      )
+    ]).join("\n")}\n`;
+  return `Workflow state: ${result.state}\nProfile: ${result.profile}\n${providerCalls}${responses.join("\n")}${responses.length === 0 ? "" : "\n"}${disagreements}${recovery}`;
 }
 
 export function workflowExitCode(result: WorkflowResult): 0 | 1 | 2 {

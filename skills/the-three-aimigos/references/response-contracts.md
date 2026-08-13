@@ -1,17 +1,17 @@
 # Response Contracts
 
-Present normalized CLI output in this order:
+Present normalized CLI output without filling in missing facts:
 
-1. **Provider/model context:** profile plus the provider and model used for each invoked role.
-2. **Result:** the recommendation, deliverable, or workflow state.
-3. **Assumptions:** facts treated as true but not verified.
-4. **Risks:** unresolved concerns and their consequence.
-5. **Evidence:** inspected files, tests, commands, and supporting observations.
-6. **Next action:** the concrete user or recovery decision now required.
+1. **Result:** workflow state.
+2. **Profile:** the profile returned by the CLI.
+3. **Provider/model context:** each actual provider call returned by the CLI, including role, provider, model, and phase. If no call was returned, do not invent one.
+4. **Role responses:** for each response, show Result, Auditor verdict when present, Confidence, Evidence, Assumptions, Risks, Next action, Files, and Verification.
+5. **Disagreements:** topic plus every role's position, evidence, and Auditor verdict when present.
+6. **Recovery:** the CLI recovery actions for a stopped workflow.
 
 Keep disagreements visible and attribute each position to its role and evidence. Do not rewrite disagreement as consensus.
 
-For an Auditor response, place exactly one verdict near the top: `APPROVED`, `CHANGES_REQUIRED`, or `BLOCKED`. Treat approval as absent when no Auditor response was returned.
+For an Auditor response, place exactly one Auditor verdict near the top: `APPROVED`, `CHANGES_REQUIRED`, or `BLOCKED`. Treat approval as absent when no Auditor response was returned.
 
 For a stopped workflow, identify partial work, the exhausted limit or failure, and the CLI recovery action. Never imply completion after a stop.
 

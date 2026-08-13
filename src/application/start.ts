@@ -192,7 +192,9 @@ export function sanitizeTerminalText(value: string): string {
 }
 
 function prepareDisplayValue(value: string): string {
-  return redactSensitiveText(sanitizeTerminalText(value)).replace(/\r\n?|\n/g, "\\n");
+  // Collapse every visual line boundary before redaction so split credentials
+  // cannot bypass a single-line credential pattern in terminal output.
+  return redactSensitiveText(sanitizeTerminalText(value).replace(/\r\n?|[\n\u2028\u2029]/g, ""));
 }
 
 function presentResponseText(value: string): string {

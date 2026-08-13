@@ -6,16 +6,16 @@ Updated: 2026-08-13
 
 - Repository: `https://github.com/iambigd60/The-Three-AImigos`
 - Branch: `codex/three-aimigos-v1`
-- Completed through: Task 10, Role Contracts and Workflow Orchestration
-- Next task: Task 11, Privacy-Preserving Run Records
+- Completed through: Task 11, Privacy-Preserving Run Records
+- Next task: Task 12, Installer and Uninstaller
 - Implementation plan: `docs/superpowers/plans/2026-08-12-the-three-aimigos-v1.md`
 - Design specification: `docs/superpowers/specs/2026-08-12-the-three-aimigos-design.md`
 
-Task 10 passed five independent repair/review gates and a final controller adjudication for terminal escape-sequence presentation. The workflow system, profile behavior, scope enforcement, provider contracts, and CLI presentation are now implemented. The final controller verification passed after the escape-control correction.
+Task 11 added privacy-preserving run records: default runs retain only allowlisted metadata, full records require a run-bound pre-run confirmation, and recorder failures cannot change workflow execution. The task passed a focused final review after the correction-failure and schema-invariant regressions were addressed.
 
 ## Verified State
 
-- Full verification: 281 of 281 tests passed
+- Full verification: 307 of 307 tests passed
 - Type checking, linting, and production build passed
 - Production dependency audit: 0 known vulnerabilities
 - No live-provider or billable acceptance calls have been run
@@ -41,7 +41,7 @@ npm ci
 npm run verify
 ```
 
-Then open Task 11 in the implementation plan and begin with its failing retention tests.
+Then open Task 12 in the implementation plan and begin with its failing isolated-home install and uninstall tests.
 
 ## Local-Only Evidence
 

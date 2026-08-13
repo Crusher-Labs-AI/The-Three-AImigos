@@ -12,6 +12,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "build": "tsup",
+    "prerequisites": "npm run build && node dist/cli.js prerequisites",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest",

@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { CommanderError } from "commander";
 import { runDoctor } from "../../src/application/doctor.js";
+import { runPrerequisites } from "../../src/application/prerequisites.js";
 import { runStatus } from "../../src/application/status.js";
 import { refreshModels, validateModelsRefreshResult } from "../../src/application/models.js";
 import { createDefaultCliServices, runCli } from "../../src/cli.js";
-import type { ProviderInvocation } from "../../src/providers/types.js";
+import type { ProviderAdapter, ProviderAuthentication, ProviderInvocation, ProviderStatus } from "../../src/providers/types.js";
 
 const report = await runDoctor({
   loadConfig: () => Promise.resolve({ schemaVersion: 1, profile: "standard", roles: {
@@ -48,6 +49,85 @@ describe("status and CLI", () => {
     expect(refresh.mock.calls).toEqual([[{ allowProbe: false }], [{ allowProbe: true }]]);
     expect(await runCli(["--version"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(output.join("")).toContain("0.1.0-alpha.0");
+  });
+
+  it("runs the prerequisite check without a model probe", async () => {
+    const output: string[] = [];
+    const prerequisiteReport = await runPrerequisites({
+      nodeVersion: "22.0.0",
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve({ provider, installed: true, auth: provider === "google-gemini" ? "unknown" : "authenticated", recovery: provider === "google-gemini" ? ["authenticate"] : [] })
+    });
+    const prerequisites = vi.fn(() => Promise.resolve(prerequisiteReport));
+    const services = { doctor: () => Promise.resolve(report), status: () => Promise.resolve(report), prerequisites, refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 }) };
+
+    expect(await runCli(["prerequisites", "--json"], { services, writeOut: value => output.push(value) })).toBe(0);
+    expect(prerequisites).toHaveBeenCalledOnce();
+    expect(JSON.parse(output.join(""))).toMatchObject({ command: "prerequisites", overall: "ready" });
+  });
+
+  it("fails closed without serializing malformed prerequisite reports", async () => {
+    const output: string[] = [];
+    const services = {
+      doctor: () => Promise.resolve(report),
+      status: () => Promise.resolve(report),
+      prerequisites: () => Promise.resolve({ secret: "SECRET_PREREQUISITE" } as never),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 })
+    };
+
+    expect(await runCli(["prerequisites", "--json"], { services, writeOut: value => output.push(value) })).toBe(2);
+    expect(output.join("")).not.toContain("SECRET_PREREQUISITE");
+    expect(output.join("")).toContain('"overall": "unsafe"');
+    expect(output.join("")).toContain('"exitCode": 2');
+    expect(output.join("")).toContain('"status": "unknown"');
+    expect(output.join("")).toContain('"action": null');
+  });
+
+  it("rejects an injected ready report with an unknown required check", async () => {
+    const output: string[] = [];
+    const base = await runPrerequisites({
+      nodeVersion: "22.0.0",
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve({ provider, installed: true, auth: provider === "google-gemini" ? "unknown" : "authenticated", recovery: provider === "google-gemini" ? ["authenticate"] : [] })
+    });
+    const services = {
+      doctor: () => Promise.resolve(report),
+      status: () => Promise.resolve(report),
+      prerequisites: () => Promise.resolve({ ...base, checks: base.checks.map(check => check.id === "anthropic" ? { ...check, status: "unknown" as const, action: null } : check) }),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 })
+    };
+
+    expect(await runCli(["prerequisites", "--json"], { services, writeOut: value => output.push(value) })).toBe(2);
+    expect(output.join("")).toContain('"overall": "unsafe"');
+  });
+
+  it("runs only local provider detection for the default prerequisite service", async () => {
+    const validateModel = vi.fn();
+    const invoke = vi.fn();
+    const adapters = new Map<ProviderAdapter["id"], ProviderAdapter>();
+    const detects = new Map<ProviderAdapter["id"], ReturnType<typeof vi.fn>>();
+    for (const id of ["anthropic", "openai", "google-gemini", "xai"] as const) {
+      const auth: ProviderAuthentication = id === "google-gemini" ? "unknown" : "authenticated";
+      const recovery: ProviderStatus["recovery"] = id === "google-gemini" ? ["authenticate"] : [];
+      const detect = vi.fn(() => Promise.resolve({ provider: id, installed: true, auth, recovery }));
+      detects.set(id, detect);
+      adapters.set(id, {
+        id,
+        displayName: id,
+        detect,
+        discoverModels: vi.fn(() => Promise.resolve([])),
+        validateModel,
+        invoke
+      });
+    }
+    const runProcess = vi.fn(() => Promise.resolve({ exitCode: 0, stdout: "git version 2.0.0", stderr: "", timedOut: false, canceled: false }));
+    const services = createDefaultCliServices("C:/repo", { registry: { get: id => adapters.get(id), all: () => [...adapters.values()] }, context: { cwd: "C:/repo", runProcess } });
+
+    await expect(services.prerequisites?.()).resolves.toMatchObject({ overall: "ready", exitCode: 0 });
+    expect(validateModel).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(runProcess).toHaveBeenCalledWith(expect.objectContaining({ command: "git", args: ["--version"] }));
+    for (const detect of detects.values()) expect(detect).toHaveBeenCalledOnce();
   });
 
   it("keeps Commander and service failures in-band and secret-free", async () => {

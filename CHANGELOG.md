@@ -6,6 +6,7 @@ All notable project changes will be recorded here.
 
 ### Added
 
+- A non-billable prerequisite diagnostic available as `npm run prerequisites` or `three-aimigos prerequisites`, with actionable checks for Node.js, Git, the three core provider CLIs, and optional Grok Build.
 - Public README with an accurate private-repository and unpublished-prerelease status.
 - Installation guidance for Codex, Claude Code, Gemini CLI, local receipt-backed host integrations, and future host-native distribution.
 - Complete CLI, roles, profiles, model catalog, security, privacy, recovery, troubleshooting, contribution, and vulnerability-reporting documentation.

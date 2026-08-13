@@ -45,6 +45,7 @@ Install and authenticate the provider CLIs using the [step-by-step installation 
 npm ci
 npm run build
 npm link
+three-aimigos prerequisites
 three-aimigos install --host all
 three-aimigos doctor
 three-aimigos init
@@ -52,7 +53,7 @@ three-aimigos status
 three-aimigos start "Review the current change and implement the accepted fixes" --whole-repository --material --acceptance "Tests pass"
 ```
 
-Before `init`, `doctor` can correctly report that configuration is unavailable; follow its recovery instruction, initialize the project, and run it again. During `init`, select the **Standard** profile for the example above. See [how to invoke a workflow](docs/usage.md#invoke-the-three-aimigos) for Focused, Standard, and Full Council commands.
+Run `three-aimigos prerequisites` before `init` to check Node.js, Git, all three core provider CLIs, and optional Grok Build. From an unlinked repository checkout, use `npm run prerequisites` instead. The diagnostic only runs local version and sign-in checks; it does not invoke models or make billable probes. Before `init`, `doctor` can correctly report that configuration is unavailable; follow its recovery instruction, initialize the project, and run it again. During `init`, select the **Standard** profile for the example above. See [how to invoke a workflow](docs/usage.md#invoke-the-three-aimigos) for Focused, Standard, and Full Council commands.
 
 `--whole-repository` is currently required for executable provider workflows. Although the CLI signature retains `--path <path>` as a future-compatible interface, path-only starts fail closed before provider calls because the configured provider command surfaces cannot enforce a narrow manifest. Do not broaden a request merely to bypass that limitation. Executable starts visibly disclose whole-repository context, expected provider calls, and coordination handoffs before they occur.
 

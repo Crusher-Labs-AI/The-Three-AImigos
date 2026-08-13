@@ -9,6 +9,7 @@ three-aimigos install [--host codex|claude|gemini|all] [--dry-run]
 three-aimigos init
 three-aimigos configure
 three-aimigos doctor [--json]
+three-aimigos prerequisites [--json]
 three-aimigos models refresh [--allow-probe]
 three-aimigos start <objective> [--acceptance <criterion>] [--path <path>] [--capability <need>] [--role <role>] [--material] [--whole-repository]
 three-aimigos status [--json]
@@ -30,6 +31,10 @@ Changes role assignments and the workflow profile. Use it instead of editing mod
 ### `doctor`
 
 Checks project configuration, local state, provider installation, authentication status, and the selected Google backend. `--json` emits a sanitized machine-readable report. Doctor reports recovery commands and does not grant missing credentials.
+
+### `prerequisites`
+
+Checks the machine before project initialization: Node.js 22+, Git, Claude Code, Codex, Gemini CLI, and optional Grok Build. It reports the next install or sign-in action and exits `1` only when a required item needs attention. It runs local version and authentication-status checks only; it never invokes a model or makes a billable probe. Gemini CLI does not provide a separate safe status check, so run `gemini` once to sign in; `init` requests confirmation before any potentially billable model-access probe. Exit code `2` means the diagnostic itself could not produce a trustworthy report.
 
 ### `models refresh`
 

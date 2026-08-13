@@ -8,6 +8,7 @@ import { isProxy } from "node:util/types";
 import { z } from "zod";
 import packageJson from "../package.json" with { type: "json" };
 import { runDoctor, type HealthDependencies, type HealthReport } from "./application/doctor.js";
+import { runPrerequisites, sanitizePrerequisitesReport, type PrerequisitesReport } from "./application/prerequisites.js";
 import { runStatus } from "./application/status.js";
 import { refreshModels, validateModelsRefreshResult, type ModelsRefreshResult } from "./application/models.js";
 import { refreshCatalog } from "./catalog/catalog.js";
@@ -19,6 +20,7 @@ import { createDefaultProviderRegistry, type ProviderRegistry } from "./provider
 import type { ProviderAdapter, ProviderContext } from "./providers/types.js";
 import { runProcess } from "./runtime/process-runner.js";
 import { presentReport } from "./ui/presenter.js";
+import { presentPrerequisites } from "./ui/prerequisites-presenter.js";
 import { sanitizeHealthReport } from "./application/doctor.js";
 import { runInit } from "./application/init.js";
 import { runConfigure } from "./application/configure.js";
@@ -38,6 +40,7 @@ import { runUninstall, type UninstallResult } from "./application/uninstall.js";
 export interface CliServices {
   doctor(): Promise<HealthReport>;
   status(): Promise<HealthReport>;
+  prerequisites?(): Promise<PrerequisitesReport>;
   refreshModels(options: { allowProbe: boolean }): Promise<ModelsRefreshResult>;
   init?(): Promise<void>;
   configure?(): Promise<void>;
@@ -196,10 +199,20 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
     detectProvider: async id => registry.get(id)?.detect({ cwd: root, runProcess }) ?? { provider: id, installed: false, auth: "unknown", recovery: ["install-provider"] }
   };
   const doctor = (): Promise<HealthReport> => runDoctor(health);
+  const prerequisites = (): Promise<PrerequisitesReport> => runPrerequisites({
+    nodeVersion: process.versions.node,
+    gitInstalled: async () => {
+      const result = await context.runProcess({ command: "git", args: ["--version"], cwd: root, timeoutMs: 5_000 });
+      if (result.timedOut || result.canceled) return "unknown";
+      return result.exitCode === 0 ? "installed" : "missing";
+    },
+    detectProvider: async provider => registry.get(provider)?.detect(context) ?? { provider, installed: false, auth: "unknown", recovery: ["install-provider"] }
+  });
   const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   return {
     doctor,
     status: () => runStatus({ inspect: () => doctor() }),
+    prerequisites,
     init: async () => { await runInit({
       root,
       io: createPromptWizardIO(writeOut),
@@ -289,6 +302,13 @@ export function createProgram(options: CliOptions, state: { exitCode: number; ac
   };
   reportCommand("doctor", () => options.services.doctor());
   reportCommand("status", () => options.services.status());
+  program.command("prerequisites").option("--json").action(async (_commandOptions, command: Command) => {
+    state.actionStarted = true;
+    if (options.services.prerequisites === undefined) throw new Error("Prerequisite check unavailable");
+    const report = sanitizePrerequisitesReport(await options.services.prerequisites());
+    state.exitCode = report.exitCode;
+    options.writeOut(presentPrerequisites(report, command.opts<{ json?: unknown }>().json === true ? "json" : "text"));
+  });
   program.command("models").command("refresh").option("--allow-probe").action(async (_commandOptions, command: Command) => {
     state.actionStarted = true;
     const allowProbe = command.opts<{ allowProbe?: unknown }>().allowProbe === true;

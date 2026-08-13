@@ -18,6 +18,23 @@ The orchestrator calls provider-owned command-line tools and relies on their loc
 
 Each provider must be installed, available on `PATH`, and authenticated in the same operating-system environment where you run `three-aimigos`. The commands below may open a browser or interactive sign-in flow. Do not put API keys in `.three-aimigos/config.json`.
 
+## Run the prerequisite check
+
+After cloning the repository, run this diagnostic before linking the CLI:
+
+```powershell
+npm ci
+npm run prerequisites
+```
+
+After the CLI is installed or linked, the equivalent command is:
+
+```text
+three-aimigos prerequisites [--json]
+```
+
+It checks Node.js 22+, Git, Claude Code, Codex, Gemini CLI, and optional Grok Build. The three core provider CLIs must be present before initialization; optional Grok does not affect the result. The command only runs local version and sign-in-status checks, so it does not invoke a model or make a billable probe. Gemini CLI does not expose a separate safe authentication-status command, so the check asks you to run `gemini` once; `three-aimigos init` then requests confirmation before any potentially billable model-access probe.
+
 ## Install the provider CLIs
 
 ### Step 1: Install Codex for ChatGPT
@@ -122,6 +139,7 @@ Authorized collaborators can use an existing checkout:
 npm ci
 npm run build
 npm link
+three-aimigos prerequisites
 three-aimigos --version
 ```
 
@@ -238,9 +256,10 @@ three-aimigos install --host codex
 
 ## Diagnose and initialize
 
-Run diagnostics from the target project:
+Run the prerequisite check, then project diagnostics from the target project:
 
 ```text
+three-aimigos prerequisites [--json]
 three-aimigos doctor [--json]
 ```
 

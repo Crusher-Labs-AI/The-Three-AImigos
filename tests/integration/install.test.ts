@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -6,10 +6,13 @@ import { runCli } from "../../src/cli.js";
 import {
   installReceiptPath,
   installedSkillPath,
+  hostIntegrationJournalPath,
+  hostRecoveryDirectory,
   readInstallReceipt,
   runInstall,
   type InstallRequest
 } from "../../src/application/install.js";
+import { runUninstall } from "../../src/application/uninstall.js";
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -130,6 +133,132 @@ describe("host skill installation", () => {
     }
   });
 
+  it("binds ownership to its installed root when environment overrides later change", async () => {
+    const data = await fixture();
+    try {
+      const originalRoot = join(data.home, "..", "original-codex");
+      const changedRoot = join(data.home, "..", "changed-codex");
+      await runInstall({ ...request(data, ["codex"]), environment: { CODEX_HOME: originalRoot } });
+      const unowned = join(changedRoot, "skills", "the-three-aimigos", "SKILL.md");
+      await mkdir(join(unowned, ".."), { recursive: true });
+      await writeFile(unowned, "# Three AIMigos\n\nUse the CLI.\n", "utf8");
+      const receipt = await readInstallReceipt(data.home);
+      expect(receipt?.files[0]).toMatchObject({ configRoot: originalRoot, skillRoot: join(originalRoot, "skills", "the-three-aimigos") });
+      await runUninstall({ home: data.home, projectRoot: data.home, environment: { CODEX_HOME: changedRoot } });
+      expect(await exists(join(originalRoot, "skills", "the-three-aimigos", "SKILL.md"))).toBe(false);
+      await expect(readFile(unowned, "utf8")).resolves.toBe("# Three AIMigos\n\nUse the CLI.\n");
+    } finally {
+      await rm(join(data.home, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("fails safe on pre-root-bound receipts rather than deleting under a changed environment", async () => {
+    const data = await fixture();
+    try {
+      const changedRoot = join(data.home, "..", "changed-codex");
+      const unowned = join(changedRoot, "skills", "the-three-aimigos", "SKILL.md");
+      await mkdir(join(unowned, ".."), { recursive: true });
+      await writeFile(unowned, "# Three AIMigos\n\nUse the CLI.\n", "utf8");
+      await mkdir(join(data.home, ".three-aimigos"), { recursive: true });
+      await writeFile(installReceiptPath(data.home), JSON.stringify({
+        schemaVersion: 2,
+        packageVersion: "1.2.3",
+        files: [{ host: "codex", logicalPath: "SKILL.md", packageVersion: "1.2.3", sha256: "e".repeat(64) }]
+      }), "utf8");
+      await expect(runUninstall({ home: data.home, projectRoot: data.home, environment: { CODEX_HOME: changedRoot } })).rejects.toThrow("requires repair");
+      await expect(readFile(unowned, "utf8")).resolves.toBe("# Three AIMigos\n\nUse the CLI.\n");
+    } finally {
+      await rm(join(data.home, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the captured original in the explicit recovery directory after a post-capture mutation", async () => {
+    const data = await fixture();
+    try {
+      await runInstall(request(data, ["codex"]));
+      await writeFile(data.sourceSkillPath, "# Three AIMigos v2\n", "utf8");
+      const result = await runInstall(request(data, ["codex"]), {
+        afterOwnedFileCapture: async ({ recoveryPath }) => { await writeFile(recoveryPath, "changed through an open handle\n", "utf8"); }
+      });
+      expect(result.updated).toEqual(["codex"]);
+      expect(result.recoveryArtifacts).toHaveLength(1);
+      expect(result.recoveryArtifacts[0]).toContain(hostRecoveryDirectory(data.home, join(data.home, ".codex")));
+      await expect(readFile(result.recoveryArtifacts[0] ?? "", "utf8")).resolves.toBe("changed through an open handle\n");
+      await expect(readFile(installedSkillPath(data.home, "codex"), "utf8")).resolves.toBe("# Three AIMigos v2\n");
+      expect(await readInstallReceipt(data.home)).toMatchObject({ recovery: [{ path: result.recoveryArtifacts[0] }] });
+    } finally {
+      await rm(join(data.home, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("recovers a destination published before its receipt after an interruption", async () => {
+    const data = await fixture();
+    try {
+      await runInstall(request(data, ["codex"]));
+      await writeFile(data.sourceSkillPath, "# Three AIMigos v2\n", "utf8");
+      await expect(runInstall(request(data, ["codex"]), {
+        afterDestinationPublish: () => Promise.reject(new Error("simulated interruption"))
+      })).rejects.toThrow("simulated interruption");
+      expect(await exists(hostIntegrationJournalPath(data.home))).toBe(true);
+      await expect(readFile(installedSkillPath(data.home, "codex"), "utf8")).resolves.toBe("# Three AIMigos v2\n");
+      await runInstall(request(data, ["codex"]));
+      expect(await exists(hostIntegrationJournalPath(data.home))).toBe(false);
+      const recoveredReceipt = await readInstallReceipt(data.home);
+      expect(recoveredReceipt?.files.some(file => file.logicalPath === "SKILL.md" && /^[a-f0-9]{64}$/.test(file.sha256))).toBe(true);
+      await runUninstall({ home: data.home, projectRoot: data.home, environment: {} });
+      expect(await exists(installedSkillPath(data.home, "codex"))).toBe(false);
+    } finally {
+      await rm(join(data.home, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("removes only unchanged obsolete packaged resources and retains modified obsolete resources", async () => {
+    const data = await fixture();
+    try {
+      const reference = join(data.packageRoot, "skills", "the-three-aimigos", "references", "obsolete.md");
+      await mkdir(join(reference, ".."), { recursive: true });
+      await writeFile(reference, "old packaged reference\n", "utf8");
+      await runInstall(request(data, ["codex"]));
+      const destination = join(data.home, ".codex", "skills", "the-three-aimigos", "references", "obsolete.md");
+      await unlink(reference);
+      const removed = await runInstall(request(data, ["codex"]));
+      expect(await exists(destination)).toBe(false);
+      expect(removed.recoveryArtifacts).toHaveLength(1);
+      await writeFile(reference, "old packaged reference\n", "utf8");
+      await runInstall(request(data, ["codex"]));
+      await writeFile(destination, "local obsolete edit\n", "utf8");
+      await unlink(reference);
+      const retained = await runInstall(request(data, ["codex"]));
+      expect(retained.retainedModified).toEqual(["codex"]);
+      await expect(readFile(destination, "utf8")).resolves.toBe("local obsolete edit\n");
+    } finally {
+      await rm(join(data.home, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a source file changed to a link while snapshotting", async () => {
+    const data = await fixture();
+    try {
+      const outside = join(data.home, "..", "outside-skill.md");
+      await writeFile(outside, "outside\n", "utf8");
+      try {
+        await expect(runInstall(request(data, ["codex"]), {
+          beforeSourceFileRead: async ({ logicalPath, path }) => {
+            if (logicalPath !== "SKILL.md") return;
+            await unlink(path);
+            await symlink(outside, path, "file");
+          }
+        })).rejects.toThrow("Canonical skill contains an unsafe path");
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "EPERM") return;
+        throw error;
+      }
+      expect(await exists(installedSkillPath(data.home, "codex"))).toBe(false);
+    } finally {
+      await rm(join(data.home, ".."), { recursive: true, force: true });
+    }
+  });
+
   it("preserves the prior file and receipt when receipt publication fails", async () => {
     const data = await fixture();
     try {
@@ -205,7 +334,7 @@ describe("host skill installation", () => {
       doctor: () => Promise.reject(new Error("unused")),
       status: () => Promise.reject(new Error("unused")),
       refreshModels: () => Promise.resolve({ refreshed: 0, verified: 0, unavailable: 0 }),
-      install: (value: unknown) => { calls.push(value); return Promise.resolve({ installed: ["codex" as const], updated: [], refusedUnowned: [], retainedModified: [], wouldInstall: [] }); }
+      install: (value: unknown) => { calls.push(value); return Promise.resolve({ installed: ["codex" as const], updated: [], refusedUnowned: [], retainedModified: [], wouldInstall: [], recoveryArtifacts: [] }); }
     };
     const output: string[] = [];
     expect(await runCli(["install", "--host", "codex", "--dry-run"], { services, writeOut: value => output.push(value) })).toBe(0);
@@ -216,7 +345,7 @@ describe("host skill installation", () => {
     const unavailable = { ...services, install: () => Promise.reject(new Error("Canonical skill is unavailable")) };
     expect(await runCli(["install", "--dry-run"], { services: unavailable, writeOut: () => {}, writeErr: value => errors.push(value) })).toBe(2);
     expect(errors).toEqual(["Error: Canonical skill is unavailable\n"]);
-    const conflicts = { ...services, install: () => Promise.resolve({ installed: [], updated: [], refusedUnowned: ["codex" as const], retainedModified: [], wouldInstall: [] }) };
+    const conflicts = { ...services, install: () => Promise.resolve({ installed: [], updated: [], refusedUnowned: ["codex" as const], retainedModified: [], wouldInstall: [], recoveryArtifacts: [] }) };
     expect(await runCli(["install", "--host", "codex"], { services: conflicts, writeOut: () => {} })).toBe(1);
   });
 });

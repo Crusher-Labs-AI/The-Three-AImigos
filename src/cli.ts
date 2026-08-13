@@ -236,11 +236,11 @@ function listHosts(hosts: readonly string[]): string {
 }
 
 function presentInstallResult(result: InstallResult): string {
-  return `Installed: ${listHosts(result.installed)}\nUpdated: ${listHosts(result.updated)}\nUnowned retained: ${listHosts(result.refusedUnowned)}\nModified retained: ${listHosts(result.retainedModified)}\nDry run: ${listHosts(result.wouldInstall)}\n`;
+  return `Installed: ${listHosts(result.installed)}\nUpdated: ${listHosts(result.updated)}\nUnowned retained: ${listHosts(result.refusedUnowned)}\nModified retained: ${listHosts(result.retainedModified)}\nRecovery retained: ${result.recoveryArtifacts.length === 0 ? "none" : result.recoveryArtifacts.join(", ")}\nDry run: ${listHosts(result.wouldInstall)}\n`;
 }
 
 function presentUninstallResult(result: UninstallResult): string {
-  return `Removed: ${listHosts(result.removed)}\nModified retained: ${listHosts(result.retainedModified)}\nDry run: ${listHosts(result.wouldRemove)}\nProject config removed: ${result.removedProjectConfig ? "yes" : "no"}\nProject config dry run: ${result.wouldRemoveProjectConfig ? "yes" : "no"}\n`;
+  return `Removed: ${listHosts(result.removed)}\nModified retained: ${listHosts(result.retainedModified)}\nRecovery retained: ${result.recoveryArtifacts.length === 0 ? "none" : result.recoveryArtifacts.join(", ")}\nDry run: ${listHosts(result.wouldRemove)}\nProject config removed: ${result.removedProjectConfig ? "yes" : "no"}\nProject config dry run: ${result.wouldRemoveProjectConfig ? "yes" : "no"}\n`;
 }
 
 function safeInstallError(error: unknown): string | undefined {

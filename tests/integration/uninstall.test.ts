@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runCli } from "../../src/cli.js";
 import { configDirectory, configPath } from "../../src/config/paths.js";
-import { installedSkillPath, readInstallReceipt, runInstall } from "../../src/application/install.js";
+import { hostRecoveryDirectory, installedSkillPath, readInstallReceipt, runInstall } from "../../src/application/install.js";
 import { runUninstall } from "../../src/application/uninstall.js";
 
 async function exists(path: string): Promise<boolean> {
@@ -57,6 +57,35 @@ describe("host skill uninstallation", () => {
       expect(result.retainedModified).toEqual(["codex"]);
       await expect(readFile(destination, "utf8")).resolves.toBe("editor changes\n");
       expect(await readInstallReceipt(data.home)).toMatchObject({ files: [{ host: "codex", logicalPath: "SKILL.md" }] });
+    } finally {
+      await rm(data.root, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves a captured original and declines an external project config after a directory swap", async () => {
+    const data = await installedFixture();
+    try {
+      const destination = installedSkillPath(data.home, "codex");
+      const outside = join(data.root, "outside-config");
+      await mkdir(outside, { recursive: true });
+      await writeFile(join(outside, "config.json"), "outside\n", "utf8");
+      try {
+        const result = await runUninstall({ home: data.home, projectRoot: data.projectRoot, removeProjectConfig: true }, {
+          afterOwnedFileCapture: async ({ recoveryPath, path }) => {
+            if (path === destination) await writeFile(recoveryPath, "changed after capture\n", "utf8");
+          },
+          beforeProjectConfigCapture: async () => {
+            await rm(configDirectory(data.projectRoot), { recursive: true, force: true });
+            await symlink(outside, configDirectory(data.projectRoot), process.platform === "win32" ? "junction" : "dir");
+          }
+        });
+        expect(result.recoveryArtifacts.some(path => path.includes(hostRecoveryDirectory(data.home, join(data.home, ".codex"))))).toBe(true);
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "EPERM") return;
+        await expect(readFile(join(outside, "config.json"), "utf8")).resolves.toBe("outside\n");
+        expect(error).toBeInstanceOf(Error);
+      }
+      await expect(readFile(join(outside, "config.json"), "utf8")).resolves.toBe("outside\n");
     } finally {
       await rm(data.root, { recursive: true, force: true });
     }
@@ -149,7 +178,7 @@ describe("host skill uninstallation", () => {
       doctor: () => Promise.reject(new Error("unused")),
       status: () => Promise.reject(new Error("unused")),
       refreshModels: () => Promise.resolve({ refreshed: 0, verified: 0, unavailable: 0 }),
-      uninstall: (value: unknown) => { calls.push(value); return Promise.resolve({ removed: [], retainedModified: [], wouldRemove: [], removedProjectConfig: false, wouldRemoveProjectConfig: false }); }
+      uninstall: (value: unknown) => { calls.push(value); return Promise.resolve({ removed: [], retainedModified: [], wouldRemove: [], removedProjectConfig: false, wouldRemoveProjectConfig: false, recoveryArtifacts: [] }); }
     };
     expect(await runCli(["uninstall", "--dry-run", "--remove-project-config"], { services, writeOut: () => {} })).toBe(0);
     expect(calls).toEqual([{ dryRun: true, removeProjectConfig: true }]);

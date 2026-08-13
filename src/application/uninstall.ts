@@ -1,19 +1,27 @@
 import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, readFile, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, open, rename } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { configDirectory, configPath } from "../config/paths.js";
 import {
+  applyReceiptChange,
   assertManagedPath,
-  hostConfigRoot,
-  installedSkillPath,
+  boundInstalledSkillPath,
+  clearHostIntegrationJournal,
+  createInstallReceipt,
+  hostIds,
+  hostRecoveryDirectory,
   readInstallReceipt,
+  recoverPendingHostIntegrationJournal,
+  skillRootForConfigRoot,
   withHostIntegrationLock,
   writeInstallReceipt,
   type HostId,
+  type InstallDependencies,
   type InstallEnvironment,
-  type InstallReceipt
+  type InstallReceipt,
+  type ReceiptFile
 } from "./install.js";
 
 export interface UninstallRequest {
@@ -25,8 +33,11 @@ export interface UninstallRequest {
 }
 
 export interface UninstallDependencies {
-  beforeOwnedFileCapture?: (file: { host: HostId; logicalPath: string; path: string }) => Promise<void>;
-  beforeReceiptPublish?: () => Promise<void>;
+  beforeOwnedFileCapture?: InstallDependencies["beforeOwnedFileCapture"] | undefined;
+  afterOwnedFileCapture?: InstallDependencies["afterOwnedFileCapture"] | undefined;
+  afterDestinationPublish?: InstallDependencies["afterDestinationPublish"] | undefined;
+  beforeReceiptPublish?: InstallDependencies["beforeReceiptPublish"] | undefined;
+  beforeProjectConfigCapture?: (() => Promise<void>) | undefined;
 }
 
 export interface UninstallResult {
@@ -35,17 +46,18 @@ export interface UninstallResult {
   wouldRemove: HostId[];
   removedProjectConfig: boolean;
   wouldRemoveProjectConfig: boolean;
+  recoveryArtifacts: string[];
 }
 
-interface CapturedFile {
-  rollback(): Promise<void>;
-  finalize(): Promise<void>;
+interface ProjectConfigTarget {
+  root: string;
+  rootStats: Stats;
+  directory: string;
+  directoryStats: Stats;
+  path: string;
+  fileStats: Stats;
 }
-
-type FileState =
-  | { state: "missing" }
-  | { state: "not-regular" }
-  | { state: "regular"; content: Buffer };
+type FileState = { state: "missing" } | { state: "not-regular" } | { state: "regular"; content: Buffer };
 
 function isCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;
@@ -61,201 +73,161 @@ function sameIdentity(left: Stats, right: Stats): boolean {
     && left.birthtimeMs === right.birthtimeMs && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
 }
 
-function sha256(value: Buffer): string {
-  return createHash("sha256").update(value).digest("hex");
+function sameObject(left: Stats, right: Stats): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.birthtimeMs === right.birthtimeMs;
 }
 
-function receiptKey(host: HostId, logicalPath: string): string {
-  return `${host}\0${logicalPath}`;
-}
-
-function addHost(target: HostId[], host: HostId): void {
-  if (!target.includes(host)) target.push(host);
-}
+function sha256(value: Buffer): string { return createHash("sha256").update(value).digest("hex"); }
+function addHost(target: HostId[], host: HostId): void { if (!target.includes(host)) target.push(host); }
+function addPath(target: string[], path: string): void { if (!target.includes(path)) target.push(path); }
 
 async function fileState(path: string): Promise<FileState> {
-  let before: Stats;
-  try { before = await lstat(path); }
-  catch (error) {
-    if (isCode(error, "ENOENT")) return { state: "missing" };
-    throw error;
-  }
-  if (before.isSymbolicLink() || !before.isFile()) return { state: "not-regular" };
-  const content = await readFile(path);
-  const after = await lstat(path);
-  if (after.isSymbolicLink() || !after.isFile()) return { state: "not-regular" };
-  if (!sameIdentity(before, after)) throw new Error("File changed while reading");
-  return { state: "regular", content };
-}
-
-async function restoreCapturedFile(backup: string, path: string): Promise<boolean> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try { handle = await open(path, "r"); }
+  catch (error) { if (isCode(error, "ENOENT")) return { state: "missing" }; throw error; }
   try {
-    await link(backup, path);
-    await rm(backup, { force: false });
-    return true;
-  } catch (error) {
-    if (isCode(error, "EEXIST")) return false;
-    throw error;
-  }
+    const before = await handle.stat();
+    if (!before.isFile()) return { state: "not-regular" };
+    const content = await handle.readFile();
+    const after = await handle.stat();
+    const named = await lstat(path);
+    if (named.isSymbolicLink() || !named.isFile() || !sameIdentity(before, after) || !sameIdentity(after, named)) throw new Error("File changed while reading");
+    return { state: "regular", content };
+  } finally { await handle.close(); }
 }
 
-async function captureOwnedFile(
-  host: HostId,
-  logicalPath: string,
-  configRoot: string,
-  path: string,
-  expectedHash: string,
-  dependencies: UninstallDependencies
-): Promise<CapturedFile | undefined> {
-  await dependencies.beforeOwnedFileCapture?.({ host, logicalPath, path });
-  await assertManagedPath(configRoot, path);
-  const backup = join(dirname(path), `.${logicalPath.replaceAll("/", "-")}.three-aimigos-${randomUUID()}.backup`);
-  try { await rename(path, backup); }
-  catch (error) {
-    if (isCode(error, "ENOENT")) return undefined;
-    throw error;
-  }
-  const captured = await fileState(backup);
-  if (captured.state !== "regular" || sha256(captured.content) !== expectedHash) {
-    if (!(await restoreCapturedFile(backup, path))) throw new Error("Managed file changed during uninstallation; backup retained");
-    return undefined;
-  }
-  return {
-    async rollback(): Promise<void> {
-      if (!(await restoreCapturedFile(backup, path))) throw new Error("Unable to restore managed file");
-    },
-    async finalize(): Promise<void> { await rm(backup, { force: true }); }
-  };
+function receiptWithout(receipt: InstallReceipt, file: ReceiptFile): InstallReceipt {
+  return createInstallReceipt(receipt.packageVersion, receipt.files.filter(item => !(item.host === file.host && item.configRoot === file.configRoot && item.logicalPath === file.logicalPath)), receipt.recovery);
 }
 
-function assertProjectChild(root: string, path: string): void {
-  const value = relative(root, path);
-  if (value === "" || value === ".." || value.startsWith(`..${sep}`) || isAbsolute(value)) throw new Error("Invalid project configuration path");
-}
+function projectRecoveryDirectory(root: string): string { return join(root, ".three-aimigos-recovery"); }
 
-async function projectConfigTarget(projectRoot: string): Promise<string | undefined> {
+async function projectConfigTarget(projectRoot: string): Promise<ProjectConfigTarget | undefined> {
   const root = absolutePath(projectRoot, "project root");
   let rootStats: Stats;
   try { rootStats = await lstat(root); }
-  catch (error) { throw isCode(error, "ENOENT") ? new Error("Project root is unavailable") : error; }
+  catch (error) { if (isCode(error, "ENOENT")) return undefined; throw error; }
   if (rootStats.isSymbolicLink()) throw new Error("Refusing linked project root");
-  if (!rootStats.isDirectory()) throw new Error("Project root is not a directory");
+  if (!rootStats.isDirectory()) throw new Error("Invalid project root");
   const directory = configDirectory(root);
-  const path = configPath(root);
-  assertProjectChild(root, directory);
-  assertProjectChild(root, path);
   let directoryStats: Stats;
   try { directoryStats = await lstat(directory); }
-  catch (error) {
-    if (isCode(error, "ENOENT")) return undefined;
-    throw error;
-  }
-  if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) throw new Error("Refusing linked project configuration path");
-  let configStats: Stats;
-  try { configStats = await lstat(path); }
-  catch (error) {
-    if (isCode(error, "ENOENT")) return undefined;
-    throw error;
-  }
-  if (configStats.isSymbolicLink() || !configStats.isFile()) throw new Error("Refusing linked project configuration path");
-  return path;
+  catch (error) { if (isCode(error, "ENOENT")) return undefined; throw error; }
+  if (directoryStats.isSymbolicLink()) throw new Error("Refusing linked project configuration path");
+  if (!directoryStats.isDirectory()) throw new Error("Invalid project configuration path");
+  const path = configPath(root);
+  let fileStats: Stats;
+  try { fileStats = await lstat(path); }
+  catch (error) { if (isCode(error, "ENOENT")) return undefined; throw error; }
+  if (fileStats.isSymbolicLink()) throw new Error("Refusing linked project configuration path");
+  if (!fileStats.isFile()) throw new Error("Invalid project configuration path");
+  return { root, rootStats, directory, directoryStats, path, fileStats };
 }
 
-async function removeProjectConfig(path: string): Promise<boolean> {
-  const backup = join(dirname(path), `.config.json.three-aimigos-${randomUUID()}.backup`);
-  try { await rename(path, backup); }
-  catch (error) {
-    if (isCode(error, "ENOENT")) return false;
-    throw error;
+async function assertProjectTargetCurrent(target: ProjectConfigTarget): Promise<void> {
+  const rootStats = await lstat(target.root);
+  const directoryStats = await lstat(target.directory);
+  const fileStats = await lstat(target.path);
+  if (rootStats.isSymbolicLink()) throw new Error("Refusing linked project root");
+  if (directoryStats.isSymbolicLink() || fileStats.isSymbolicLink()) throw new Error("Refusing linked project configuration path");
+  if (!sameObject(target.rootStats, rootStats) || !sameObject(target.directoryStats, directoryStats) || !sameIdentity(target.fileStats, fileStats)) {
+    throw new Error("Project configuration changed during removal; retained safely");
   }
-  const state = await fileState(backup);
-  if (state.state !== "regular") {
-    if (!(await restoreCapturedFile(backup, path))) throw new Error("Project configuration changed during removal; backup retained");
-    throw new Error("Refusing linked project configuration path");
-  }
-  await rm(backup, { force: false });
-  return true;
 }
 
-function receiptWith(files: Iterable<InstallReceipt["files"][number]>, packageVersion: string): InstallReceipt {
-  return {
-    schemaVersion: 2,
-    packageVersion,
-    files: [...files].sort((left, right) => {
-      const host = left.host.localeCompare(right.host);
-      return host === 0 ? left.logicalPath.localeCompare(right.logicalPath) : host;
-    })
-  };
+async function ensureProjectRecoveryDirectory(root: string): Promise<string> {
+  const directory = projectRecoveryDirectory(root);
+  try {
+    const state = await lstat(directory);
+    if (state.isSymbolicLink() || !state.isDirectory()) throw new Error("Refusing linked project recovery path");
+  } catch (error) {
+    if (!isCode(error, "ENOENT")) throw error;
+    await mkdir(directory, { mode: 0o700 });
+    const state = await lstat(directory);
+    if (state.isSymbolicLink() || !state.isDirectory()) throw new Error("Refusing linked project recovery path", { cause: error });
+  }
+  return directory;
 }
 
-async function uninstall(
-  options: UninstallRequest,
-  home: string,
-  projectRoot: string,
-  dryRun: boolean,
-  removeConfig: boolean,
-  dependencies: UninstallDependencies
-): Promise<UninstallResult> {
-  const result: UninstallResult = { removed: [], retainedModified: [], wouldRemove: [], removedProjectConfig: false, wouldRemoveProjectConfig: false };
-  const target = removeConfig ? await projectConfigTarget(projectRoot) : undefined;
-  const receipt = await readInstallReceipt(home);
-  if (receipt !== undefined) {
-    let receiptFiles = new Map(receipt.files.map(file => [receiptKey(file.host, file.logicalPath), file]));
-    for (const entry of receipt.files) {
-      const configRoot = hostConfigRoot(home, entry.host, options.environment);
-      const path = installedSkillPath(home, entry.host, entry.logicalPath, options.environment);
-      await assertManagedPath(configRoot, path);
-      const current = await fileState(path);
-      if (current.state === "missing") {
-        if (!dryRun) {
-          const nextFiles = new Map(receiptFiles);
-          nextFiles.delete(receiptKey(entry.host, entry.logicalPath));
-          await writeInstallReceipt(home, receiptWith(nextFiles.values(), receipt.packageVersion), dependencies);
-          receiptFiles = nextFiles;
-        }
-        continue;
-      }
-      if (current.state !== "regular" || sha256(current.content) !== entry.sha256) {
-        addHost(result.retainedModified, entry.host);
-        continue;
-      }
-      if (dryRun) {
-        addHost(result.wouldRemove, entry.host);
-        continue;
-      }
-      const captured = await captureOwnedFile(entry.host, entry.logicalPath, configRoot, path, entry.sha256, dependencies);
-      if (captured === undefined) {
-        addHost(result.retainedModified, entry.host);
-        continue;
-      }
-      const nextFiles = new Map(receiptFiles);
-      nextFiles.delete(receiptKey(entry.host, entry.logicalPath));
-      try {
-        await writeInstallReceipt(home, receiptWith(nextFiles.values(), receipt.packageVersion), dependencies);
-      } catch (error) {
-        await captured.rollback();
-        throw error;
-      }
-      await captured.finalize();
-      receiptFiles = nextFiles;
-      addHost(result.removed, entry.host);
-    }
+async function removeProjectConfig(target: ProjectConfigTarget, dependencies: UninstallDependencies): Promise<string> {
+  await dependencies.beforeProjectConfigCapture?.();
+  // Node has no fd-relative rename. This is a revalidated identity window, not a destructive unlink: any mismatch fails and leaves the capture for recovery.
+  await assertProjectTargetCurrent(target);
+  const recoveryDirectory = await ensureProjectRecoveryDirectory(target.root);
+  const recoveryPath = join(recoveryDirectory, `config.${randomUUID()}.recovery`);
+  await assertProjectTargetCurrent(target);
+  await rename(target.path, recoveryPath);
+  const rootStats = await lstat(target.root);
+  const directoryStats = await lstat(target.directory);
+  const recovered = await lstat(recoveryPath);
+  if (rootStats.isSymbolicLink() || directoryStats.isSymbolicLink() || !sameObject(target.rootStats, rootStats)
+    || !sameObject(target.directoryStats, directoryStats) || recovered.isSymbolicLink() || !recovered.isFile()) {
+    throw new Error("Project configuration changed during removal; captured file retained in recovery");
   }
-  if (target !== undefined) {
-    if (dryRun) result.wouldRemoveProjectConfig = true;
-    else result.removedProjectConfig = await removeProjectConfig(target);
-  }
-  result.removed = result.removed.filter(host => !result.retainedModified.includes(host));
-  result.wouldRemove = result.wouldRemove.filter(host => !result.retainedModified.includes(host));
+  return recoveryPath;
+}
+
+function orderedHosts(value: HostId[]): HostId[] { return [...value].sort((left, right) => hostIds.indexOf(left) - hostIds.indexOf(right)); }
+
+function installDependencies(value: UninstallDependencies): InstallDependencies {
+  const result: InstallDependencies = {};
+  if (value.beforeOwnedFileCapture !== undefined) result.beforeOwnedFileCapture = value.beforeOwnedFileCapture;
+  if (value.afterOwnedFileCapture !== undefined) result.afterOwnedFileCapture = value.afterOwnedFileCapture;
+  if (value.afterDestinationPublish !== undefined) result.afterDestinationPublish = value.afterDestinationPublish;
+  if (value.beforeReceiptPublish !== undefined) result.beforeReceiptPublish = value.beforeReceiptPublish;
   return result;
 }
 
 export async function runUninstall(options: UninstallRequest, dependencies: UninstallDependencies = {}): Promise<UninstallResult> {
   const home = absolutePath(options.home ?? homedir(), "home directory");
-  const projectRoot = absolutePath(options.projectRoot ?? process.cwd(), "project root");
-  const dryRun = options.dryRun === true;
-  const removeConfig = options.removeProjectConfig === true;
-  const effectiveOptions: UninstallRequest = { ...options, environment: options.environment ?? process.env };
-  const action = (): Promise<UninstallResult> => uninstall(effectiveOptions, home, projectRoot, dryRun, removeConfig, dependencies);
-  return dryRun ? action() : withHostIntegrationLock(home, action);
+  const result: UninstallResult = { removed: [], retainedModified: [], wouldRemove: [], removedProjectConfig: false, wouldRemoveProjectConfig: false, recoveryArtifacts: [] };
+  const transactionDependencies = installDependencies(dependencies);
+  return withHostIntegrationLock(home, async () => {
+    if (options.dryRun !== true) await recoverPendingHostIntegrationJournal(home);
+    let receipt = await readInstallReceipt(home);
+    if (receipt !== undefined) {
+      const modifiedHosts = new Set<HostId>();
+      for (const entry of receipt.files) {
+        const destination = boundInstalledSkillPath(entry);
+        await assertManagedPath(entry.configRoot, destination);
+        const state = await fileState(destination);
+        if (state.state !== "missing" && (state.state !== "regular" || sha256(state.content) !== entry.sha256)) modifiedHosts.add(entry.host);
+      }
+      for (const entry of [...receipt.files]) {
+        if (entry.skillRoot !== skillRootForConfigRoot(entry.host, entry.configRoot)) throw new Error("Installation receipt is invalid");
+        const destination = boundInstalledSkillPath(entry);
+        await assertManagedPath(entry.configRoot, destination);
+        if (modifiedHosts.has(entry.host)) { addHost(result.retainedModified, entry.host); continue; }
+        const state = await fileState(destination);
+        if (state.state === "missing") {
+          if (options.dryRun) addHost(result.wouldRemove, entry.host);
+          else { receipt = receiptWithout(receipt, entry); await writeInstallReceipt(home, receipt, transactionDependencies); addHost(result.removed, entry.host); }
+          continue;
+        }
+        if (state.state !== "regular" || sha256(state.content) !== entry.sha256) { addHost(result.retainedModified, entry.host); continue; }
+        if (options.dryRun) { addHost(result.wouldRemove, entry.host); continue; }
+        const artifactPath = join(hostRecoveryDirectory(home, entry.configRoot), `${entry.logicalPath.split("/").join("--")}.${randomUUID()}.recovery`);
+        const artifact = { host: entry.host, configRoot: entry.configRoot, skillRoot: entry.skillRoot, logicalPath: entry.logicalPath, originalSha256: entry.sha256, operation: "remove" as const, path: artifactPath };
+        const next = createInstallReceipt(receipt.packageVersion, receiptWithout(receipt, entry).files, [...receipt.recovery, artifact]);
+        const applied = await applyReceiptChange({ home, previous: receipt, next, host: entry.host, configRoot: entry.configRoot, skillRoot: entry.skillRoot, logicalPath: entry.logicalPath, destination, expectedHash: entry.sha256, replacement: undefined, replacementHash: undefined, recovery: artifact, dependencies: transactionDependencies });
+        if (applied === "retained") { addPath(result.recoveryArtifacts, artifactPath); addHost(result.retainedModified, entry.host); continue; }
+        try { await writeInstallReceipt(home, next, transactionDependencies); await clearHostIntegrationJournal(home); }
+        catch (error) { await applied.rollback(); throw error; }
+        receipt = next;
+        addHost(result.removed, entry.host);
+        addPath(result.recoveryArtifacts, artifactPath);
+      }
+    }
+    if (options.removeProjectConfig === true) {
+      const target = await projectConfigTarget(options.projectRoot ?? process.cwd());
+      if (target !== undefined) {
+        if (options.dryRun) result.wouldRemoveProjectConfig = true;
+        else { const recovery = await removeProjectConfig(target, dependencies); result.removedProjectConfig = true; addPath(result.recoveryArtifacts, recovery); }
+      }
+    }
+    result.removed = orderedHosts(result.removed);
+    result.retainedModified = orderedHosts(result.retainedModified);
+    result.wouldRemove = orderedHosts(result.wouldRemove);
+    return result;
+  });
 }

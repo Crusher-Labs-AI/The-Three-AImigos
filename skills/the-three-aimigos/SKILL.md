@@ -10,9 +10,10 @@ Use the installed `three-aimigos` CLI for every role invocation. Do not imperson
 ## Workflow
 
 1. Run `three-aimigos status` in the project root. If the project is unconfigured, run `three-aimigos init` before any work.
-2. Follow the [Routing policy](references/routing-policy.md). Obey the configured Focused, Standard, or Full Council profile; do not invent an unbounded workflow.
-3. Invoke `three-aimigos start` with the exact objective and relevant flags. Let the CLI enforce assignments, permissions, context, and limits.
-4. Present the CLI result using the [Response contracts](references/response-contracts.md).
+2. If the selected provider or model is already known to be unavailable or inaccessible, do not invoke `three-aimigos start`. First run `three-aimigos doctor`. Then run `three-aimigos models refresh` or `three-aimigos configure` if needed, or stop.
+3. Follow the [Routing policy](references/routing-policy.md). Obey the configured Focused, Standard, or Full Council profile; do not invent an unbounded workflow.
+4. Only after configuration is usable, invoke `three-aimigos start` with the exact objective and relevant flags. Let the CLI enforce assignments, permissions, context, and limits.
+5. Present the CLI result using the [Response contracts](references/response-contracts.md).
 
 ## Role Boundaries
 
@@ -26,6 +27,6 @@ The active host coordinates the workflow; it is not another role. Keep the Audit
 
 Before unusually broad context or Full Council work, disclose the configured provider/model, shared context, and expected calls. Never expose or store credentials.
 
-Before `three-aimigos start`, if the selected provider or model is unavailable or inaccessible, do not invoke `three-aimigos start`. Do not invent `--model`, `--provider`, or another override. Use one of exactly: `three-aimigos doctor`; `three-aimigos models refresh`; `three-aimigos configure`; or stop. Start only after configuration is usable. No silent fallback.
+Do not invent `--model`, `--provider`, or another override. No silent fallback.
 
 Stop when provider or audit limits are exhausted; do not retry indefinitely.

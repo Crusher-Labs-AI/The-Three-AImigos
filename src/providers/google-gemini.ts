@@ -20,7 +20,8 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
     async validateModel(modelId, options): Promise<ModelAccess> { const status = await detect(options.context); return status.health === "healthy" && modelId.trim() !== "" ? { modelId, availability: "known", recovery: [] } : { modelId, availability: "unavailable", recovery: modelId.trim() === "" ? ["choose-model"] : status.recovery }; },
     async invoke(request) {
       const base = { provider: "google-gemini" as const, role: request.role, modelId: request.modelId };
-      if (request.modelId.trim() === "") return { ...base, state: "failed" as const, recovery: ["choose-model"] as const };
+      const modelId = request.modelId.trim();
+      if (modelId === "" || modelId.startsWith("-")) return { ...base, state: "failed" as const, recovery: ["choose-model"] as const };
       const args = ["--prompt", "", "--model", request.modelId, "--output-format", "json", ...(request.readOnly ? ["--approval-mode", "plan"] : [])];
       const result = await invokeProcess({ command: "gemini", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = invocationState(result); if (state !== undefined) return { ...base, state, recovery: ["retry"] };

@@ -39,6 +39,11 @@ describe("Google adapters", () => {
     await expect(createGoogleAntigravityAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run })).resolves.toMatchObject({ auth: "unknown", health: "unavailable", recovery: ["retry"] });
   });
 
+  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("preserves retry when Antigravity validation detection is interrupted", async processResult => {
+    const h = harness([processResult]);
+    await expect(createGoogleAntigravityAdapter(h.run).validateModel("agy-explicit", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } })).resolves.toEqual({ modelId: "agy-explicit", availability: "unavailable", recovery: ["retry"] });
+  });
+
   it("fails closed for Antigravity invocation when help has no confirmed surface", async () => {
     const h = harness([ok("agy 1.2.3"), ok("Usage: agy [command]")]);
     const adapter = createGoogleAntigravityAdapter(h.run);
@@ -69,6 +74,18 @@ describe("Google adapters", () => {
     const h = harness([]);
     await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "  ", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true })).resolves.toMatchObject({ state: "failed", recovery: ["choose-model"] });
     expect(h.requests).toEqual([]);
+  });
+
+  it("rejects option-shaped Gemini models without running a process", async () => {
+    const h = harness([]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "--help", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true })).resolves.toMatchObject({ state: "failed", recovery: ["choose-model"] });
+    expect(h.requests).toEqual([]);
+  });
+
+  it("preserves completed Gemini response whitespace", async () => {
+    const h = harness([ok('{"response":"  answer\\n"}')]);
+    const result = await createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false });
+    expect(result).toMatchObject({ state: "completed", output: "  answer\n" });
   });
 
   it.each([

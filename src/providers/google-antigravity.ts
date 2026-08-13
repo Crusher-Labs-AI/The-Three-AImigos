@@ -11,7 +11,7 @@ export function createGoogleAntigravityAdapter(invokeProcess: ProviderProcessRun
   return {
     id: "google-antigravity", displayName: "Google Antigravity", detect,
     discoverModels() { return Promise.resolve([]); },
-    async validateModel(modelId, options): Promise<ModelAccess> { const status = await detect(options.context); return { modelId, availability: "unavailable", recovery: status.installed ? ["reconfigure-google-backend"] : ["install-provider"] }; },
+    async validateModel(modelId, options): Promise<ModelAccess> { const status = await detect(options.context); return { modelId, availability: "unavailable", recovery: status.recovery.includes("retry") ? status.recovery : status.installed ? ["reconfigure-google-backend"] : ["install-provider"] }; },
     async invoke(request) {
       const base = { provider: "google-antigravity" as const, role: request.role, modelId: request.modelId };
       const help = await invokeProcess({ command: "agy", args: ["--help"], cwd: request.cwd, timeoutMs: Math.min(request.timeoutMs, timeoutMs), ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });

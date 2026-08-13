@@ -20,10 +20,21 @@ describe("xAI adapter and default registry", () => {
   });
 
   it("lists models only after help confirms the models subcommand and marks aliases", async () => {
-    const h = harness([ok("Commands:\n  models  List models"), ok('{"models":[{"id":"grok-4","name":"Grok 4"},{"id":"latest","alias":true}]}')]);
+    const h = harness([ok("COMMANDS:\n  models  List models\nOptions:\n  --help  Show help"), ok('{"models":[{"id":"grok-4","name":"Grok 4"},{"id":"latest","alias":true}]}')]);
     const models = await createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run });
     expect(h.requests.map(request => request.args)).toEqual([["--help"], ["models"]]);
     expect(models).toEqual(expect.arrayContaining([expect.objectContaining({ id: "latest", capabilities: ["alias"] })]));
+  });
+
+  it.each([
+    "Examples:\n  models of leadership",
+    "Usage: grok\n  models  List models",
+    "Commands:\n  models of leadership",
+    "Commands:\n  chat  Start chat\nExamples:\n  models  List models"
+  ])("does not run grok models without a structural command entry", async help => {
+    const h = harness([ok(help)]);
+    await expect(createXAIAdapter(h.run).discoverModels({ cwd: "C:/repo", runProcess: h.run })).resolves.toEqual([]);
+    expect(h.requests.map(request => request.args)).toEqual([["--help"]]);
   });
 
   it("does not run grok models when help does not expose it", async () => {
@@ -46,6 +57,12 @@ describe("xAI adapter and default registry", () => {
   it("rejects blank xAI models before any process call", async () => {
     const h = harness([]);
     await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: " ", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false })).resolves.toMatchObject({ state: "failed", recovery: ["choose-model"] });
+    expect(h.requests).toEqual([]);
+  });
+
+  it("rejects option-shaped xAI models before any process call", async () => {
+    const h = harness([]);
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "--help", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false })).resolves.toMatchObject({ state: "failed", recovery: ["choose-model"] });
     expect(h.requests).toEqual([]);
   });
 
@@ -78,6 +95,12 @@ describe("xAI adapter and default registry", () => {
     expect(h.requests.map(request => request.args)).toEqual([["--help"], ["--model", "grok-explicit", "--output-format", "json"]]);
     expect(h.requests[1]?.input).toBe("think");
     expect(result).toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it("preserves completed xAI response whitespace", async () => {
+    const h = harness([ok("Usage: grok --model <id> --output-format json"), ok('{"response":"  answer\\n"}')]);
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false });
+    expect(result).toMatchObject({ state: "completed", output: "  answer\n" });
   });
 
   it("builds the complete default registry and still rejects duplicates", () => {

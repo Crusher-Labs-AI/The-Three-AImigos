@@ -127,6 +127,15 @@ describe("OpenAI adapter", () => {
       .resolves.toMatchObject({ state: "failed" });
   });
 
+  it.each([
+    "turn.cancelled",
+    "turn.canceled"
+  ])("fails closed on OpenAI cancellation terminal %s", async type => {
+    const h = harness([ok(`${JSON.stringify({ type })}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}`)]);
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
+      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", recovery: ["retry"] });
+  });
+
   it("permits normal lifecycle and progress items before the terminal", async () => {
     const h = harness([ok('{"type":"thread.started"}\n{"type":"turn.started"}\n{"type":"item.started","item":{"type":"reasoning"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}')]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))

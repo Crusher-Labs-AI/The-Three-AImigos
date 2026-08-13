@@ -43,7 +43,7 @@ function codexOutput(stdout: string): { state: "completed"; output: string } | {
       if (turnCompleted || turnFailed) invalidOrder = true;
       turnCompleted = true;
     }
-    if (event.type === "turn.failed" || event.type === "error") {
+    if (event.type === "turn.failed" || event.type === "turn.cancelled" || event.type === "turn.canceled" || event.type === "error") {
       if (turnCompleted || turnFailed) invalidOrder = true;
       turnFailed = true;
     }

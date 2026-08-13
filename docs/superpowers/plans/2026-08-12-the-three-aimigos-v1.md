@@ -249,9 +249,9 @@ it("rejects a same-provider Auditor under the default policy", () => {
     schemaVersion: 1,
     profile: "standard",
     roles: {
-      architect: { provider: "openai", model: "gpt-a" },
-      auditor: { provider: "openai", model: "gpt-b" },
-      visionary: { provider: "google-gemini", model: "gemini-a" }
+      architect: { provider: "openai", model: "gpt-a", availability: "verified" },
+      auditor: { provider: "openai", model: "gpt-b", availability: "verified" },
+      visionary: { provider: "google-gemini", model: "gemini-a", availability: "verified" }
     },
     requireCrossProviderAuditor: true,
     maxAuditRounds: 2,

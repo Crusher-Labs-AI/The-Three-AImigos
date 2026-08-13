@@ -3,3 +3,6 @@
 node_modules/
 dist/
 coverage/
+.three-aimigos/state.json
+.three-aimigos/runs/
+*.tmp

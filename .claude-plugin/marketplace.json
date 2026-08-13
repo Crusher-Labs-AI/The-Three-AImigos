@@ -1,0 +1,22 @@
+{
+  "name": "the-three-aimigos",
+  "description": "A multi-provider AI orchestration plugin for IDE terminals.",
+  "owner": {
+    "name": "iambigd60"
+  },
+  "plugins": [
+    {
+      "name": "the-three-aimigos",
+      "version": "0.1.0-alpha.0",
+      "description": "A multi-provider AI orchestration plugin for IDE terminals.",
+      "author": {
+        "name": "iambigd60"
+      },
+      "license": "MIT",
+      "source": {
+        "source": "github",
+        "repo": "iambigd60/The-Three-AImigos"
+      }
+    }
+  ]
+}

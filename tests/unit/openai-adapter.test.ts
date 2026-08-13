@@ -146,7 +146,14 @@ describe("OpenAI adapter", () => {
   it("permits normal lifecycle and progress items before a terminal event", async () => {
     const h = harness([ok('{"type":"thread.started"}\n{"type":"turn.started"}\n{"type":"item.started","item":{"type":"reasoning"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","usage":{}}')]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "completed", output: "answer", recovery: [] });
+      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "completed", output: "answer", usage: { inputTokens: 2, outputTokens: 2, totalTokens: 4, reporting: "partial-estimate" }, recovery: [] });
+  });
+
+  it("maps usage from Codex's completed turn without retaining its event payload", async () => {
+    const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":2,"output_tokens":4,"total_tokens":14,"api_key":"must-not-leak"}}')]);
+    const result = await h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+    expect(result).toMatchObject({ state: "completed", usage: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 4, totalTokens: 14, reporting: "exact" } });
+    expect(JSON.stringify(result)).not.toMatch(/api_key|must-not-leak/);
   });
 
   it("accepts the documented no-model terminal and preserves an observed substitute for orchestration to reject", async () => {

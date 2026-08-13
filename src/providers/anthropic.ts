@@ -1,4 +1,5 @@
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
+import { estimateVisibleTextUsage, parseTokenUsage } from "./token-usage.js";
 import type {
   ModelAccess,
   ProviderAdapter,
@@ -83,7 +84,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
         const observedModelId = typeof envelope?.model === "string" && envelope.model.trim() !== ""
           ? envelope.model : undefined;
         if (output === undefined || observedModelId === undefined) throw new Error("missing result");
-        return { ...base, observedModelId, state: "completed", output, recovery: [] };
+        return { ...base, observedModelId, state: "completed", output, usage: parseTokenUsage(envelope?.usage) ?? estimateVisibleTextUsage(request.prompt, output), recovery: [] };
       } catch {
         return { ...base, state: "malformed-response", recovery: ["retry"] };
       }

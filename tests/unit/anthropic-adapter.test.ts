@@ -75,7 +75,14 @@ describe("Anthropic adapter", () => {
     const roles = ["architect", "visionary", "auditor"] as const;
     const results = await Promise.all(roles.map(role => h.adapter.invoke({ role, modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 1234, readOnly: true, cancelSignal: controller.signal })));
     expect(h.requests).toEqual(roles.map(() => ({ command: "claude", args: ["--print", "--model", "claude-explicit", "--output-format", "json", "--permission-mode", "plan"], cwd: "C:/repo", input: "audit", timeoutMs: 1234, cancelSignal: controller.signal })));
-    expect(results).toEqual(roles.map(role => ({ provider: "anthropic", role, modelId: "claude-explicit", observedModelId: "claude-explicit", state: "completed", output: "normalized answer", recovery: [] })));
+    expect(results).toEqual(roles.map(role => ({ provider: "anthropic", role, modelId: "claude-explicit", observedModelId: "claude-explicit", state: "completed", output: "normalized answer", usage: { inputTokens: 2, outputTokens: 5, totalTokens: 7, reporting: "partial-estimate" }, recovery: [] })));
+  });
+
+  it("maps only Anthropic's structured usage fields without retaining the envelope", async () => {
+    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"answer","usage":{"input_tokens":10,"cache_read_input_tokens":3,"output_tokens":4,"total_tokens":14,"api_key":"must-not-leak"}}')]);
+    const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+    expect(result).toMatchObject({ state: "completed", usage: { inputTokens: 10, cachedInputTokens: 3, outputTokens: 4, totalTokens: 14, reporting: "exact" } });
+    expect(JSON.stringify(result)).not.toMatch(/api_key|must-not-leak/);
   });
 
   it("forwards a copied explicit invocation environment", async () => {

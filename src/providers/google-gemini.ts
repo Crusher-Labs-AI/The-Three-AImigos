@@ -1,4 +1,5 @@
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
+import { estimateVisibleTextUsage, parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
 import type { ModelAccess, ProviderAdapter, ProviderContext, ProviderInvocation, ProviderInvocationResult, ProviderProcessRunner, ProviderStatus } from "./types.js";
 
 const timeoutMs = 5_000;
@@ -7,6 +8,20 @@ const verificationPrompt = "Reply with exactly OK.";
 const versionFrom = (value: string): string | undefined => value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
 const requestOptions = (context: ProviderContext) => ({ cwd: context.cwd, timeoutMs, ...(context.environment === undefined ? {} : { env: { ...context.environment } }) });
 const invocationState = (result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderInvocationResult["state"] | undefined => result.canceled ? "canceled" : result.timedOut ? "timed-out" : result.exitCode !== 0 ? "failed" : undefined;
+
+function geminiUsage(value: unknown, modelId: string): ProviderTokenUsage | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const stats = (value as Record<string, unknown>).stats;
+  if (!stats || typeof stats !== "object") return undefined;
+  const models = (stats as Record<string, unknown>).models;
+  if (!models || typeof models !== "object" || !Object.prototype.hasOwnProperty.call(models, modelId)) return undefined;
+  const model = (models as Record<string, unknown>)[modelId];
+  if (!model || typeof model !== "object") return undefined;
+  const tokens = (model as Record<string, unknown>).tokens;
+  if (!tokens || typeof tokens !== "object") return undefined;
+  const record = tokens as Record<string, unknown>;
+  return parseTokenUsage({ input_tokens: record.input, cached_input_tokens: record.cached, output_tokens: record.output, total_tokens: record.total });
+}
 
 function exactStreamProbe(stdout: string, modelId: string): boolean {
   let initialized = false;
@@ -45,7 +60,7 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
       const args = ["--prompt", "", "--model", request.modelId, "--output-format", "json", ...(request.readOnly ? ["--approval-mode", "plan"] : [])];
       const result = await invokeProcess({ command: "gemini", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = invocationState(result); if (state !== undefined) return { ...base, state, recovery: ["retry"] };
-      try { const parsed: unknown = JSON.parse(result.stdout); const record = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined; const output = typeof record?.response === "string" ? record.response : undefined; if (record === undefined || "error" in record || !output?.trim()) throw new Error(); return { ...base, state: "completed" as const, output, recovery: [] }; } catch { return { ...base, state: "malformed-response" as const, recovery: ["retry"] }; }
+      try { const parsed: unknown = JSON.parse(result.stdout); const record = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined; const output = typeof record?.response === "string" ? record.response : undefined; if (record === undefined || "error" in record || !output?.trim()) throw new Error(); return { ...base, state: "completed" as const, output, usage: geminiUsage(record, request.modelId) ?? estimateVisibleTextUsage(request.prompt, output), recovery: [] }; } catch { return { ...base, state: "malformed-response" as const, recovery: ["retry"] }; }
   }
 
   async function validateModel(modelId: string, options: { allowBillableProbe: boolean; context: ProviderContext }): Promise<ModelAccess> {

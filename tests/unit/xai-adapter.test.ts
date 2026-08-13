@@ -137,6 +137,19 @@ describe("xAI adapter and default registry", () => {
     expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-explicit" });
   });
 
+  it("maps structured xAI usage without retaining provider metadata", async () => {
+    const h = harness([ok("Usage: grok --model <id> --output-format json"), ok('{"model":"grok-explicit","response":"answer","usage":{"input_tokens":10,"cached_input_tokens":2,"output_tokens":4,"total_tokens":14,"api_key":"must-not-leak"}}')]);
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false });
+    expect(result).toMatchObject({ state: "completed", usage: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 4, totalTokens: 14, reporting: "exact" } });
+    expect(JSON.stringify(result)).not.toMatch(/api_key|must-not-leak/);
+  });
+
+  it("omits usage from failed xAI invocations", async () => {
+    const h = harness([ok("Usage: grok --model <id> --output-format json"), { ...ok(), exitCode: 1 }]);
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false });
+    expect(result).not.toHaveProperty("usage");
+  });
+
   it("preserves completed xAI response whitespace", async () => {
     const h = harness([ok("Usage: grok --model <id> --output-format json"), ok('{"model":"grok-explicit","response":"  answer\\n"}')]);
     const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false });

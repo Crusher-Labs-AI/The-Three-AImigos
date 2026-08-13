@@ -1,4 +1,5 @@
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
+import { estimateVisibleTextUsage, parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
 import type {
   ModelAccess,
   ProviderAdapter,
@@ -28,13 +29,14 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
   return undefined;
 }
 
-function codexOutput(stdout: string): { state: "completed"; output: string; observedModelId?: string } | { state: "failed" | "malformed-response" } {
+function codexOutput(stdout: string): { state: "completed"; output: string; observedModelId?: string; usage?: ProviderTokenUsage } | { state: "failed" | "malformed-response" } {
   let output: string | undefined;
   let observedModelId: string | undefined;
   let messageCount = 0;
   let turnCompleted = false;
   let turnFailed = false;
   let invalidOrder = false;
+  let usage: ProviderTokenUsage | undefined;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
     const parsed: unknown = JSON.parse(line);
     if (!parsed || typeof parsed !== "object") continue;
@@ -46,6 +48,7 @@ function codexOutput(stdout: string): { state: "completed"; output: string; obse
       if (turnCompleted || turnFailed) invalidOrder = true;
       turnCompleted = true;
       if (typeof event.model === "string" && event.model.trim() !== "") observedModelId = event.model;
+      usage = parseTokenUsage(event.usage);
     }
     if (event.type === "turn.failed" || event.type === "turn.cancelled" || event.type === "turn.canceled" || event.type === "error") {
       if (turnCompleted || turnFailed) invalidOrder = true;
@@ -65,7 +68,7 @@ function codexOutput(stdout: string): { state: "completed"; output: string; obse
   }
   if (turnFailed) return { state: "failed" };
   if (invalidOrder || !turnCompleted || messageCount !== 1 || output === undefined || output.trim() === "") return { state: "malformed-response" };
-  return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }) };
+  return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }), ...(usage === undefined ? {} : { usage }) };
 }
 
 export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
@@ -98,7 +101,7 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       try {
         const parsed = codexOutput(result.stdout);
         if (parsed.state !== "completed") return { ...base, state: parsed.state, recovery: ["retry"] };
-        return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, recovery: [] };
+        return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage ?? estimateVisibleTextUsage(request.prompt, parsed.output), recovery: [] };
       } catch {
         return { ...base, state: "malformed-response", recovery: ["retry"] };
       }

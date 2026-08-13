@@ -34,15 +34,27 @@ function score(model: CatalogModel, role: RecommendationRole, options: Recommend
   if (capabilities.speed !== undefined) { total += speedScore[capabilities.speed]; reasons.push(`${capabilities.speed} speed`); }
   if (capabilities.cost !== undefined) { total += costScore[capabilities.cost]; reasons.push(`${capabilities.cost} cost`); }
   if (role === "auditor" && options.architectProvider !== undefined && model.provider !== options.architectProvider) {
-    total += 6;
     reasons.push("cross-provider independence");
   }
   return { score: total, reasons };
 }
 
-export function recommendModels(role: RecommendationRole, catalog: ModelCatalog, options: RecommendationOptions = {}): RankedModel[] {
-  return catalog.models
+export function recommendModels(role: RecommendationRole, catalog: ModelCatalog, options: RecommendationOptions = {}): readonly RankedModel[] {
+  const ranked = catalog.models
     .filter(model => model.availability === "verified" || model.availability === "known")
-    .map(model => ({ ...model, model, ...score(model, role, options) }))
-    .sort((left, right) => right.score - left.score || left.provider.localeCompare(right.provider) || left.id.localeCompare(right.id));
+    .map(model => {
+      const result = score(model, role, options);
+      return Object.freeze({ model, score: result.score, reasons: Object.freeze(result.reasons) });
+    })
+    .sort((left, right) => {
+      if (role === "auditor" && options.architectProvider !== undefined) {
+        const leftIndependent = left.model.provider !== options.architectProvider;
+        const rightIndependent = right.model.provider !== options.architectProvider;
+        if (leftIndependent !== rightIndependent) return leftIndependent ? -1 : 1;
+      }
+      return right.score - left.score
+        || left.model.provider.localeCompare(right.model.provider)
+        || left.model.id.localeCompare(right.model.id);
+    });
+  return Object.freeze(ranked);
 }

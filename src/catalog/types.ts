@@ -64,10 +64,10 @@ export interface RecommendationOptions {
   architectProvider?: ProviderId;
 }
 
-export interface RankedModel extends CatalogModel {
-  model: CatalogModel;
-  score: number;
-  reasons: readonly string[];
+export interface RankedModel {
+  readonly model: CatalogModel;
+  readonly score: number;
+  readonly reasons: readonly string[];
 }
 
 export type RecommendationRole = RoleId;

@@ -31,6 +31,30 @@ describe("model recommendations", () => {
     expect(ranked[0]?.reasons).toContain("cross-provider independence");
   });
 
+  it("ranks viable auditor independence as a tier above a stronger same-provider model", () => {
+    const catalog = createModelCatalog([
+      model("openai", "stronger", { reasoning: "high", agenticCoding: true, structuredOutput: true, context: "very-large", stability: "stable", speed: "fast", cost: "low" }),
+      model("anthropic", "independent", {})
+    ]);
+    const ranked = recommendModels("auditor", catalog, { architectProvider: "openai" });
+    expect(ranked.map(item => item.model.id)).toEqual(["independent", "stronger"]);
+    expect(ranked[0]?.reasons).toContain("cross-provider independence");
+    expect(ranked[0]?.score).toBe(0);
+  });
+
+  it("returns only deeply frozen ranking state", () => {
+    const ranked = recommendModels("architect", createModelCatalog([model("openai", "one", { reasoning: "high" })]));
+    const item = ranked[0];
+    expect(item).toBeDefined();
+    if (item === undefined) throw new Error("Expected ranked model");
+    expect(Object.keys(item).sort()).toEqual(["model", "reasons", "score"]);
+    expect(Object.isFrozen(ranked)).toBe(true);
+    expect(Object.isFrozen(item)).toBe(true);
+    expect(Object.isFrozen(item.reasons)).toBe(true);
+    expect(() => ((item as { score: number }).score = 0)).toThrow();
+    expect(() => ((item.reasons as string[]).push("mutable"))).toThrow();
+  });
+
   it("values declared multimodal and context capabilities for Visionary", () => {
     const catalog = createModelCatalog([
       model("openai", "reasoner", { reasoning: "high" }),

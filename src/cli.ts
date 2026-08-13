@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, resolve } from "node:path";
+import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
 import { CommanderError, Command } from "commander";
 import { isProxy } from "node:util/types";
@@ -30,6 +32,8 @@ import {
   type StartRequest
 } from "./application/start.js";
 import { WorkflowResultSchema, type WorkflowResult } from "./orchestration/contracts.js";
+import { hostIds, runInstall, type HostId, type InstallResult } from "./application/install.js";
+import { runUninstall, type UninstallResult } from "./application/uninstall.js";
 
 export interface CliServices {
   doctor(): Promise<HealthReport>;
@@ -38,6 +42,8 @@ export interface CliServices {
   init?(): Promise<void>;
   configure?(): Promise<void>;
   start?(request: StartRequest): Promise<WorkflowResult>;
+  install?(request: { hosts: HostId[]; dryRun: boolean }): Promise<InstallResult>;
+  uninstall?(request: { dryRun: boolean; removeProjectConfig: boolean }): Promise<UninstallResult>;
 }
 export interface CliOptions { services: CliServices; writeOut(value: string): void; writeErr?(value: string): void; writeError?(value: string): void }
 export interface ProviderAccessDependencies { registry?: ProviderRegistry; context?: ProviderContext; candidates?: readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[]; now?: () => string }
@@ -160,6 +166,7 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
     detectProvider: async id => registry.get(id)?.detect({ cwd: root, runProcess }) ?? { provider: id, installed: false, auth: "unknown", recovery: ["install-provider"] }
   };
   const doctor = (): Promise<HealthReport> => runDoctor(health);
+  const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   return {
     doctor,
     status: () => runStatus({ inspect: () => doctor() }),
@@ -186,6 +193,8 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       const result = await adapter.validateModel(model.id, { allowBillableProbe: true, context });
       return result.availability === "verified";
     } }); },
+    install: request => runInstall({ ...request, home: homedir(), packageRoot, packageVersion: packageJson.version }),
+    uninstall: request => runUninstall({ ...request, home: homedir(), projectRoot: root }),
     start: request => runStart(root, request, {
       registry,
       disclose: disclosure => { writeOut(presentWorkflowDisclosure(disclosure)); }
@@ -214,6 +223,29 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       return { refreshed: catalog.models.length, verified: records.filter(record => record.availability === "verified").length, unavailable: records.filter(record => record.availability === "unavailable").length };
     } })
   };
+}
+
+function selectedHosts(value: unknown): HostId[] {
+  if (value === "all") return [...hostIds];
+  if (typeof value === "string" && (hostIds as readonly string[]).includes(value)) return [value as HostId];
+  throw new Error("Invalid install host");
+}
+
+function listHosts(hosts: readonly string[]): string {
+  return hosts.length === 0 ? "none" : hosts.join(", ");
+}
+
+function presentInstallResult(result: InstallResult): string {
+  return `Installed: ${listHosts(result.installed)}\nUpdated: ${listHosts(result.updated)}\nUnowned retained: ${listHosts(result.refusedUnowned)}\nModified retained: ${listHosts(result.retainedModified)}\nDry run: ${listHosts(result.wouldInstall)}\n`;
+}
+
+function presentUninstallResult(result: UninstallResult): string {
+  return `Removed: ${listHosts(result.removed)}\nModified retained: ${listHosts(result.retainedModified)}\nDry run: ${listHosts(result.wouldRemove)}\nProject config removed: ${result.removedProjectConfig ? "yes" : "no"}\nProject config dry run: ${result.wouldRemoveProjectConfig ? "yes" : "no"}\n`;
+}
+
+function safeInstallError(error: unknown): string | undefined {
+  if (isProxy(error) || !(error instanceof Error)) return undefined;
+  return error.message === "Canonical skill is unavailable" ? error.message : undefined;
 }
 
 export function createProgram(options: CliOptions, state: { exitCode: number; actionStarted: boolean } = { exitCode: 0, actionStarted: false }): Command {
@@ -245,6 +277,35 @@ export function createProgram(options: CliOptions, state: { exitCode: number; ac
     if (options.services.configure === undefined) throw new Error("Configuration unavailable");
     await options.services.configure();
   });
+  program.command("install")
+    .option("--host <host>", "codex, claude, gemini, or all", "all")
+    .option("--dry-run")
+    .action(async (_commandOptions, command: Command) => {
+      state.actionStarted = true;
+      if (options.services.install === undefined) throw new Error("Installation unavailable");
+      const parsed = command.opts<{ host?: unknown; dryRun?: unknown }>();
+      try {
+        const result = await options.services.install({ hosts: selectedHosts(parsed.host), dryRun: parsed.dryRun === true });
+        options.writeOut(presentInstallResult(result));
+      } catch (error) {
+        const message = safeInstallError(error);
+        if (message === undefined) throw error;
+        state.exitCode = 2;
+        if (options.writeErr !== undefined) options.writeErr(`Error: ${message}\n`);
+        else if (options.writeError !== undefined) options.writeError(`Error: ${message}\n`);
+        else options.writeOut(`Error: ${message}\n`);
+      }
+    });
+  program.command("uninstall")
+    .option("--dry-run")
+    .option("--remove-project-config")
+    .action(async (_commandOptions, command: Command) => {
+      state.actionStarted = true;
+      if (options.services.uninstall === undefined) throw new Error("Uninstallation unavailable");
+      const parsed = command.opts<{ dryRun?: unknown; removeProjectConfig?: unknown }>();
+      const result = await options.services.uninstall({ dryRun: parsed.dryRun === true, removeProjectConfig: parsed.removeProjectConfig === true });
+      options.writeOut(presentUninstallResult(result));
+    });
   const collect = (value: string, previous: string[]): string[] => [...previous, value];
   const snapshotStrings = (value: unknown): readonly string[] => {
     if (!Array.isArray(value) || !value.every((entry: unknown): entry is string => typeof entry === "string")) {

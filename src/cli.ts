@@ -32,14 +32,21 @@ const observedAtSchema = z.iso.datetime({ offset: true }).transform(value => new
 const providerIds = new Set(["anthropic", "openai", "google-antigravity", "google-gemini", "xai"]);
 
 function snapshotCandidates(value: unknown): readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[] {
-  if (!Array.isArray(value) || isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length === 0) throw new Error("Invalid probe candidates");
+  try {
+    if (!Array.isArray(value) || isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length === 0) throw new Error("Invalid probe candidates");
+  } catch { throw new Error("Invalid probe candidates"); }
   const snapshots: { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[] = [];
   const seen = new Set<string>();
   for (let index = 0; index < value.length; index += 1) {
-    if (!Object.hasOwn(value, index)) throw new Error("Invalid probe candidates");
-    const candidate: unknown = value[index];
-    if (candidate === null || typeof candidate !== "object" || isProxy(candidate) || Object.getPrototypeOf(candidate) !== Object.prototype) throw new Error("Invalid probe candidate");
-    const descriptors = Object.getOwnPropertyDescriptors(candidate);
+    let indexDescriptor: PropertyDescriptor | undefined;
+    try { indexDescriptor = Object.getOwnPropertyDescriptor(value, String(index)); } catch { throw new Error("Invalid probe candidates"); }
+    if (indexDescriptor === undefined || !("value" in indexDescriptor)) throw new Error("Invalid probe candidates");
+    const candidate: unknown = indexDescriptor.value;
+    let descriptors: PropertyDescriptorMap;
+    try {
+      if (candidate === null || typeof candidate !== "object" || isProxy(candidate) || Object.getPrototypeOf(candidate) !== Object.prototype) throw new Error();
+      descriptors = Object.getOwnPropertyDescriptors(candidate);
+    } catch { throw new Error("Invalid probe candidate"); }
     if (Reflect.ownKeys(descriptors).sort().join("\0") !== ["id", "provider"].sort().join("\0")) throw new Error("Invalid probe candidate");
     const providerDescriptor = descriptors.provider;
     const idDescriptor = descriptors.id;
@@ -69,7 +76,7 @@ function exactProbeSuccess(value: unknown, provider: string, modelId: string): b
   if (!Array.isArray(recovery) || isProxy(recovery) || Object.getPrototypeOf(recovery) !== Array.prototype || recovery.length !== 0 || Reflect.ownKeys(recovery).some(key => key !== "length")) return false;
   const output = data("output");
   return data("provider") === provider && data("modelId") === modelId && data("role") === "auditor" && data("state") === "completed"
-    && typeof output === "string" && /\S/u.test(output);
+    && typeof output === "string" && output.trim() === "OK";
 }
 
 function snapshotProbeCwd(value: unknown): string {
@@ -85,12 +92,22 @@ function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly {
   if (getDescriptor === undefined || !("value" in getDescriptor) || typeof getDescriptor.value !== "function") throw new Error("Invalid provider registry");
   return Object.freeze(candidates.map(candidate => {
     const adapter: unknown = Reflect.apply(getDescriptor.value as (id: string) => unknown, registry, [candidate.provider]);
-    if (adapter === undefined) return Object.freeze({ candidate, adapter: undefined });
-    if (adapter === null || typeof adapter !== "object" || isProxy(adapter) || Object.getPrototypeOf(adapter) !== Object.prototype) throw new Error("Invalid provider adapter");
-    const id = Object.getOwnPropertyDescriptor(adapter, "id");
-    const invoke = Object.getOwnPropertyDescriptor(adapter, "invoke");
+    if (adapter === undefined) return Object.freeze({ candidate, receiver: undefined, invoke: undefined });
+    let descriptors: PropertyDescriptorMap;
+    try {
+      if (adapter === null || typeof adapter !== "object" || isProxy(adapter) || Object.getPrototypeOf(adapter) !== Object.prototype) throw new Error();
+      descriptors = Object.getOwnPropertyDescriptors(adapter);
+    } catch { throw new Error("Invalid provider adapter"); }
+    if (Reflect.ownKeys(descriptors).some(key => !("value" in (descriptors[key as keyof PropertyDescriptorMap] as PropertyDescriptor)))) throw new Error("Invalid provider adapter");
+    const id = descriptors.id;
+    const invoke = descriptors.invoke;
     if (id === undefined || !("value" in id) || id.value !== candidate.provider || invoke === undefined || !("value" in invoke) || typeof invoke.value !== "function") throw new Error("Invalid provider adapter");
-    return Object.freeze({ candidate, adapter: Object.freeze({ invoke: invoke.value as ProviderAdapter["invoke"] }) });
+    const receiver: Record<PropertyKey, unknown> = {};
+    for (const key of Reflect.ownKeys(descriptors)) {
+      const descriptor = descriptors[key as keyof PropertyDescriptorMap] as PropertyDescriptor;
+      Object.defineProperty(receiver, key, { value: descriptor.value, enumerable: descriptor.enumerable === true, writable: false, configurable: false });
+    }
+    return Object.freeze({ candidate, receiver: Object.freeze(receiver), invoke: invoke.value as ProviderAdapter["invoke"] });
   }));
 }
 
@@ -119,11 +136,11 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       const observedAt = observed.data;
       const cwd = snapshotProbeCwd(context);
       const targets = snapshotProbeTargets(registry, candidates);
-      const records = await Promise.all(targets.map(async ({ candidate, adapter }) => {
+      const records = await Promise.all(targets.map(async ({ candidate, receiver, invoke }) => {
         let availability: "verified" | "unavailable" = "unavailable";
-        if (adapter !== undefined) {
+        if (receiver !== undefined) {
           try {
-            const result: unknown = await adapter.invoke({ role: "auditor", modelId: candidate.id, cwd, prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true });
+            const result: unknown = await Reflect.apply(invoke, receiver, [{ role: "auditor", modelId: candidate.id, cwd, prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true }]);
             if (exactProbeSuccess(result, candidate.provider, candidate.id)) availability = "verified";
           } catch { /* a failed probe is an unavailable model */ }
         }
@@ -137,7 +154,7 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
 }
 
 export function createProgram(options: CliOptions, state: { exitCode: number } = { exitCode: 0 }): Command {
-  const program = new Command().name("three-aimigos").description("Configure and run The Three AIMigos").version(packageJson.version).exitOverride();
+  const program = new Command().name("three-aimigos").description("Configure and run The Three AIMigos").version(packageJson.version).helpCommand(true).exitOverride();
   program.configureOutput({ writeOut: value => { options.writeOut(value); }, writeErr: () => {} });
   const reportCommand = (name: "doctor" | "status", service: () => Promise<HealthReport>): void => {
     program.command(name).option("--json").action(async (_commandOptions, command: Command) => {
@@ -148,8 +165,9 @@ export function createProgram(options: CliOptions, state: { exitCode: number } =
   reportCommand("doctor", () => options.services.doctor());
   reportCommand("status", () => options.services.status());
   program.command("models").command("refresh").option("--allow-probe").action(async (_commandOptions, command: Command) => {
-    const result = await options.services.refreshModels({ allowProbe: command.opts<{ allowProbe?: unknown }>().allowProbe === true });
-    const safe = validateModelsRefreshResult(result);
+    const allowProbe = command.opts<{ allowProbe?: unknown }>().allowProbe === true;
+    const result = await options.services.refreshModels({ allowProbe });
+    const safe = validateModelsRefreshResult(result, { allowProbe });
     options.writeOut(`Models refreshed: ${String(safe.refreshed)}\nVerified: ${String(safe.verified)}\nUnavailable: ${String(safe.unavailable)}\n`);
   });
   return program;
@@ -165,7 +183,9 @@ export async function runCli(arguments_: readonly string[], options: CliOptions)
     await createProgram(options, state).parseAsync([...arguments_], { from: "user" });
     return state.exitCode;
   } catch (error) {
-    if (!isProxy(error) && error instanceof CommanderError && error.exitCode === 0 && (error.code === "commander.helpDisplayed" || error.code === "commander.version")) return 0;
+    const requestedHelp = arguments_.includes("-h") || arguments_.includes("--help") || arguments_[0] === "help";
+    if (requestedHelp && !isProxy(error) && error instanceof CommanderError && error.exitCode === 0
+      && (error.code === "commander.helpDisplayed" || error.code === "commander.help")) return 0;
     const json = arguments_.some(argument => argument === "--json");
     const message = json ? '{"error":"command failed"}\n' : "Error: command failed\n";
     if (json) options.writeOut(message);

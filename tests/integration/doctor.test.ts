@@ -26,6 +26,7 @@ describe("doctor", () => {
     expect(report.providers.google.selectedBackend).toBe("google-gemini");
     expect(report.providers.google.alternate?.provider).toBe("google-antigravity");
     expect(report.providers.xai.required).toBe(false);
+    expect(report.providers.anthropic).toMatchObject({ recoveryAction: null, recoveryCommand: null });
   });
 
   it("does not substitute the alternate Google backend or fail for optional xAI", async () => {
@@ -35,8 +36,10 @@ describe("doctor", () => {
     }) }));
     expect(report.exitCode).toBe(1);
     expect(report.providers.google.selected?.status).toBe("auth-required");
+    expect(report.providers.google.selected).toMatchObject({ recoveryAction: "authenticate", recoveryCommand: "Authenticate with the provider CLI, then run three-aimigos doctor" });
     expect(report.providers.google.alternate?.status).toBe("healthy");
     expect(report.providers.xai.status).not.toBe("healthy");
+    expect(report.providers.xai).toMatchObject({ recoveryAction: "continue-without-role", recoveryCommand: "Run three-aimigos configure" });
   });
 
   it("uses exit 2 for invalid configuration and corrupt state", async () => {
@@ -142,6 +145,25 @@ describe("doctor", () => {
       : { provider: id, installed: true, auth: "authenticated", recovery: [] }) }));
     expect(xai.providers.xai.status).toBe("unavailable");
     expect(xai.exitCode).toBe(0);
+  });
+
+  it("preserves one canonical provider-specific recovery action and rejects mismatches", async () => {
+    const install = await runDoctor(healthy({ detectProvider: id => Promise.resolve(id === "anthropic"
+      ? { provider: id, installed: false, auth: "unknown", recovery: ["install-provider"] }
+      : { provider: id, installed: true, auth: "authenticated", recovery: [] }) }));
+    expect(install.providers.anthropic).toMatchObject({ recoveryAction: "install-provider", recoveryCommand: "Install the provider CLI, then run three-aimigos doctor" });
+    const transient = await runDoctor(healthy({ detectProvider: id => Promise.resolve(id === "anthropic"
+      ? { provider: id, installed: true, auth: "authenticated", health: "unavailable", recovery: ["retry"] }
+      : { provider: id, installed: true, auth: "authenticated", recovery: [] }) }));
+    expect(transient.providers.anthropic).toMatchObject({ status: "unavailable", recoveryAction: "retry", recoveryCommand: "Run three-aimigos doctor again" });
+    const google = await runDoctor(healthy({ detectProvider: id => Promise.resolve(id === "google-gemini"
+      ? { provider: id, installed: true, auth: "unknown", health: "unavailable", recovery: ["reconfigure-google-backend"] }
+      : { provider: id, installed: true, auth: "authenticated", recovery: [] }) }));
+    expect(google.providers.google.selected).toMatchObject({ recoveryAction: "reconfigure-google-backend", recoveryCommand: "Run three-aimigos configure" });
+    const hostile = structuredClone(transient);
+    hostile.providers.anthropic.recoveryAction = "authenticate";
+    hostile.providers.anthropic.recoveryCommand = "SECRET";
+    expect(sanitizeHealthReport(hostile).exitCode).toBe(2);
   });
 
   it("enforces config and Google report pair invariants", async () => {

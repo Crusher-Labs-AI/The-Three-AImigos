@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { CommanderError } from "commander";
 import { runDoctor } from "../../src/application/doctor.js";
 import { runStatus } from "../../src/application/status.js";
-import { refreshModels } from "../../src/application/models.js";
+import { refreshModels, validateModelsRefreshResult } from "../../src/application/models.js";
 import { createDefaultCliServices, runCli } from "../../src/cli.js";
 
 const report = await runDoctor({
@@ -26,6 +27,12 @@ describe("status and CLI", () => {
     await refreshModels({ allowProbe: false }, { refresh: service });
     await refreshModels({ allowProbe: true }, { refresh: service });
     expect(service.mock.calls).toEqual([[{ allowProbe: false }], [{ allowProbe: true }]]);
+  });
+
+  it("rejects impossible refresh counts and probe counts without permission", async () => {
+    expect(() => validateModelsRefreshResult({ refreshed: 1, verified: 1, unavailable: 1 }, { allowProbe: true })).toThrow();
+    expect(() => validateModelsRefreshResult({ refreshed: 3, verified: 1, unavailable: 0 }, { allowProbe: false })).toThrow();
+    await expect(refreshModels({ allowProbe: false }, { refresh: () => Promise.resolve({ refreshed: 3, verified: 0, unavailable: 1 }) })).rejects.toThrow();
   });
 
   it("registers commands, preserves version, and returns report exit codes", async () => {
@@ -86,6 +93,14 @@ describe("status and CLI", () => {
     expect(await runCli(["doctor"], { services, writeOut: vi.fn(), writeErr: vi.fn() })).toBe(2);
   });
 
+  it("accepts genuine Commander help only for explicit help arguments", async () => {
+    const output: string[] = [];
+    const services = { doctor: () => Promise.reject(new CommanderError(0, "commander.helpDisplayed", "help")), status: () => Promise.resolve(report), refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 }) };
+    expect(await runCli(["--help"], { services, writeOut: value => output.push(value) })).toBe(0);
+    expect(await runCli(["help", "doctor"], { services, writeOut: value => output.push(value) })).toBe(0);
+    expect(await runCli(["doctor"], { services, writeOut: value => output.push(value) })).toBe(2);
+  });
+
   it("preflights hostile candidates and invalid time before invoking adapters", async () => {
     const invoke = vi.fn();
     const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel: vi.fn(), invoke };
@@ -94,8 +109,10 @@ describe("status and CLI", () => {
     let getterCalls = 0;
     const hostileCandidate = Object.defineProperty({ id: "claude-probe" }, "provider", { enumerable: true, get: () => { getterCalls += 1; return "anthropic"; } });
     const sparse = Array(1) as { provider: "anthropic"; id: string }[];
+    const indexedAccessor = Object.defineProperty([], "0", { enumerable: true, get: () => { getterCalls += 1; return { provider: "anthropic", id: "claude-probe" }; } }) as never;
+    Object.defineProperty(indexedAccessor, "length", { value: 1 });
     const duplicate = [{ provider: "anthropic" as const, id: "claude-probe" }, { provider: "anthropic" as const, id: "claude-probe" }];
-    const invalidCandidates = [[hostileCandidate], sparse, duplicate, new Proxy([{ provider: "anthropic" as const, id: "claude-probe" }], {})];
+    const invalidCandidates = [[hostileCandidate], sparse, indexedAccessor, duplicate, new Proxy([{ provider: "anthropic" as const, id: "claude-probe" }], {})];
     for (const candidates of invalidCandidates) {
       const hostile = createDefaultCliServices("C:/repo", { registry, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: candidates as never, now: () => "2026-08-12T00:00:00Z" });
       await expect(hostile.refreshModels({ allowProbe: true })).rejects.toThrow();
@@ -114,6 +131,8 @@ describe("status and CLI", () => {
       { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "OK", recovery: ["retry"] },
       { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: " ", recovery: [] },
       { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "OK", recovery: [], diagnostics: "fallback" },
+      { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "OK extra", recovery: [] },
+      { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "\u200bOK", recovery: [] },
       Object.defineProperty({ provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", recovery: [] }, "output", { enumerable: true, get: () => { outputGetterCalls += 1; return "SECRET_OUTPUT"; } }),
       new Proxy({ provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "SECRET_OUTPUT", recovery: [] }, { get: () => { throw new Error("SECRET_GETTER"); } }),
       { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "OK", recovery: [] }
@@ -127,10 +146,28 @@ describe("status and CLI", () => {
     expect(outputGetterCalls).toBe(0);
   });
 
+  it("invokes with a frozen adapter snapshot as the receiver", async () => {
+    const adapter = { id: "anthropic" as const, helper(this: { id: string }) { return this.id; }, invoke(this: { id: string; helper(): string }) { return Promise.resolve({ provider: this.helper(), role: "auditor" as const, modelId: "claude-probe", state: "completed" as const, output: Object.isFrozen(this) ? "OK" : "NO", recovery: [] }); } };
+    const registry = { get: () => adapter, all: () => [adapter] };
+    const services = createDefaultCliServices("C:/repo", { registry: registry as never, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "claude-probe" }], now: () => "2026-08-12T00:00:00Z" });
+    const pending = services.refreshModels({ allowProbe: true });
+    adapter.id = "openai" as never;
+    await expect(pending).resolves.toMatchObject({ verified: 1, unavailable: 0 });
+  });
+
+  it("rejects adapter accessors without executing them", async () => {
+    let getterCalls = 0;
+    const adapter = Object.defineProperty({ id: "anthropic" }, "invoke", { enumerable: true, get: () => { getterCalls += 1; return vi.fn(); } });
+    const registry = { get: () => adapter, all: () => [adapter] };
+    const services = createDefaultCliServices("C:/repo", { registry: registry as never, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "claude-probe" }], now: () => "2026-08-12T00:00:00Z" });
+    await expect(services.refreshModels({ allowProbe: true })).rejects.toThrow();
+    expect(getterCalls).toBe(0);
+  });
+
   it("validates and renders the complete refresh result", async () => {
     const output: string[] = [];
     const services = { doctor: () => Promise.resolve(report), status: () => Promise.resolve(report), refreshModels: () => Promise.resolve({ refreshed: 4, verified: 1, unavailable: 2 }) };
-    expect(await runCli(["models", "refresh"], { services, writeOut: value => output.push(value) })).toBe(0);
+    expect(await runCli(["models", "refresh", "--allow-probe"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(output.join("")).toBe("Models refreshed: 4\nVerified: 1\nUnavailable: 2\n");
     const malformed = { ...services, refreshModels: () => Promise.resolve({ refreshed: 4, verified: 1, unavailable: 2, secret: true } as never) };
     expect(await runCli(["models", "refresh"], { services: malformed, writeOut: vi.fn(), writeErr: vi.fn() })).toBe(2);

@@ -5,7 +5,7 @@ import { ProviderStatusSchema, type RecoveryState } from "../providers/types.js"
 export type ReportExitCode = 0 | 1 | 2;
 export type SafeProviderStatus = "healthy" | "install-required" | "auth-required" | "unavailable" | "unknown";
 export type GoogleBackend = "google-antigravity" | "google-gemini";
-export interface ProviderReport { provider: ProviderId; label: string; required: boolean; status: SafeProviderStatus; recoveryCommand: string | null }
+export interface ProviderReport { provider: ProviderId; label: string; required: boolean; status: SafeProviderStatus; recoveryAction: RecoveryState | null; recoveryCommand: string | null }
 export interface HealthReport {
   schemaVersion: 1;
   command: "doctor" | "status";
@@ -19,7 +19,7 @@ export interface HealthReport {
   };
 }
 
-const ProviderReportSchema = z.object({ provider: z.enum(["anthropic", "openai", "google-antigravity", "google-gemini", "xai"]), label: z.string(), required: z.boolean(), status: z.enum(["healthy", "install-required", "auth-required", "unavailable", "unknown"]), recoveryCommand: z.string().nullable() }).strict();
+const ProviderReportSchema = z.object({ provider: z.enum(["anthropic", "openai", "google-antigravity", "google-gemini", "xai"]), label: z.string(), required: z.boolean(), status: z.enum(["healthy", "install-required", "auth-required", "unavailable", "unknown"]), recoveryAction: z.enum(["install-provider", "authenticate", "retry", "choose-model", "reconfigure-role", "reconfigure-google-backend", "continue-without-role", "stop"]).nullable(), recoveryCommand: z.string().nullable() }).strict();
 export const HealthReportSchema = z.object({
   schemaVersion: z.literal(1), command: z.enum(["doctor", "status"]), overall: z.enum(["healthy", "repairable", "unsafe"]), exitCode: z.union([z.literal(0), z.literal(1), z.literal(2)]),
   config: z.object({ status: z.enum(["healthy", "invalid", "unavailable", "unsafe"]) }).strict(),
@@ -46,14 +46,17 @@ const recoveryCommands: Readonly<Record<string, string>> = {
   stop: "Review the configuration before continuing"
 };
 
-const canonicalRecovery = (status: SafeProviderStatus): string | null => status === "healthy" ? null
-  : status === "install-required" ? recoveryCommands["install-provider"] ?? null
-  : status === "auth-required" ? recoveryCommands.authenticate ?? null
-  : recoveryCommands.retry ?? null;
-const canonicalProvider = (provider: ProviderId, required: boolean, status: SafeProviderStatus): ProviderReport => ({
-  provider, label: labels[provider], required, status, recoveryCommand: canonicalRecovery(status)
+const validRecoveryAction = (provider: ProviderId, status: SafeProviderStatus, action: RecoveryState | null): boolean => status === "healthy" ? action === null
+  : status === "install-required" ? action === "install-provider"
+  : status === "auth-required" ? action === "authenticate"
+  : status === "unknown" ? action === "retry"
+  : provider === "google-antigravity" || provider === "google-gemini" ? action === "reconfigure-google-backend" || action === "retry"
+  : provider === "xai" ? action === "continue-without-role" || action === "retry"
+  : action === "retry";
+const canonicalProvider = (provider: ProviderId, required: boolean, status: SafeProviderStatus, recoveryAction: RecoveryState | null): ProviderReport => ({
+  provider, label: labels[provider], required, status, recoveryAction, recoveryCommand: recoveryAction === null ? null : recoveryCommands[recoveryAction] ?? null
 });
-const fallback = (provider: ProviderId, required: boolean): ProviderReport => canonicalProvider(provider, required, "unknown");
+const fallback = (provider: ProviderId, required: boolean): ProviderReport => canonicalProvider(provider, required, "unknown", "retry");
 const unsafeReport = (command: "doctor" | "status"): HealthReport => ({ schemaVersion: 1, command, overall: "unsafe", exitCode: 2, config: { status: "unsafe" }, providers: { anthropic: fallback("anthropic", true), openai: fallback("openai", true), google: { selectedBackend: null, selected: null, alternateBackend: null, alternate: null }, xai: fallback("xai", false) } });
 
 export function sanitizeHealthReport(value: unknown, command?: "doctor" | "status"): HealthReport {
@@ -61,7 +64,7 @@ export function sanitizeHealthReport(value: unknown, command?: "doctor" | "statu
     const parsed = HealthReportSchema.safeParse(value);
     if (!parsed.success) return unsafeReport(command ?? "status");
     const data = parsed.data;
-    const fixed = (report: ProviderReport, provider: ProviderId, required: boolean): boolean => report.provider === provider && report.required === required;
+    const fixed = (report: ProviderReport, provider: ProviderId, required: boolean): boolean => report.provider === provider && report.required === required && validRecoveryAction(provider, report.status, report.recoveryAction);
     const google = data.providers.google;
     const googlePaired = google.selectedBackend === null
       ? google.selected === null && google.alternateBackend === null && google.alternate === null
@@ -79,7 +82,7 @@ export function sanitizeHealthReport(value: unknown, command?: "doctor" | "statu
     const exitCode: ReportExitCode = data.config.status === "invalid" || data.config.status === "unsafe" ? 2 : requiredHealthy ? 0 : 1;
     const overall = exitCode === 0 ? "healthy" : exitCode === 1 ? "repairable" : "unsafe";
     if (data.exitCode !== exitCode || data.overall !== overall) return unsafeReport(command ?? data.command);
-    const canonical = (report: ProviderReport): ProviderReport => canonicalProvider(report.provider, report.required, report.status);
+    const canonical = (report: ProviderReport): ProviderReport => canonicalProvider(report.provider, report.required, report.status, report.recoveryAction);
     return {
       schemaVersion: 1, command: command ?? data.command, overall, exitCode, config: { status: data.config.status },
       providers: {
@@ -121,7 +124,9 @@ function sanitizeStatus(expected: ProviderId, required: boolean, value: unknown)
     }
   }
   if (status === undefined) return { report: fallback(expected, required), unsafe: true };
-  return { report: canonicalProvider(expected, required, status), unsafe: false };
+  const recoveryAction = recoveryValues[0] ?? null;
+  if (!validRecoveryAction(expected, status, recoveryAction)) return { report: fallback(expected, required), unsafe: true };
+  return { report: canonicalProvider(expected, required, status, recoveryAction), unsafe: false };
 }
 
 export async function runDoctor(dependencies: HealthDependencies): Promise<HealthReport> {

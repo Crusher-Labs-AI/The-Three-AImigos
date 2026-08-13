@@ -79,4 +79,49 @@ describe("doctor", () => {
     expect(json).not.toMatch(/credential|stdout|stderr|stack|C:\\\\Users/i);
     expect(presentReport(report, "text")).toContain("Google Gemini: Healthy");
   });
+
+  it("reconstructs canonical reports and rejects cross-field contradictions", async () => {
+    const valid = await runDoctor(healthy());
+    const hostile = structuredClone(valid);
+    hostile.providers.anthropic.label = "SECRET_LABEL";
+    hostile.providers.anthropic.recoveryCommand = "echo SECRET_COMMAND";
+    hostile.providers.anthropic.required = false;
+    hostile.overall = "repairable";
+    hostile.exitCode = 1;
+    const sanitized = sanitizeHealthReport(hostile, "status");
+    expect(sanitized).toMatchObject({ command: "status", overall: "unsafe", exitCode: 2, config: { status: "unsafe" } });
+    expect(JSON.stringify(sanitized)).not.toMatch(/SECRET_LABEL|SECRET_COMMAND/);
+  });
+
+  it("canonicalizes schema-valid external display and recovery strings", async () => {
+    const hostile = structuredClone(await runDoctor(healthy()));
+    hostile.providers.anthropic.label = "SECRET_LABEL";
+    hostile.providers.anthropic.recoveryCommand = "SECRET_COMMAND";
+    const sanitized = sanitizeHealthReport(hostile);
+    expect(sanitized).toMatchObject({ overall: "healthy", exitCode: 0, providers: { anthropic: { label: "Anthropic", recoveryCommand: null } } });
+    expect(JSON.stringify(sanitized)).not.toMatch(/SECRET_LABEL|SECRET_COMMAND/);
+  });
+
+  it("rejects swapped provider identities and Google selected/alternate mismatches", async () => {
+    const valid = await runDoctor(healthy());
+    const swapped = structuredClone(valid);
+    swapped.providers.anthropic.provider = "openai";
+    swapped.providers.google.selectedBackend = "google-antigravity";
+    expect(sanitizeHealthReport(swapped).exitCode).toBe(2);
+  });
+
+  it("enforces the provider state/recovery matrix and maps absent xAI unavailable", async () => {
+    const contradictory = await runDoctor(healthy({ detectProvider: id => Promise.resolve(id === "xai"
+      ? { provider: id, installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["continue-without-role"] }
+      : { provider: id, installed: true, auth: "authenticated", recovery: ["retry"] }) }));
+    expect(contradictory.exitCode).toBe(2);
+    expect(contradictory.providers.xai.status).toBe("unavailable");
+  });
+
+  it("guards hostile config error metadata", async () => {
+    const error = new Proxy(new Error("safe"), { has: () => true, get: () => { throw new Error("SECRET_CODE"); } });
+    const report = await runDoctor(healthy({ loadConfig: () => Promise.reject(error) }));
+    expect(report.exitCode).toBe(2);
+    expect(JSON.stringify(report)).not.toContain("SECRET_CODE");
+  });
 });

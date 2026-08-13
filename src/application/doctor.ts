@@ -46,14 +46,50 @@ const recoveryCommands: Readonly<Record<string, string>> = {
   stop: "Review the configuration before continuing"
 };
 
-const fallback = (provider: ProviderId, required: boolean): ProviderReport => ({ provider, label: labels[provider], required, status: "unknown", recoveryCommand: "Run three-aimigos doctor again" });
+const canonicalRecovery = (status: SafeProviderStatus): string | null => status === "healthy" ? null
+  : status === "install-required" ? recoveryCommands["install-provider"] ?? null
+  : status === "auth-required" ? recoveryCommands.authenticate ?? null
+  : recoveryCommands.retry ?? null;
+const canonicalProvider = (provider: ProviderId, required: boolean, status: SafeProviderStatus): ProviderReport => ({
+  provider, label: labels[provider], required, status, recoveryCommand: canonicalRecovery(status)
+});
+const fallback = (provider: ProviderId, required: boolean): ProviderReport => canonicalProvider(provider, required, "unknown");
 const unsafeReport = (command: "doctor" | "status"): HealthReport => ({ schemaVersion: 1, command, overall: "unsafe", exitCode: 2, config: { status: "unsafe" }, providers: { anthropic: fallback("anthropic", true), openai: fallback("openai", true), google: { selectedBackend: null, selected: null, alternateBackend: null, alternate: null }, xai: fallback("xai", false) } });
 
 export function sanitizeHealthReport(value: unknown, command?: "doctor" | "status"): HealthReport {
   try {
     const parsed = HealthReportSchema.safeParse(value);
     if (!parsed.success) return unsafeReport(command ?? "status");
-    return HealthReportSchema.parse({ ...parsed.data, ...(command === undefined ? {} : { command }) });
+    const data = parsed.data;
+    const fixed = (report: ProviderReport, provider: ProviderId, required: boolean): boolean => report.provider === provider && report.required === required;
+    const google = data.providers.google;
+    const googlePaired = google.selectedBackend === null
+      ? google.selected === null && google.alternateBackend === null && google.alternate === null
+      : google.selected !== null && fixed(google.selected, google.selectedBackend, true)
+        && google.alternateBackend === (google.selectedBackend === "google-gemini" ? "google-antigravity" : "google-gemini")
+        && google.alternate !== null && fixed(google.alternate, google.alternateBackend, false);
+    if (!fixed(data.providers.anthropic, "anthropic", true)
+      || !fixed(data.providers.openai, "openai", true)
+      || !fixed(data.providers.xai, "xai", false)
+      || !googlePaired
+      || (data.config.status === "healthy" && google.selected === null)) return unsafeReport(command ?? data.command);
+    const requiredHealthy = data.config.status === "healthy" && google.selected !== null
+      && [data.providers.anthropic, data.providers.openai, google.selected].every(report => report.status === "healthy");
+    const exitCode: ReportExitCode = data.config.status === "invalid" || data.config.status === "unsafe" ? 2 : requiredHealthy ? 0 : 1;
+    const overall = exitCode === 0 ? "healthy" : exitCode === 1 ? "repairable" : "unsafe";
+    if (data.exitCode !== exitCode || data.overall !== overall) return unsafeReport(command ?? data.command);
+    const canonical = (report: ProviderReport): ProviderReport => canonicalProvider(report.provider, report.required, report.status);
+    return {
+      schemaVersion: 1, command: command ?? data.command, overall, exitCode, config: { status: data.config.status },
+      providers: {
+        anthropic: canonical(data.providers.anthropic), openai: canonical(data.providers.openai),
+        google: {
+          selectedBackend: google.selectedBackend, selected: google.selected === null ? null : canonical(google.selected),
+          alternateBackend: google.alternateBackend, alternate: google.alternate === null ? null : canonical(google.alternate)
+        },
+        xai: canonical(data.providers.xai)
+      }
+    };
   } catch { return unsafeReport(command ?? "status"); }
 }
 
@@ -63,15 +99,23 @@ function sanitizeStatus(expected: ProviderId, required: boolean, value: unknown)
   if (!parsed.success || parsed.data.provider !== expected) return { report: fallback(expected, required), unsafe: true };
   const candidate = parsed.data;
   const recoveryValues: RecoveryState[] = candidate.recovery;
-  const healthy = candidate.installed && candidate.auth === "authenticated" && (candidate.health === undefined || candidate.health === "healthy") && recoveryValues.length === 0;
-  const contradictory = candidate.health === "healthy" && (!candidate.installed || candidate.auth !== "authenticated" || recoveryValues.length > 0)
-    || candidate.auth === "authenticated" && candidate.health !== undefined && candidate.health !== "healthy"
-    || !candidate.installed && candidate.auth === "authenticated";
-  if (contradictory) return { report: fallback(expected, required), unsafe: true };
-  const status: SafeProviderStatus = healthy ? "healthy" : !candidate.installed ? "install-required" : candidate.auth === "unauthenticated" ? "auth-required" : candidate.health === "unavailable" || candidate.health === "optional-unavailable" ? "unavailable" : "unknown";
-  const command = recoveryValues.map(item => recoveryCommands[item]).find((item): item is string => item !== undefined)
-    ?? (status === "healthy" ? null : status === "install-required" ? "Install the provider CLI, then run three-aimigos doctor" : status === "auth-required" ? "Authenticate with the provider CLI, then run three-aimigos doctor" : "Run three-aimigos doctor again");
-  return { report: { provider: expected, label: labels[expected], required, status, recoveryCommand: command }, unsafe: false };
+  const oneOf = (...values: RecoveryState[]): boolean => recoveryValues.length === 1 && values.includes(recoveryValues[0] as RecoveryState);
+  let status: SafeProviderStatus | undefined;
+  if (candidate.auth === "authenticated") {
+    if (candidate.installed && (candidate.health === undefined || candidate.health === "healthy") && recoveryValues.length === 0) status = "healthy";
+  } else if (!candidate.installed && candidate.auth === "unknown") {
+    if (expected === "xai" && (candidate.health === undefined || candidate.health === "optional-unavailable") && oneOf("continue-without-role")) status = "unavailable";
+    else if ((candidate.health === undefined || candidate.health === "unavailable") && oneOf("install-provider", "retry", "reconfigure-google-backend")) status = "install-required";
+  } else if (candidate.installed && candidate.auth === "unauthenticated") {
+    if ((candidate.health === undefined || candidate.health === "unavailable") && oneOf("authenticate")) status = "auth-required";
+  } else if (candidate.installed && candidate.auth === "unknown") {
+    if (candidate.health !== "healthy" && (candidate.health !== "optional-unavailable" || expected === "xai")
+      && oneOf("retry", "authenticate", "reconfigure-google-backend", "continue-without-role")) {
+      status = candidate.health === "unavailable" || candidate.health === "optional-unavailable" ? "unavailable" : "unknown";
+    }
+  }
+  if (status === undefined) return { report: fallback(expected, required), unsafe: true };
+  return { report: canonicalProvider(expected, required, status), unsafe: false };
 }
 
 export async function runDoctor(dependencies: HealthDependencies): Promise<HealthReport> {
@@ -85,7 +129,9 @@ export async function runDoctor(dependencies: HealthDependencies): Promise<Healt
       if (google.length !== 1) configStatus = "invalid"; else selected = google[0] ?? null;
     }
   } catch (error) {
-    configStatus = typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT" ? "unavailable" : "invalid";
+    let code: unknown;
+    try { if (typeof error === "object" && error !== null) code = Reflect.get(error, "code"); } catch { /* hostile getter */ }
+    configStatus = code === "ENOENT" ? "unavailable" : "invalid";
   }
   try { if (await dependencies.inspectState() !== "healthy") configStatus = "unsafe"; } catch { configStatus = "unsafe"; }
   const alternate: GoogleBackend | null = selected === "google-gemini" ? "google-antigravity" : selected === "google-antigravity" ? "google-gemini" : null;

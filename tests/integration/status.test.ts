@@ -31,7 +31,7 @@ describe("status and CLI", () => {
   it("registers commands, preserves version, and returns report exit codes", async () => {
     const output: string[] = [];
     const refresh = vi.fn(() => Promise.resolve({ refreshed: 1 }));
-    const services = { doctor: () => Promise.resolve({ ...report, exitCode: 1 as const }), status: () => Promise.resolve({ ...report, command: "status" as const }), refreshModels: refresh };
+    const services = { doctor: () => Promise.resolve({ ...report, overall: "repairable" as const, exitCode: 1 as const, config: { status: "unavailable" as const } }), status: () => Promise.resolve({ ...report, command: "status" as const }), refreshModels: refresh };
     expect(await runCli(["doctor", "--json"], { services, writeOut: value => output.push(value) })).toBe(1);
     expect(JSON.parse(output.join("")) as unknown).toMatchObject({ schemaVersion: 1 });
     output.length = 0;
@@ -52,18 +52,32 @@ describe("status and CLI", () => {
     expect(out.join("") + err.join("")).not.toContain("SECRET");
   });
 
-  it("uses explicit probe approval for provider validation only", async () => {
-    const validateModel = vi.fn((modelId: string, options: { allowBillableProbe: boolean; context: unknown }) => {
-      void modelId; void options;
-      return Promise.resolve({ modelId: "m", availability: "verified" as const, recovery: [] });
-    });
-    const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel, invoke: vi.fn() };
+  it("uses explicit probe approval for exact read-only adapter invocations", async () => {
+    const invoke = vi.fn(() => Promise.resolve({ provider: "anthropic" as const, role: "auditor" as const, modelId: "claude-probe", state: "completed" as const, output: "SECRET_OUTPUT", recovery: [] }));
+    const validateModel = vi.fn();
+    const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel, invoke };
     const registry = { get: (id: string) => id === "anthropic" ? adapter : undefined, all: () => [adapter] };
-    const services = createDefaultCliServices("C:/repo", { registry, context: { cwd: "C:/repo", runProcess: vi.fn() } });
+    const services = createDefaultCliServices("C:/repo", { registry, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "claude-probe" }], now: () => "2026-08-12T00:00:00.000Z" });
     await services.refreshModels({ allowProbe: false });
-    expect(validateModel).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
     await services.refreshModels({ allowProbe: true });
-    expect(validateModel).toHaveBeenCalledTimes(1);
-    expect(validateModel.mock.calls[0]?.[1]).toMatchObject({ allowBillableProbe: true, context: { cwd: "C:/repo" } });
+    expect(validateModel).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith({ role: "auditor", modelId: "claude-probe", cwd: "C:/repo", prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true });
+  });
+
+  it("records a thrown approved probe as unavailable without leaking it", async () => {
+    const invoke = vi.fn(() => Promise.reject(new Error("SECRET_PROBE")));
+    const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel: vi.fn(), invoke };
+    const registry = { get: (id: string) => id === "anthropic" ? adapter : undefined, all: () => [adapter] };
+    const services = createDefaultCliServices("C:/repo", { registry, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "failed-probe" }], now: () => "2026-08-12T00:00:00.000Z" });
+    await expect(services.refreshModels({ allowProbe: true })).resolves.toEqual({ refreshed: 5 });
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed on hostile Commander exitCode getters", async () => {
+    const services = { doctor: () => Promise.reject(new Proxy(new Error("safe"), { get: () => { throw new Error("SECRET_EXIT"); } })), status: () => Promise.resolve(report), refreshModels: () => Promise.resolve({ refreshed: 1 }) };
+    const output: string[] = [];
+    expect(await runCli(["doctor", "--json"], { services, writeOut: value => output.push(value) })).toBe(2);
+    expect(output.join("")).toBe('{"error":"command failed"}\n');
   });
 });

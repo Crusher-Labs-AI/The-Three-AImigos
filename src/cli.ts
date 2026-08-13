@@ -18,11 +18,16 @@ import type { ProviderAdapter, ProviderContext } from "./providers/types.js";
 import { runProcess } from "./runtime/process-runner.js";
 import { presentReport } from "./ui/presenter.js";
 import { sanitizeHealthReport } from "./application/doctor.js";
+import { runInit } from "./application/init.js";
+import { runConfigure } from "./application/configure.js";
+import { createPromptWizardIO } from "./ui/wizard.js";
 
 export interface CliServices {
   doctor(): Promise<HealthReport>;
   status(): Promise<HealthReport>;
   refreshModels(options: { allowProbe: boolean }): Promise<ModelsRefreshResult>;
+  init?(): Promise<void>;
+  configure?(): Promise<void>;
 }
 export interface CliOptions { services: CliServices; writeOut(value: string): void; writeErr?(value: string): void; writeError?(value: string): void }
 export interface ProviderAccessDependencies { registry?: ProviderRegistry; context?: ProviderContext; candidates?: readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[]; now?: () => string }
@@ -148,6 +153,17 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
   return {
     doctor,
     status: () => runStatus({ inspect: () => doctor() }),
+    init: async () => { await runInit({
+      root,
+      io: createPromptWizardIO(),
+      probeAccess: async model => {
+        const adapter = registry.get(model.provider);
+        if (adapter === undefined) return false;
+        const accessResult = await adapter.validateModel(model.id, { allowBillableProbe: true, context });
+        return accessResult.availability === "verified";
+      }
+    }); },
+    configure: async () => { await runConfigure({ root, io: createPromptWizardIO() }); },
     refreshModels: options => refreshModels(options, { refresh: async ({ allowProbe }) => {
       if (!allowProbe) return { refreshed: (await refreshCatalog()).models.length, verified: 0, unavailable: 0 };
       const candidateSnapshots = snapshotCandidates(candidates);
@@ -192,6 +208,16 @@ export function createProgram(options: CliOptions, state: { exitCode: number; ac
     const result = await options.services.refreshModels({ allowProbe });
     const safe = validateModelsRefreshResult(result, { allowProbe });
     options.writeOut(`Models refreshed: ${String(safe.refreshed)}\nVerified: ${String(safe.verified)}\nUnavailable: ${String(safe.unavailable)}\n`);
+  });
+  program.command("init").action(async () => {
+    state.actionStarted = true;
+    if (options.services.init === undefined) throw new Error("Initialization unavailable");
+    await options.services.init();
+  });
+  program.command("configure").action(async () => {
+    state.actionStarted = true;
+    if (options.services.configure === undefined) throw new Error("Configuration unavailable");
+    await options.services.configure();
   });
   return program;
 }

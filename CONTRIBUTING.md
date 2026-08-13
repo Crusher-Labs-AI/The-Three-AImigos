@@ -44,7 +44,7 @@ npm pack --dry-run
 npm run verify
 ```
 
-`npm run verify` runs type checking, linting, the build, and the complete test suite. Review the pack listing for missing or accidental files. A green local run does not authorize publication, provider probes, a push, or a visibility change.
+`npm run verify` runs type checking, linting, the build, and the complete test suite. Review the pack listing for missing or accidental files, including the README-linked `docs/` guides and top-level contribution, security, and changelog files. A green local run does not authorize publication, provider probes, a push, or a visibility change.
 
 ## Pull requests
 

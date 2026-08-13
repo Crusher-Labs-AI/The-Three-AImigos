@@ -4,6 +4,7 @@ import { runDoctor } from "../../src/application/doctor.js";
 import { runStatus } from "../../src/application/status.js";
 import { refreshModels, validateModelsRefreshResult } from "../../src/application/models.js";
 import { createDefaultCliServices, runCli } from "../../src/cli.js";
+import type { ProviderInvocation } from "../../src/providers/types.js";
 
 const report = await runDoctor({
   loadConfig: () => Promise.resolve({ schemaVersion: 1, profile: "standard", roles: {
@@ -69,7 +70,11 @@ describe("status and CLI", () => {
     expect(invoke).not.toHaveBeenCalled();
     await services.refreshModels({ allowProbe: true });
     expect(validateModel).not.toHaveBeenCalled();
-    expect(invoke).toHaveBeenCalledExactlyOnceWith({ role: "auditor", modelId: "claude-probe", cwd: "C:/repo", prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true });
+    expect(invoke).toHaveBeenCalledOnce();
+    const probe = (invoke.mock.calls as unknown as Array<[ProviderInvocation]>)[0]?.[0];
+    expect(probe).toMatchObject({ role: "auditor", modelId: "claude-probe", prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true });
+    expect(probe?.cwd).toMatch(/three-aimigos-probe-/);
+    expect(probe?.cwd).not.toBe("C:/repo");
   });
 
   it("records a thrown approved probe as unavailable without leaking it", async () => {
@@ -164,6 +169,7 @@ describe("status and CLI", () => {
       { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "\u200bOK", recovery: [] },
       Object.defineProperty({ provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", recovery: [] }, "output", { enumerable: true, get: () => { outputGetterCalls += 1; return "SECRET_OUTPUT"; } }),
       new Proxy({ provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "SECRET_OUTPUT", recovery: [] }, { get: () => { throw new Error("SECRET_GETTER"); } }),
+      { provider: "anthropic", role: "auditor", modelId: "claude-probe", observedModelId: "substituted-model", state: "completed", output: "OK", recovery: [] },
       { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "OK", recovery: [] }
     ];
     for (const [index, result] of results.entries()) {

@@ -7,6 +7,7 @@ import {
   type ProviderId,
   type RoleId
 } from "../config/schema.js";
+import { isOfficialModel } from "../catalog/official-models.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import {
   recoveryStates,
@@ -297,13 +298,14 @@ function fullCouncilHandoff(responses: readonly RoleResponse[]): CoordinatorHand
   };
 }
 
-function expectedFullCouncilCalls(request: WorkflowRequest): ExpectedProviderCall[] {
-  const call = (
-    role: RoleId,
-    phase: ExpectedProviderCall["phase"],
-    readOnly: boolean,
-    conditional: boolean
-  ): ExpectedProviderCall => ExpectedProviderCallSchema.parse({
+function expectedProviderCall(
+  request: WorkflowRequest,
+  role: RoleId,
+  phase: ExpectedProviderCall["phase"],
+  readOnly: boolean,
+  conditional: boolean
+): ExpectedProviderCall {
+  return ExpectedProviderCallSchema.parse({
     role,
     provider: request.config.roles[role].provider,
     model: request.config.roles[role].model,
@@ -312,16 +314,38 @@ function expectedFullCouncilCalls(request: WorkflowRequest): ExpectedProviderCal
     readOnly,
     conditional
   });
+}
+
+function expectedProviderCalls(request: WorkflowRequest, plan: ReturnType<typeof createWorkflowPlan>): ExpectedProviderCall[] {
+  if (plan.profile === "focused") {
+    const phase = plan.selectedRole === "architect"
+      ? "execution"
+      : plan.selectedRole === "auditor" ? "review" : "analysis";
+    return [expectedProviderCall(request, plan.selectedRole, phase, phase !== "execution", false)];
+  }
+
+  if (plan.profile === "standard") {
+    const calls: ExpectedProviderCall[] = [expectedProviderCall(request, "architect", "execution", false, false)];
+    if (plan.includeVisionary) calls.push(expectedProviderCall(request, "visionary", "analysis", true, true));
+    if (!plan.requiresAudit) return calls;
+    calls.push(expectedProviderCall(request, "auditor", "review", true, true));
+    for (let round = 0; round < request.config.maxAuditRounds; round += 1) {
+      calls.push(expectedProviderCall(request, "architect", "correction", false, true));
+      calls.push(expectedProviderCall(request, "auditor", "review", true, true));
+    }
+    return calls;
+  }
+
   const calls: ExpectedProviderCall[] = [
-    call("architect", "analysis", true, false),
-    call("auditor", "analysis", true, false),
-    call("visionary", "analysis", true, false),
-    call("architect", "execution", false, true),
-    call("auditor", "review", true, true)
+    expectedProviderCall(request, "architect", "analysis", true, false),
+    expectedProviderCall(request, "auditor", "analysis", true, false),
+    expectedProviderCall(request, "visionary", "analysis", true, false),
+    expectedProviderCall(request, "architect", "execution", false, true),
+    expectedProviderCall(request, "auditor", "review", true, true)
   ];
   for (let round = 0; round < request.config.maxAuditRounds; round += 1) {
-    calls.push(call("architect", "correction", false, true));
-    calls.push(call("auditor", "review", true, true));
+    calls.push(expectedProviderCall(request, "architect", "correction", false, true));
+    calls.push(expectedProviderCall(request, "auditor", "review", true, true));
   }
   return calls;
 }
@@ -335,6 +359,9 @@ async function executeWorkflow(
   let permittedPaths: string[];
   try {
     plan = createWorkflowPlan(request);
+    if (Object.values(request.config.roles).some(assignment => !isOfficialModel(assignment.provider, assignment.model))) {
+      throw new WorkflowPolicyError("Configured provider/model assignment is unsupported");
+    }
     permittedPaths = resolvePermittedPaths(request);
     if (!request.wholeRepository) {
       throw new ContextScopeError("Configured provider command surfaces cannot enforce a narrower manifest");
@@ -387,15 +414,13 @@ async function executeWorkflow(
       calls: []
     }));
     if (disclosure !== undefined) await disclosure;
-    if (plan.profile === "full-council") {
-      const calls = expectedFullCouncilCalls(request);
-      const disclosure = dependencies.disclose(deepFreeze({
-        type: "expected-provider-calls",
-        message: "Full Council provider calls and conditional audit corrections are shown before dispatch.",
-        calls
-      }));
-      if (disclosure !== undefined) await disclosure;
-    }
+    const calls = expectedProviderCalls(request, plan);
+    const expectedCallsDisclosure = dependencies.disclose(deepFreeze({
+      type: "expected-provider-calls",
+      message: "Planned provider model calls and conditional follow-up work are shown before dispatch.",
+      calls
+    }));
+    if (expectedCallsDisclosure !== undefined) await expectedCallsDisclosure;
   } catch {
     return finish("permission-denied", ["stop"]);
   }
@@ -484,7 +509,7 @@ async function executeWorkflow(
       invocationResult.provider !== assignment.provider
       || invocationResult.role !== role
       || invocationResult.modelId !== assignment.model
-      || invocationResult.observedModelId !== assignment.model
+      || (invocationResult.observedModelId !== undefined && invocationResult.observedModelId !== assignment.model)
     ) {
       return { ok: false, state: "malformed-response", recovery: ["retry", "reconfigure-role"] };
     }

@@ -6,8 +6,8 @@ Updated: 2026-08-13
 
 - Repository: `https://github.com/iambigd60/The-Three-AImigos`
 - Branch: `codex/three-aimigos-v1`
-- Completed through: Task 14, Codex, Claude, and Gemini Plugin Packaging
-- Active task: Task 15 remediation after release-facing documentation review
+- Completed through: Task 15, public documentation and release-contract remediation
+- Active task: Release handoff; Task 17 host/provider-backed acceptance remains opt-in
 - Implementation plan: `docs/superpowers/plans/2026-08-12-the-three-aimigos-v1.md`
 - Design specification: `docs/superpowers/specs/2026-08-12-the-three-aimigos-design.md`
 
@@ -17,16 +17,16 @@ Task 13 added the canonical `skills/the-three-aimigos/` package, routing and res
 
 Task 14 packaged that exact canonical skill for Codex, Claude Code, and Gemini CLI. All three manifests share the package identity and expose no MCP server, app, hook, agent, credential, setting, or command component. The contract tests now enumerate automatic skill discovery so a future second `SKILL.md` fails verification instead of silently reaching all three hosts. Local Codex validation plus Claude strict and Gemini extension validators all pass.
 
-Task 15 created the public documentation set and contract tests, then a release-facing review found implementation/doc mismatches. Do not mark Task 15 complete or publish from this checkpoint. Required remediation: make default `init` establish verified usable assignments without a live test dependency; show expected provider/model/cost calls before any profile dispatch or narrow the UI claim; make `models refresh --allow-probe` persist verified discovery or document it as transient; correct Antigravity and Visionary authority claims; add host activation/verification instructions; fix npm-artifact README navigation; and keep every guide aligned with the current fail-closed whole-repository execution limitation. `992712b` already corrected the first scope contradiction in README, usage, troubleshooting, and docs tests.
+Task 15 is complete. `init` and `configure` now require an explicitly approved, read-only verification probe before persisting selected assignments, and all billable probes run from a fresh temporary working directory instead of the target repository. The runtime rejects every provider/model assignment outside the official catalog before disclosure or adapter dispatch. Every executable profile discloses planned provider/model calls and marks conditional follow-up work before dispatch. Codex and Gemini probe parsing now follows their actual machine-readable surfaces, while all user-facing docs accurately describe transient refresh results, Antigravity detection-only support, Visionary authority, host activation, package contents, and the fail-closed whole-repository boundary. A fresh independent final review approved the remediation.
 
 ## Verified State
 
-- Latest full verification: 371 of 371 tests passed
+- Latest full verification: 378 of 378 tests passed
 - Type checking, linting, and production build passed
 - Production dependency audit: 0 known vulnerabilities
 - No live-provider or billable acceptance calls have been run
 - The repository remains private until the release gates are complete
-- The local branch is ahead of `origin/codex/three-aimigos-v1`; do not reset or fast-forward it before its unpublished commits are preserved remotely.
+- No provider calls, GitHub push, publish, merge, or live host acceptance test has been run during this remediation.
 
 ## Working Rules
 
@@ -47,7 +47,7 @@ npm ci
 npm run verify
 ```
 
-Resume Task 15 by addressing the recorded release-review findings before another docs review. Start with default initialization and pre-dispatch disclosure because the current quick start cannot be honestly called operational until those are fixed. Then rerun documentation, package, host-validator, and full verification gates.
+Task 15 is complete. For a future release, rerun package and host-validator checks after any packaging change. Task 17 remains an explicit user-approved gate for live host/provider-backed acceptance testing; do not run it without that approval.
 
 ## Local-Only Evidence
 

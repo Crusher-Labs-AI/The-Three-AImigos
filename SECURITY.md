@@ -39,4 +39,4 @@ The maintainer will handle reports on a best-effort basis, validate impact, coor
 
 ## Operational guidance
 
-Use only provider CLIs and accounts you trust. Keep context narrow, review expected-call disclosures, avoid secrets in prompts, prefer summary or no retention, and inspect records before sharing them. See [Security and privacy](docs/security.md) for the runtime model and limits.
+Use only provider CLIs and accounts you trust. Current executable workflows require whole-repository context, so proceed only when that scope is appropriate; otherwise stop. Review expected-call disclosures, avoid secrets in prompts, prefer summary or no retention, and inspect records before sharing them. See [Security and privacy](docs/security.md) for the runtime model and limits.

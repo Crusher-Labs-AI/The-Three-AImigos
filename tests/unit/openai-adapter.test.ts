@@ -71,6 +71,13 @@ describe("OpenAI adapter", () => {
       .resolves.toEqual({ modelId: "definitely-not-a-model", availability: "unavailable", recovery: ["choose-model"] });
   });
 
+  it("verifies the supported model only through an explicitly approved read-only probe", async () => {
+    const h = harness([ok("2.0.0"), ok("Logged in"), ok('{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}')]);
+    await expect(h.adapter.validateModel("gpt-5.5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gpt-5.5", availability: "verified", recovery: [] });
+    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["login", "status"], ["exec", "--model", "gpt-5.5", "--sandbox", "read-only", "--json", "-"]]);
+  });
+
   it("does not complete a failed OpenAI turn after an agent message", async () => {
     const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"must not escape"}}\n{"type":"turn.failed","error":{"message":"private"}}')]);
     const result = await h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
@@ -136,19 +143,19 @@ describe("OpenAI adapter", () => {
       .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", recovery: ["retry"] });
   });
 
-  it("permits normal lifecycle and progress items before a model-observing terminal", async () => {
-    const h = harness([ok('{"type":"thread.started"}\n{"type":"turn.started"}\n{"type":"item.started","item":{"type":"reasoning"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","model":"gpt-explicit"}')]);
+  it("permits normal lifecycle and progress items before a terminal event", async () => {
+    const h = harness([ok('{"type":"thread.started"}\n{"type":"turn.started"}\n{"type":"item.started","item":{"type":"reasoning"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","usage":{}}')]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "gpt-explicit" });
+      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "completed", output: "answer", recovery: [] });
   });
 
-  it("requires a terminal model observation and preserves an observed substitute for orchestration to reject", async () => {
+  it("accepts the documented no-model terminal and preserves an observed substitute for orchestration to reject", async () => {
     const h = harness([
       ok('{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}'),
       ok('{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","model":"gpt-substitute"}')
     ]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toMatchObject({ state: "malformed-response" });
+      .resolves.toMatchObject({ state: "completed", output: "answer" });
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
       .resolves.toMatchObject({ state: "completed", observedModelId: "gpt-substitute" });
   });

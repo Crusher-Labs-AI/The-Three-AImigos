@@ -28,6 +28,13 @@ describe("Anthropic adapter", () => {
       .resolves.toEqual({ modelId: "definitely-not-a-model", availability: "unavailable", recovery: ["choose-model"] });
   });
 
+  it("verifies the supported model only through an explicitly approved read-only probe", async () => {
+    const h = harness([ok("1.0.0"), ok('{"loggedIn":true}'), ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-opus-4-8","result":"OK"}')]);
+    await expect(h.adapter.validateModel("claude-opus-4-8", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "claude-opus-4-8", availability: "verified", recovery: [] });
+    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["auth", "status"], ["--print", "--model", "claude-opus-4-8", "--output-format", "json", "--permission-mode", "plan"]]);
+  });
+
   it("parses negative auth text before positive fragments", async () => {
     const h = harness([ok("1.0.0"), ok("Not logged in")]);
     await expect(h.adapter.detect({ cwd: "C:/repo", runProcess: h.run })).resolves.toMatchObject({ installed: true, auth: "unauthenticated", recovery: ["authenticate"] });

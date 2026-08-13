@@ -56,7 +56,7 @@ gemini
 
 Source: [Gemini CLI installation documentation](https://github.com/google-gemini/gemini-cli/blob/main/docs/get-started/installation.mdx).
 
-Gemini CLI is the documented Google provider route. Google Antigravity is a separate optional backend that may be selected during configuration when already available. Three AIMigos does not silently substitute one Google backend for the other.
+Gemini CLI is the supported Google execution route. Google Antigravity detection is diagnostic only: the current runtime may report whether it is present, but Antigravity cannot be selected for a role or invoked by Three AIMigos. It is never substituted for Gemini CLI.
 
 ### Optional Grok
 
@@ -131,6 +131,32 @@ The CLI copies the canonical skill to these local destinations:
 
 The installer owns only files listed in its receipt under the user's home directory. Unowned or modified destination files are retained, and the command reports that it did not replace or remove them. Recovery copies are also retained when a safe update or removal needs one.
 
+### Activate and verify a local skill
+
+The install command copies the skill but does not launch or restart a host. Keep the `three-aimigos` executable on `PATH`, then verify the host integration you installed.
+
+**Codex**
+
+1. Finish the current Codex session and start a new one so startup discovery sees the installed skill.
+2. Confirm `SKILL.md` exists at the Codex destination reported by the installer, normally `~/.codex/skills/the-three-aimigos/SKILL.md`.
+3. Ask Codex to use the `the-three-aimigos` skill for a concrete task. A recognized skill begins with the Three AIMigos CLI status or initialization flow; it does not impersonate a role or call a provider directly.
+
+**Claude Code**
+
+1. Start Claude Code after installation. If `~/.claude/skills` was created after the current session began, restart that session.
+2. Type `/the-three-aimigos` or use `/help` to confirm the standalone skill is discoverable.
+3. Invoke `/the-three-aimigos` with an objective and confirm it routes through the `three-aimigos` CLI.
+
+**Gemini CLI**
+
+1. Start Gemini CLI after installation, or run `/skills reload` in the current interactive session.
+2. Run `/skills list` and confirm `the-three-aimigos` appears.
+3. Ask Gemini CLI to use the `the-three-aimigos` skill for a concrete task and confirm it routes through the `three-aimigos` CLI.
+
+If discovery fails, confirm the installer-reported destination and environment override, confirm `three-aimigos --version` works in a new terminal, then reinstall with `--dry-run` before making changes.
+
+Host discovery references: [OpenAI Codex skills](https://developers.openai.com/codex/skills), [Claude Code skills](https://code.claude.com/docs/en/slash-commands), and [Gemini CLI Agent Skills](https://geminicli.com/docs/cli/tutorials/skills-getting-started/).
+
 ## Host-native distribution after publication
 
 Host-native mechanisms package or discover the skill, but users still need the `three-aimigos` executable.
@@ -146,6 +172,10 @@ After the GitHub repository is public, run these slash commands inside Claude Co
 
 Adding a marketplace only registers its catalog; the install command is the second required step. Until publication, this route is available only to accounts that can access the private repository.
 
+Run `/reload-plugins` after installation, verify the plugin in `/plugin` or the skill in `/help`, and invoke it as `/the-three-aimigos:the-three-aimigos <objective>`. Marketplace plugin skills are namespaced; this differs from the standalone `/the-three-aimigos` skill installed by the Three AIMigos CLI.
+
+Source: [Claude Code plugin installation](https://code.claude.com/docs/en/discover-plugins).
+
 ### Gemini extension
 
 Gemini CLI accepts a Git URL or local directory as the source:
@@ -154,7 +184,9 @@ Gemini CLI accepts a Git URL or local directory as the source:
 gemini extensions install <source>
 ```
 
-After publication, the source can be the public GitHub repository. For an authorized local checkout today, use the checkout path only when intentionally testing Gemini's extension mechanism.
+After publication, the source can be the public GitHub repository. For an authorized local checkout today, use the checkout path only when intentionally testing Gemini's extension mechanism. Extension installation runs outside the interactive session. Restart Gemini CLI afterward, run `gemini extensions list` from the terminal or `/extensions list` interactively, and use `/skills list` to verify that `the-three-aimigos` is available.
+
+Source: [Gemini CLI extensions](https://geminicli.com/docs/extensions/).
 
 ### Codex plugin surface
 
@@ -178,7 +210,7 @@ Before project initialization, `doctor` may show `Three AIMigos doctor: Action r
 three-aimigos init
 ```
 
-The wizard reports local provider health, asks for role and profile choices, discloses potential provider charges before an access probe, and writes `.three-aimigos/config.json`. A fully configured healthy project begins with:
+The wizard reports local provider health, asks for role and profile choices, and discloses potential provider charges before an access probe. Probes run from a fresh temporary working directory, so the target repository's instructions, configuration, hooks, and plugins are not loaded. It writes `.three-aimigos/config.json` only after the selected assignments verify; an unavailable or unverified selection leaves initialization incomplete. A fully configured healthy project begins with:
 
 ```text
 Three AIMigos doctor: Healthy

@@ -11,6 +11,8 @@ import type {
 } from "./types.js";
 
 const detectionTimeoutMs = 5_000;
+const supportedModelId = "claude-opus-4-8";
+const verificationPrompt = "Reply with exactly OK.";
 
 function versionFrom(value: string): string | undefined {
   return value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
@@ -65,19 +67,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
     };
   }
 
-  return {
-    id: "anthropic",
-    displayName: "Anthropic",
-    detect,
-    discoverModels() { return Promise.resolve([]); },
-    async validateModel(modelId: string, options): Promise<ModelAccess> {
-      if (modelId.trim() === "") return { modelId, availability: "unavailable", recovery: ["choose-model"] };
-      const status = await detect(options.context);
-      if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
-      if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
-      return { modelId, availability: "unavailable", recovery: ["choose-model"] };
-    },
-    async invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
+  async function invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
       const base = { provider: "anthropic" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const args = ["--print", "--model", request.modelId, "--output-format", "json"];
@@ -97,8 +87,22 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       } catch {
         return { ...base, state: "malformed-response", recovery: ["retry"] };
       }
-    }
-  };
+  }
+
+  async function validateModel(modelId: string, options: { allowBillableProbe: boolean; context: ProviderContext }): Promise<ModelAccess> {
+    if (modelId.trim() === "") return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    const status = await detect(options.context);
+    if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
+    if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
+    if (modelId !== supportedModelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: 10_000, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) });
+    return probe.state === "completed" && probe.observedModelId === modelId
+      ? { modelId, availability: "verified", recovery: [] }
+      : { modelId, availability: "unavailable", recovery: probe.recovery.length === 0 ? ["retry"] : probe.recovery };
+  }
+
+  return { id: "anthropic", displayName: "Anthropic", detect, discoverModels() { return Promise.resolve([]); }, validateModel, invoke };
 }
 
 export const anthropicAdapter = createAnthropicAdapter();

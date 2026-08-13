@@ -22,7 +22,7 @@ No Auditor response means no approval. A tool error, missing response, or other 
 
 ## Visionary
 
-The Visionary explores alternatives, research, long-context questions, and accessible multimodal inputs. Its allowed operations are read-only research and multimodal analysis. It cannot write files or execute terminal commands.
+The Visionary explores alternatives, research, long-context questions, and accessible multimodal inputs. Its coordinator-owned authority is read-only: it cannot write files, mutate project state, or approve work. A provider host may use terminal commands for read-only inspection, so this role contract does not claim that every provider surface forbids terminal reads.
 
 The Visionary cannot approve work. It can surface an option, assumption, or disagreement for the coordinator and Auditor to consider, but it cannot issue or replace an Auditor verdict. Media must actually be accessible through the selected provider command surface; a file name alone does not prove access.
 
@@ -35,6 +35,8 @@ three-aimigos start "Review the authentication diff" --whole-repository --role a
 ```
 
 The `--role <role>` flag is required for this profile. Focused is useful for a single implementation, review, or alternatives pass. The selected role keeps its normal authority and permission limits.
+
+Like every executable profile in the current runtime, Focused requires explicit `--whole-repository` permission. `--path` remains visible in the CLI signature for future compatibility but cannot currently execute provider work.
 
 ## Standard
 

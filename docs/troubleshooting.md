@@ -61,9 +61,15 @@ three-aimigos models refresh --allow-probe
 
 A failed probe remains unavailable. There is no silent fallback. Run `three-aimigos configure` to choose a different explicit assignment.
 
-## The wrong Google backend is selected
+The `--allow-probe` result is transient. It is not written as persistent verification and does not configure any role, so a successful refresh does not replace `three-aimigos init` or `three-aimigos configure`.
 
-Gemini CLI and Google Antigravity are separate backends. Run `three-aimigos configure` and select the intended backend, then run `three-aimigos doctor`. The alternate backend may be reported for recovery information, but it is not substituted automatically.
+## Google Antigravity is detected
+
+Antigravity detection is informational in the current runtime. It cannot be selected for a role or invoked by Three AIMigos. Configure Gemini CLI for supported Google execution, or choose another supported provider intentionally, then run `three-aimigos doctor`. Antigravity is never substituted automatically.
+
+## An installed host cannot find the skill
+
+First confirm `three-aimigos --version` works and that `SKILL.md` exists at the destination reported by `three-aimigos install`. Then use the host-specific refresh path: start a new Codex session, use `/the-three-aimigos` or `/help` in Claude Code, or run `/skills reload` followed by `/skills list` in Gemini CLI. Marketplace-installed Claude plugins use `/the-three-aimigos:the-three-aimigos`; Gemini extensions require a CLI restart and can be checked with `gemini extensions list`.
 
 ## Start reports a path scope limitation or permission denied
 

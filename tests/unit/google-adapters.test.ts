@@ -15,12 +15,12 @@ function harness(results: ProcessResult[]) {
 
 describe("Google adapters", () => {
   it("invokes a read-only Architect analysis with an explicit model, JSON, and stdin while forwarding controls", async () => {
-    const h = harness([ok('{"model":"gemini-explicit","response":"answer"}')]);
+    const h = harness([ok('{"response":"answer"}')]);
     const controller = new AbortController();
     const adapter = createGoogleGeminiAdapter(h.run);
-    const result = await adapter.invoke({ role: "architect", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true, environment: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
-    expect(h.requests[0]).toEqual({ command: "gemini", args: ["--prompt", "", "--model", "gemini-explicit", "--output-format", "json", "--approval-mode", "plan"], cwd: "C:/repo", input: "think", timeoutMs: 99, env: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
-    expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "gemini-explicit" });
+    const result = await adapter.invoke({ role: "architect", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true, environment: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
+    expect(h.requests[0]).toEqual({ command: "gemini", args: ["--prompt", "", "--model", "gemini-3.5-flash", "--output-format", "json", "--approval-mode", "plan"], cwd: "C:/repo", input: "think", timeoutMs: 99, env: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
+    expect(result).toEqual({ provider: "google-gemini", role: "architect", modelId: "gemini-3.5-flash", state: "completed", output: "answer", recovery: [] });
   });
 
   it("detects installed Gemini without making a billable auth probe", async () => {
@@ -79,9 +79,16 @@ describe("Google adapters", () => {
 
   it("preserves normal Gemini model validation recovery", async () => {
     const h = harness([ok("gemini 0.51.0")]);
-    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-explicit", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
-      .resolves.toEqual({ modelId: "gemini-explicit", availability: "unavailable", recovery: ["authenticate"] });
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["authenticate"] });
     expect(h.requests.map(request => request.args)).toEqual([["--version"]]);
+  });
+
+  it("verifies the supported Gemini model through an explicitly approved read-only probe", async () => {
+    const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-3.5-flash"}\n{"type":"result","status":"success","stats":{}}')]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "verified", recovery: [] });
+    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["--prompt", "", "--model", "gemini-3.5-flash", "--output-format", "stream-json", "--approval-mode", "plan"]]);
   });
 
   it("rejects blank Gemini models without running a process", async () => {
@@ -97,15 +104,27 @@ describe("Google adapters", () => {
   });
 
   it("preserves completed Gemini response whitespace", async () => {
-    const h = harness([ok('{"model":"gemini-explicit","response":"  answer\\n"}')]);
-    const result = await createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false });
-    expect(result).toMatchObject({ state: "completed", output: "  answer\n", observedModelId: "gemini-explicit" });
+    const h = harness([ok('{"response":"  answer\\n"}')]);
+    const result = await createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false });
+    expect(result).toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "completed", output: "  answer\n", recovery: [] });
   });
 
-  it("fails closed when Gemini omits provider-observed model identity", async () => {
+  it("accepts Gemini's documented JSON response without a model field", async () => {
     const h = harness([ok('{"response":"answer"}')]);
-    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
-      .resolves.toMatchObject({ state: "malformed-response" });
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "completed", output: "answer", recovery: [] });
+  });
+
+  it("rejects a Gemini probe when stream metadata reports a different model", async () => {
+    const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-2.5-pro"}\n{"type":"result","status":"success"}')]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it("preserves the authentication recovery when a Gemini probe fails", async () => {
+    const h = harness([ok("gemini 0.51.0"), { ...ok(), exitCode: 1 }]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["authenticate"] });
   });
 
   it.each([

@@ -11,6 +11,8 @@ import type {
 } from "./types.js";
 
 const detectionTimeoutMs = 5_000;
+const supportedModelId = "gpt-5.5";
+const verificationPrompt = "Reply with exactly OK.";
 const versionFrom = (value: string): string | undefined => value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
 
 function openAIAuth(value: string): ProviderAuthentication {
@@ -26,7 +28,7 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
   return undefined;
 }
 
-function codexOutput(stdout: string): { state: "completed"; output: string; observedModelId: string } | { state: "failed" | "malformed-response" } {
+function codexOutput(stdout: string): { state: "completed"; output: string; observedModelId?: string } | { state: "failed" | "malformed-response" } {
   let output: string | undefined;
   let observedModelId: string | undefined;
   let messageCount = 0;
@@ -62,8 +64,8 @@ function codexOutput(stdout: string): { state: "completed"; output: string; obse
     }
   }
   if (turnFailed) return { state: "failed" };
-  if (invalidOrder || !turnCompleted || messageCount !== 1 || output === undefined || output.trim() === "" || observedModelId === undefined) return { state: "malformed-response" };
-  return { state: "completed", output, observedModelId };
+  if (invalidOrder || !turnCompleted || messageCount !== 1 || output === undefined || output.trim() === "") return { state: "malformed-response" };
+  return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }) };
 }
 
 export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
@@ -86,19 +88,7 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
     return { provider: "openai", installed: true, auth, ...(version === undefined ? {} : { version }), recovery: auth === "authenticated" ? [] : ["authenticate"] };
   }
 
-  return {
-    id: "openai",
-    displayName: "OpenAI",
-    detect,
-    discoverModels() { return Promise.resolve([]); },
-    async validateModel(modelId: string, options): Promise<ModelAccess> {
-      if (modelId.trim() === "") return { modelId, availability: "unavailable", recovery: ["choose-model"] };
-      const status = await detect(options.context);
-      if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
-      if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
-      return { modelId, availability: "unavailable", recovery: ["choose-model"] };
-    },
-    async invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
+  async function invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
       const base = { provider: "openai" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const sandbox = request.readOnly ? "read-only" : "workspace-write";
@@ -108,12 +98,26 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       try {
         const parsed = codexOutput(result.stdout);
         if (parsed.state !== "completed") return { ...base, state: parsed.state, recovery: ["retry"] };
-        return { ...base, observedModelId: parsed.observedModelId, state: "completed", output: parsed.output, recovery: [] };
+        return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, recovery: [] };
       } catch {
         return { ...base, state: "malformed-response", recovery: ["retry"] };
       }
-    }
-  };
+  }
+
+  async function validateModel(modelId: string, options: { allowBillableProbe: boolean; context: ProviderContext }): Promise<ModelAccess> {
+    if (modelId.trim() === "") return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    const status = await detect(options.context);
+    if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
+    if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
+    if (modelId !== supportedModelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: 10_000, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) });
+    return probe.state === "completed" && (probe.observedModelId === undefined || probe.observedModelId === modelId)
+      ? { modelId, availability: "verified", recovery: [] }
+      : { modelId, availability: "unavailable", recovery: probe.state === "completed" ? ["choose-model"] : probe.recovery.length === 0 ? ["retry"] : probe.recovery };
+  }
+
+  return { id: "openai", displayName: "OpenAI", detect, discoverModels() { return Promise.resolve([]); }, validateModel, invoke };
 }
 
 export const openAIAdapter = createOpenAIAdapter();

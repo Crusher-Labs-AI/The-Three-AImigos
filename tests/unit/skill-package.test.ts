@@ -236,7 +236,7 @@ describe("Three AIMigos skill package", () => {
     const { routing, responses } = await readPackage();
 
     expect(routing).toMatch(/whole-repository[\s\S]{0,180}(?:visible|disclosure)[\s\S]{0,180}before dispatch/i);
-    expect(routing).toMatch(/Full Council[\s\S]{0,220}expected (?:provider )?calls/i);
+    expect(routing).toMatch(/Every executable profile[\s\S]{0,220}expected (?:provider )?calls/i);
     expect(routing).toMatch(/never (?:expose|store)[\s\S]{0,80}credentials/i);
     for (const field of [
       "Profile",

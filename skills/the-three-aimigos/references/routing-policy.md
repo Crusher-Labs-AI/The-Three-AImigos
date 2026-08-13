@@ -25,7 +25,7 @@ Do not reproduce provider selection, model catalogs, process execution, retries,
 
 Every executable route uses `--whole-repository` because current provider command surfaces cannot enforce a narrower path manifest. The CLI emits its existing visible whole-repository disclosure before dispatch. Do not provide a `--path`-only recipe.
 
-Only Full Council discloses expected provider/model calls before dispatch. For ordinary Focused and Standard work, wait for the normalized result and report the actual calls it contains; never invent expected calls.
+Every executable profile discloses expected provider/model calls before dispatch. Conditional follow-up calls are marked as conditional. Report the CLI's disclosure and normalized result; never invent or override expected calls.
 
 ## Visionary Capabilities
 

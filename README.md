@@ -28,7 +28,7 @@ npm run build
 npm link
 ```
 
-Host-native plugin and extension routes are separate distribution mechanisms. They do not replace the CLI executable. See [Installation](docs/installation.md) for provider prerequisites, current repository steps, future marketplace commands, and exact integration destinations.
+Host-native plugin and extension routes are separate distribution mechanisms. They do not replace the CLI executable. See [Installation](docs/installation.md) for provider prerequisites, current repository steps, future marketplace commands, exact integration destinations, and host-specific activation checks.
 
 ## Five-minute repository quick start
 
@@ -48,6 +48,10 @@ three-aimigos start "Review the current change and implement the accepted fixes"
 Replace `codex` with `claude` or `gemini` for another host. Before `init`, `doctor` can correctly report that configuration is unavailable; follow its recovery instruction, initialize the project, and run it again. During `init`, select the **Standard** profile for the example above.
 
 `--whole-repository` is currently required for executable provider workflows. Although the CLI signature retains `--path <path>` as a future-compatible interface, path-only starts fail closed before provider calls because the configured provider command surfaces cannot enforce a narrow manifest. Do not broaden a request merely to bypass that limitation. Executable starts visibly disclose whole-repository context, expected provider calls, and coordination handoffs before they occur.
+
+`three-aimigos models refresh --allow-probe` is a potentially billable, transient diagnostic. Its verification result is not persisted and does not configure role assignments; use `init` or `configure` for assignments.
+
+All access probes use a fresh temporary working directory, so they do not load the target repository's instructions, configuration, hooks, or plugins. Provider user-level configuration can still apply.
 
 ## Privacy and cost
 

@@ -1,3 +1,4 @@
+import type { ProviderId } from "../config/schema.js";
 import type { CatalogModel } from "./types.js";
 
 const observedAt = "2026-08-12T00:00:00.000Z";
@@ -24,3 +25,7 @@ export const officialModels: readonly CatalogModel[] = [
     source: { type: "official-documentation", url: "https://docs.x.ai/developers/models" }, observedAt
   }
 ];
+
+export function isOfficialModel(provider: ProviderId, modelId: string): boolean {
+  return officialModels.some(model => model.provider === provider && model.id === modelId);
+}

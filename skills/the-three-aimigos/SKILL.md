@@ -34,6 +34,6 @@ The active host coordinates the workflow; it is not another role. Keep the Audit
 
 ## Safety
 
-Every executable route uses whole-repository context and triggers the CLI's visible whole-repository disclosure before dispatch. Full Council additionally discloses its expected provider/model calls. For Focused and Standard, report only actual call context returned by the CLI; do not predict calls before dispatch. Never expose or store credentials.
+Every executable route uses whole-repository context and triggers visible context and expected provider/model-call disclosures before dispatch. Conditional follow-up calls are identified as conditional. Report the CLI's disclosure and result; never invent or override its provider/model plan. Never expose or store credentials.
 
 Stop when provider or audit limits are exhausted; do not retry indefinitely.

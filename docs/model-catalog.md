@@ -8,7 +8,7 @@ The catalog combines provider documentation with explicit local discovery. A doc
 | --- | --- | --- | --- | --- |
 | Anthropic | Claude Opus 4.8 | `claude-opus-4-8` | `known` | Claude Code provider |
 | OpenAI | GPT-5.5 | `gpt-5.5` | `known` | Codex provider |
-| Google | Gemini 3.5 Flash | `gemini-3.5-flash` | `known` | Gemini CLI or explicitly selected Google backend |
+| Google | Gemini 3.5 Flash | `gemini-3.5-flash` | `known` | Gemini CLI provider |
 | xAI | Grok 4.3 | `grok-4.3` | `known` | Optional provider |
 
 These are catalog entries, not guaranteed defaults for a role. `init` and `configure` record the user's explicit Architect, Auditor, and Visionary assignments.
@@ -35,11 +35,15 @@ Allow bounded access probes only after reviewing the provider and cost impact:
 three-aimigos models refresh --allow-probe
 ```
 
-The second command can consume subscriptions, credits, or API charges. A verified result must match the requested provider and model exactly. Unexpected model switching, malformed output, authentication failure, or an unsupported command surface does not count as verification.
+The second command can consume subscriptions, credits, or API charges. Its result is a transient diagnostic for that command only: the current runtime does not persist probe verification and the command does not configure or change role assignments. Use `three-aimigos init` or `three-aimigos configure` for assignments, and expect later commands to perform their own required validation.
+
+A verified probe requires a successful explicit provider/model request. Where a provider's machine-readable output reports model identity, it must match the requested model; any reported mismatch, reroute, malformed output, authentication failure, or unsupported command surface fails verification. Codex's JSONL completion event does not report a model identity, so its probe instead requires successful explicit `--model` execution with no reroute or error event.
+
+Access probes run from a fresh temporary working directory. They do not load the target repository's instructions, configuration, hooks, or plugins; the provider's own user-level configuration can still apply.
 
 ## Selection and fallback
 
-Three AIMigos uses the configured assignment or stops with an explicit state and recovery action. There is no silent fallback between model IDs, providers, Gemini CLI and Google Antigravity, or required and optional roles. Use `three-aimigos configure` to make an intentional selection change.
+Three AIMigos uses the configured assignment or stops with an explicit state and recovery action. There is no silent fallback between model IDs, providers, or required and optional roles. Google Antigravity is detection-only in the current runtime and cannot be selected or invoked; Gemini CLI is the supported Google execution route. Use `three-aimigos configure` to make an intentional supported selection change.
 
 The Auditor is cross-provider by default. Reducing that independence requires an explicit configuration decision; it is not a model availability fallback.
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { dirname, resolve } from "node:path";
-import { homedir } from "node:os";
-import { readFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { CommanderError, Command } from "commander";
 import { isProxy } from "node:util/types";
 import { z } from "zod";
@@ -107,7 +107,10 @@ function exactProbeSuccess(value: unknown, provider: string, modelId: string): b
   if (value === null || typeof value !== "object" || isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
   let descriptors: PropertyDescriptorMap;
   try { descriptors = Object.getOwnPropertyDescriptors(value); } catch { return false; }
-  if (Reflect.ownKeys(descriptors).sort().join("\0") !== ["modelId", "output", "provider", "recovery", "role", "state"].sort().join("\0")) return false;
+  const keys = Reflect.ownKeys(descriptors).sort().join("\0");
+  const requiredKeys = ["modelId", "output", "provider", "recovery", "role", "state"].sort().join("\0");
+  const keysWithObservedModel = ["modelId", "observedModelId", "output", "provider", "recovery", "role", "state"].sort().join("\0");
+  if (keys !== requiredKeys && keys !== keysWithObservedModel) return false;
   const data = (key: string): unknown => {
     const descriptor = descriptors[key];
     return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
@@ -116,14 +119,41 @@ function exactProbeSuccess(value: unknown, provider: string, modelId: string): b
   if (!Array.isArray(recovery) || isProxy(recovery) || Object.getPrototypeOf(recovery) !== Array.prototype || recovery.length !== 0 || Reflect.ownKeys(recovery).some(key => key !== "length")) return false;
   const output = data("output");
   return data("provider") === provider && data("modelId") === modelId && data("role") === "auditor" && data("state") === "completed"
+    && (keys === requiredKeys || data("observedModelId") === modelId)
     && typeof output === "string" && /^[ \t\r\n]*OK[ \t\r\n]*$/.test(output);
 }
 
-function snapshotProbeCwd(value: unknown): string {
+function snapshotProbeContext(value: unknown): ProviderContext {
   if (value === null || typeof value !== "object" || isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype) throw new Error("Invalid provider context");
-  const descriptor = Object.getOwnPropertyDescriptor(value, "cwd");
-  if (descriptor === undefined || !("value" in descriptor) || typeof descriptor.value !== "string" || descriptor.value.trim() === "") throw new Error("Invalid provider context");
-  return descriptor.value;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Reflect.ownKeys(descriptors).some(key => key !== "cwd" && key !== "runProcess" && key !== "environment")) throw new Error("Invalid provider context");
+  const cwd = descriptors.cwd;
+  const runProcess = descriptors.runProcess;
+  if (cwd === undefined || !("value" in cwd) || typeof cwd.value !== "string" || cwd.value.trim() === ""
+    || runProcess === undefined || !("value" in runProcess) || typeof runProcess.value !== "function") throw new Error("Invalid provider context");
+  const environment = descriptors.environment;
+  if (environment === undefined) return Object.freeze({ cwd: cwd.value, runProcess: runProcess.value as ProviderContext["runProcess"] });
+  if (!("value" in environment)) throw new Error("Invalid provider context");
+  if (environment.value === undefined) return Object.freeze({ cwd: cwd.value, runProcess: runProcess.value as ProviderContext["runProcess"] });
+  if (environment.value === null || typeof environment.value !== "object" || isProxy(environment.value) || Object.getPrototypeOf(environment.value) !== Object.prototype) throw new Error("Invalid provider context");
+  const environmentDescriptors = Object.getOwnPropertyDescriptors(environment.value);
+  const snapshotEnvironment: Record<string, string> = {};
+  for (const key of Reflect.ownKeys(environmentDescriptors)) {
+    if (typeof key !== "string") throw new Error("Invalid provider context");
+    const descriptor = environmentDescriptors[key];
+    if (descriptor === undefined || !("value" in descriptor) || typeof descriptor.value !== "string") throw new Error("Invalid provider context");
+    snapshotEnvironment[key] = descriptor.value;
+  }
+  return Object.freeze({ cwd: cwd.value, runProcess: runProcess.value as ProviderContext["runProcess"], environment: Object.freeze(snapshotEnvironment) });
+}
+
+async function withIsolatedProbeContext<T>(context: ProviderContext, action: (isolatedContext: ProviderContext) => Promise<T>): Promise<T> {
+  const cwd = await mkdtemp(join(tmpdir(), "three-aimigos-probe-"));
+  try {
+    return await action(Object.freeze({ ...context, cwd }));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 }
 
 function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[]) {
@@ -154,7 +184,7 @@ function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly {
 export function createDefaultCliServices(root: string = process.cwd(), access: ProviderAccessDependencies = {}, writeOut: (value: string) => void = () => {}): CliServices {
   const accessSnapshot = snapshotProviderAccessDependencies(access);
   const registry = accessSnapshot.registry ?? createDefaultProviderRegistry();
-  const context = accessSnapshot.context ?? { cwd: root, runProcess };
+  const context = snapshotProbeContext(accessSnapshot.context ?? { cwd: root, runProcess });
   const candidates = accessSnapshot.candidates ?? officialModels.map(model => ({ provider: model.provider, id: model.id }));
   const now = accessSnapshot.now ?? (() => new Date().toISOString());
   const health: HealthDependencies = {
@@ -183,14 +213,14 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       probeAccess: async model => {
         const adapter = registry.get(model.provider);
         if (adapter === undefined) return false;
-        const accessResult = await adapter.validateModel(model.id, { allowBillableProbe: true, context });
+        const accessResult = await withIsolatedProbeContext(context, isolatedContext => adapter.validateModel(model.id, { allowBillableProbe: true, context: isolatedContext }));
         return accessResult.availability === "verified";
       }
     }); },
     configure: async () => { await runConfigure({ root, io: createPromptWizardIO(writeOut), probeAccess: async model => {
       const adapter = registry.get(model.provider);
       if (adapter === undefined) return false;
-      const result = await adapter.validateModel(model.id, { allowBillableProbe: true, context });
+      const result = await withIsolatedProbeContext(context, isolatedContext => adapter.validateModel(model.id, { allowBillableProbe: true, context: isolatedContext }));
       return result.availability === "verified";
     } }); },
     install: request => runInstall({ ...request, home: homedir(), packageRoot, packageVersion: packageJson.version }),
@@ -206,19 +236,18 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       const observed = observedAtSchema.safeParse(now());
       if (!observed.success) throw new Error("Invalid clock");
       const observedAt = observed.data;
-      const cwd = snapshotProbeCwd(context);
       const targets = snapshotProbeTargets(registry, candidateSnapshots);
-      const records = await Promise.all(targets.map(async ({ candidate, receiver, invoke }) => {
+      const records = await withIsolatedProbeContext(context, isolatedContext => Promise.all(targets.map(async ({ candidate, receiver, invoke }) => {
         let availability: "verified" | "unavailable" = "unavailable";
         if (receiver !== undefined) {
           try {
-            const result: unknown = await Reflect.apply(invoke, receiver, [{ role: "auditor", modelId: candidate.id, cwd, prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true }]);
+            const result: unknown = await Reflect.apply(invoke, receiver, [{ role: "auditor", modelId: candidate.id, cwd: isolatedContext.cwd, prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true }]);
             if (exactProbeSuccess(result, candidate.provider, candidate.id)) availability = "verified";
           } catch { /* a failed probe is an unavailable model */ }
         }
         const official = officialModels.find(model => model.provider === candidate.provider && model.id === candidate.id);
         return { provider: candidate.provider, id: candidate.id, displayName: official?.displayName ?? candidate.id, availability, capabilities: official?.capabilities ?? {}, observedAt };
-      }));
+      })));
       const catalog = await refreshCatalog({ sources: [{ type: "account-discovery", load: () => Promise.resolve(records) }] });
       return { refreshed: catalog.models.length, verified: records.filter(record => record.availability === "verified").length, unavailable: records.filter(record => record.availability === "unavailable").length };
     } })

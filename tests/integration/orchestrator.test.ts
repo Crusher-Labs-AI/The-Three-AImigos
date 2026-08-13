@@ -40,9 +40,9 @@ function config(profile: ProjectConfig["profile"] = "standard", overrides: Parti
     schemaVersion: 1,
     profile,
     roles: {
-      architect: { provider: "anthropic", model: "architect-fixture", availability: "verified" },
-      auditor: { provider: "openai", model: "auditor-fixture", availability: "verified" },
-      visionary: { provider: "google-gemini", model: "visionary-fixture", availability: "verified" }
+      architect: { provider: "anthropic", model: "claude-opus-4-8", availability: "verified" },
+      auditor: { provider: "openai", model: "gpt-5.5", availability: "verified" },
+      visionary: { provider: "google-gemini", model: "gemini-3.5-flash", availability: "verified" }
     },
     requireCrossProviderAuditor: true,
     maxAuditRounds: 2,
@@ -316,6 +316,50 @@ describe("workflow orchestration", () => {
     }]);
   });
 
+  it("discloses planned provider/model calls before dispatch for Focused and Standard workflows", async () => {
+    const cases = [
+      {
+        label: "Focused",
+        input: request(config("focused"), { focusedRole: "architect" }),
+        expected: [{ role: "architect", phase: "execution", readOnly: false, conditional: false }]
+      },
+      {
+        label: "Standard",
+        input: request(config("standard"), { capabilityNeeds: ["multimodal"], materialDeliverable: true }),
+        expected: [
+          { role: "architect", phase: "execution", readOnly: false, conditional: false },
+          { role: "visionary", phase: "analysis", readOnly: true, conditional: true },
+          { role: "auditor", phase: "review", readOnly: true, conditional: true }
+        ]
+      }
+    ] as const;
+
+    for (const testCase of cases) {
+      const events: string[] = [];
+      const disclosures: WorkflowDisclosure[] = [];
+      const registry = registryFor((provider, invocation) => {
+        events.push(`invoke:${invocation.role}`);
+        return Promise.resolve(completed(provider, invocation));
+      });
+      const result = await runWorkflow(testCase.input, {
+        registry,
+        disclose: disclosure => { events.push(`disclose:${disclosure.type}`); disclosures.push(disclosure); }
+      });
+
+      expect(result.state, testCase.label).toBe("completed");
+      expect(events.slice(0, 3), testCase.label).toEqual(["disclose:whole-repository", "disclose:expected-provider-calls", "invoke:architect"]);
+      const planned = disclosures[1];
+      expect(planned?.type, testCase.label).toBe("expected-provider-calls");
+      for (const expected of testCase.expected) {
+        const observed = planned?.calls.find(call => call.role === expected.role && call.phase === expected.phase && call.readOnly === expected.readOnly && call.conditional === expected.conditional);
+        expect(observed, testCase.label).toMatchObject({
+          provider: testCase.input.config.roles[expected.role].provider,
+          model: testCase.input.config.roles[expected.role].model
+        });
+      }
+    }
+  });
+
   it.each([
     ["invalid JSON", "not-json SECRET_INVALID"],
     ["missing required fields", JSON.stringify({ role: "architect", result: "SECRET_MISSING" })],
@@ -572,6 +616,21 @@ describe("workflow orchestration", () => {
 
     expect(result).toMatchObject({ state: "malformed-response", responses: [] });
   });
+
+  it("rejects a configured model outside the approved catalog before provider dispatch", async () => {
+    const invocations = vi.fn();
+    const registry = registryFor((provider, invocation) => {
+      invocations(provider, invocation);
+      return Promise.resolve(completed(provider, invocation));
+    });
+    const projectConfig = config("focused");
+    projectConfig.roles.auditor = { ...projectConfig.roles.auditor, model: "gpt-4o" };
+
+    const result = await runWorkflow(request(projectConfig, { focusedRole: "architect" }), { registry, disclose: vi.fn() });
+
+    expect(result).toMatchObject({ state: "permission-denied", responses: [], providerCalls: [], recovery: ["stop"] });
+    expect(invocations).not.toHaveBeenCalled();
+  });
 });
 
 describe("start command", () => {
@@ -729,7 +788,6 @@ describe("start command", () => {
     const output: string[] = [];
     const services = createDefaultCliServices(root, { registry }, value => output.push(value));
     const current = config("focused");
-    current.roles.visionary.model = "current-visionary-model";
     await writeFile(configPath(root), `${JSON.stringify(current)}\n`, "utf8");
 
     expect(await runCli([
@@ -745,7 +803,7 @@ describe("start command", () => {
     expect(invocations).toHaveLength(1);
     expect(invocations[0]).toMatchObject({
       role: "visionary",
-      modelId: "current-visionary-model",
+      modelId: "gemini-3.5-flash",
       cwd: root,
       readOnly: true
     });

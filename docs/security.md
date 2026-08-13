@@ -12,12 +12,14 @@ Provider CLIs may transmit prompts and permitted context to their services. Revi
 
 ## Context boundaries and disclosure
 
-Every workflow requires explicit path scope:
+Every executable provider workflow currently requires explicit `--whole-repository` permission. The `--path <path>` option remains in the CLI signature for future compatibility, but path-only starts fail closed before provider calls because the configured provider command surfaces cannot enforce a narrow manifest. There is no executable `--path` alternative today.
 
-- Use one or more `--path <path>` flags for bounded context.
-- Use `--whole-repository` only when the entire project is required.
-- Paths must resolve within the project; traversal and link-based escapes are rejected.
-- A media path is usable only if the file exists in permitted context and the selected provider surface can access it.
+Potentially billable model probes used by `init`, `configure`, and `models refresh --allow-probe` run from fresh temporary working directories. The probe process cannot load the target repository's instructions, configuration, hooks, or plugins, though a provider's user-level configuration still applies.
+
+- Run a workflow only when sharing whole-repository context with the configured providers is appropriate.
+- If the task requires narrower context, stop instead of adding `--whole-repository` merely to bypass the limitation.
+- Traversal and link-based escapes are rejected.
+- A media path is usable only if the file exists in the repository context and the selected provider surface can access it.
 
 The CLI discloses whole-repository permission, expected provider calls, and cross-role handoffs. Expected calls include role, provider, model, phase, availability, and conditional status so the user can understand what is about to leave the local coordinator.
 

@@ -832,23 +832,23 @@ describe("start command", () => {
   it("suppresses recognized single-byte ESC commands while preserving unrecognized printable text", async () => {
     const { exitCode, output } = await renderCliStartResponse({
       role: "architect",
-      result: "A\u001BcB",
+      result: "A\u001BcB\u001BpC",
       evidence: ["C\u001BDD"],
       assumptions: ["E\u001B7F"],
-      risks: ["G\u001BpH"],
+      risks: ["G\u001B`H"],
       confidence: "high",
-      nextAction: "IJ",
-      files: ["KL"],
-      verification: ["MN"]
+      nextAction: "I\u001BaJ",
+      files: ["K\u001BbL"],
+      verification: ["M\u001BdN"]
     });
 
     expect(exitCode).toBe(0);
     expect(output).toBe(
       "Workflow state: completed\n"
-      + "Architect result: AB\n"
+      + "Architect result: ABpC\n"
       + "Evidence: CD\n"
       + "Assumptions: EF\n"
-      + "Risks: GpH\n"
+      + "Risks: GH\n"
       + "Next action: IJ\n"
       + "Files: KL\n"
       + "Verification: MN\n"

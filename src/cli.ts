@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 import { pathToFileURL } from "node:url";
 import { readFile } from "node:fs/promises";
-import { Command } from "commander";
+import { CommanderError, Command } from "commander";
+import { isProxy } from "node:util/types";
+import { z } from "zod";
 import packageJson from "../package.json" with { type: "json" };
 import { runDoctor, type HealthDependencies, type HealthReport } from "./application/doctor.js";
 import { runStatus } from "./application/status.js";
-import { refreshModels, type ModelsRefreshResult } from "./application/models.js";
+import { refreshModels, validateModelsRefreshResult, type ModelsRefreshResult } from "./application/models.js";
 import { refreshCatalog } from "./catalog/catalog.js";
 import { officialModels } from "./catalog/official-models.js";
 import { statePath } from "./config/paths.js";
 import { MachineStateSchema } from "./config/schema.js";
 import { loadProjectConfig } from "./config/store.js";
 import { createDefaultProviderRegistry, type ProviderRegistry } from "./providers/registry.js";
-import type { ProviderContext } from "./providers/types.js";
+import type { ProviderAdapter, ProviderContext } from "./providers/types.js";
 import { runProcess } from "./runtime/process-runner.js";
 import { presentReport } from "./ui/presenter.js";
 import { sanitizeHealthReport } from "./application/doctor.js";
@@ -24,6 +26,73 @@ export interface CliServices {
 }
 export interface CliOptions { services: CliServices; writeOut(value: string): void; writeErr?(value: string): void; writeError?(value: string): void }
 export interface ProviderAccessDependencies { registry?: ProviderRegistry; context?: ProviderContext; candidates?: readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[]; now?: () => string }
+
+const candidateIdSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/).refine(value => !value.includes("://"));
+const observedAtSchema = z.iso.datetime({ offset: true }).transform(value => new Date(value).toISOString());
+const providerIds = new Set(["anthropic", "openai", "google-antigravity", "google-gemini", "xai"]);
+
+function snapshotCandidates(value: unknown): readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[] {
+  if (!Array.isArray(value) || isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length === 0) throw new Error("Invalid probe candidates");
+  const snapshots: { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index)) throw new Error("Invalid probe candidates");
+    const candidate: unknown = value[index];
+    if (candidate === null || typeof candidate !== "object" || isProxy(candidate) || Object.getPrototypeOf(candidate) !== Object.prototype) throw new Error("Invalid probe candidate");
+    const descriptors = Object.getOwnPropertyDescriptors(candidate);
+    if (Reflect.ownKeys(descriptors).sort().join("\0") !== ["id", "provider"].sort().join("\0")) throw new Error("Invalid probe candidate");
+    const providerDescriptor = descriptors.provider;
+    const idDescriptor = descriptors.id;
+    if (providerDescriptor === undefined || !("value" in providerDescriptor) || !providerIds.has(providerDescriptor.value as string)
+      || idDescriptor === undefined || !("value" in idDescriptor)) throw new Error("Invalid probe candidate");
+    const parsedId = candidateIdSchema.safeParse(idDescriptor.value);
+    if (!parsedId.success) throw new Error("Invalid probe candidate");
+    const provider = providerDescriptor.value as (typeof snapshots)[number]["provider"];
+    const key = `${provider}\0${parsedId.data}`;
+    if (seen.has(key)) throw new Error("Duplicate probe candidate");
+    seen.add(key);
+    snapshots.push(Object.freeze({ provider, id: parsedId.data }));
+  }
+  return Object.freeze(snapshots);
+}
+
+function exactProbeSuccess(value: unknown, provider: string, modelId: string): boolean {
+  if (value === null || typeof value !== "object" || isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  let descriptors: PropertyDescriptorMap;
+  try { descriptors = Object.getOwnPropertyDescriptors(value); } catch { return false; }
+  if (Reflect.ownKeys(descriptors).sort().join("\0") !== ["modelId", "output", "provider", "recovery", "role", "state"].sort().join("\0")) return false;
+  const data = (key: string): unknown => {
+    const descriptor = descriptors[key];
+    return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+  };
+  const recovery = data("recovery");
+  if (!Array.isArray(recovery) || isProxy(recovery) || Object.getPrototypeOf(recovery) !== Array.prototype || recovery.length !== 0 || Reflect.ownKeys(recovery).some(key => key !== "length")) return false;
+  const output = data("output");
+  return data("provider") === provider && data("modelId") === modelId && data("role") === "auditor" && data("state") === "completed"
+    && typeof output === "string" && /\S/u.test(output);
+}
+
+function snapshotProbeCwd(value: unknown): string {
+  if (value === null || typeof value !== "object" || isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype) throw new Error("Invalid provider context");
+  const descriptor = Object.getOwnPropertyDescriptor(value, "cwd");
+  if (descriptor === undefined || !("value" in descriptor) || typeof descriptor.value !== "string" || descriptor.value.trim() === "") throw new Error("Invalid provider context");
+  return descriptor.value;
+}
+
+function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[]) {
+  if (isProxy(registry) || Object.getPrototypeOf(registry) !== Object.prototype) throw new Error("Invalid provider registry");
+  const getDescriptor = Object.getOwnPropertyDescriptor(registry, "get");
+  if (getDescriptor === undefined || !("value" in getDescriptor) || typeof getDescriptor.value !== "function") throw new Error("Invalid provider registry");
+  return Object.freeze(candidates.map(candidate => {
+    const adapter: unknown = Reflect.apply(getDescriptor.value as (id: string) => unknown, registry, [candidate.provider]);
+    if (adapter === undefined) return Object.freeze({ candidate, adapter: undefined });
+    if (adapter === null || typeof adapter !== "object" || isProxy(adapter) || Object.getPrototypeOf(adapter) !== Object.prototype) throw new Error("Invalid provider adapter");
+    const id = Object.getOwnPropertyDescriptor(adapter, "id");
+    const invoke = Object.getOwnPropertyDescriptor(adapter, "invoke");
+    if (id === undefined || !("value" in id) || id.value !== candidate.provider || invoke === undefined || !("value" in invoke) || typeof invoke.value !== "function") throw new Error("Invalid provider adapter");
+    return Object.freeze({ candidate, adapter: Object.freeze({ invoke: invoke.value as ProviderAdapter["invoke"] }) });
+  }));
+}
 
 export function createDefaultCliServices(root: string = process.cwd(), access: ProviderAccessDependencies = {}): CliServices {
   const registry = access.registry ?? createDefaultProviderRegistry();
@@ -41,23 +110,28 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
     doctor,
     status: () => runStatus({ inspect: () => doctor() }),
     refreshModels: options => refreshModels(options, { refresh: async ({ allowProbe }) => {
-      if (!allowProbe) return { refreshed: (await refreshCatalog()).models.length };
-      const candidates = access.candidates ?? officialModels;
-      const observedAt = (access.now ?? (() => new Date().toISOString()))();
-      const records = await Promise.all(candidates.map(async candidate => {
+      if (!allowProbe) return { refreshed: (await refreshCatalog()).models.length, verified: 0, unavailable: 0 };
+      const candidates = snapshotCandidates(access.candidates ?? officialModels.map(model => ({ provider: model.provider, id: model.id })));
+      const now = access.now ?? (() => new Date().toISOString());
+      if (typeof now !== "function" || isProxy(now)) throw new Error("Invalid clock");
+      const observed = observedAtSchema.safeParse(now());
+      if (!observed.success) throw new Error("Invalid clock");
+      const observedAt = observed.data;
+      const cwd = snapshotProbeCwd(context);
+      const targets = snapshotProbeTargets(registry, candidates);
+      const records = await Promise.all(targets.map(async ({ candidate, adapter }) => {
         let availability: "verified" | "unavailable" = "unavailable";
-        const adapter = registry.get(candidate.provider);
         if (adapter !== undefined) {
           try {
-            const result: unknown = await adapter.invoke({ role: "auditor", modelId: candidate.id, cwd: context.cwd, prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true });
-            if (typeof result === "object" && result !== null && Reflect.get(result, "state") === "completed") availability = "verified";
+            const result: unknown = await adapter.invoke({ role: "auditor", modelId: candidate.id, cwd, prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true });
+            if (exactProbeSuccess(result, candidate.provider, candidate.id)) availability = "verified";
           } catch { /* a failed probe is an unavailable model */ }
         }
         const official = officialModels.find(model => model.provider === candidate.provider && model.id === candidate.id);
         return { provider: candidate.provider, id: candidate.id, displayName: official?.displayName ?? candidate.id, availability, capabilities: official?.capabilities ?? {}, observedAt };
       }));
       const catalog = await refreshCatalog({ sources: [{ type: "account-discovery", load: () => Promise.resolve(records) }] });
-      return { refreshed: catalog.models.length };
+      return { refreshed: catalog.models.length, verified: records.filter(record => record.availability === "verified").length, unavailable: records.filter(record => record.availability === "unavailable").length };
     } })
   };
 }
@@ -75,8 +149,8 @@ export function createProgram(options: CliOptions, state: { exitCode: number } =
   reportCommand("status", () => options.services.status());
   program.command("models").command("refresh").option("--allow-probe").action(async (_commandOptions, command: Command) => {
     const result = await options.services.refreshModels({ allowProbe: command.opts<{ allowProbe?: unknown }>().allowProbe === true });
-    if (!Number.isSafeInteger(result.refreshed) || result.refreshed < 0) throw new Error("Invalid refresh result");
-    options.writeOut(`Models refreshed: ${String(result.refreshed)}\n`);
+    const safe = validateModelsRefreshResult(result);
+    options.writeOut(`Models refreshed: ${String(safe.refreshed)}\nVerified: ${String(safe.verified)}\nUnavailable: ${String(safe.unavailable)}\n`);
   });
   return program;
 }
@@ -91,9 +165,7 @@ export async function runCli(arguments_: readonly string[], options: CliOptions)
     await createProgram(options, state).parseAsync([...arguments_], { from: "user" });
     return state.exitCode;
   } catch (error) {
-    let exitCode: unknown;
-    try { if (typeof error === "object" && error !== null) exitCode = Reflect.get(error, "exitCode"); } catch { /* hostile getter */ }
-    if (exitCode === 0) return 0;
+    if (!isProxy(error) && error instanceof CommanderError && error.exitCode === 0 && (error.code === "commander.helpDisplayed" || error.code === "commander.version")) return 0;
     const json = arguments_.some(argument => argument === "--json");
     const message = json ? '{"error":"command failed"}\n' : "Error: command failed\n";
     if (json) options.writeOut(message);

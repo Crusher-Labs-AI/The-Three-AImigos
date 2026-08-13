@@ -124,4 +124,38 @@ describe("doctor", () => {
     expect(report.exitCode).toBe(2);
     expect(JSON.stringify(report)).not.toContain("SECRET_CODE");
   });
+
+  it("distinguishes transient unavailability from true installation absence", async () => {
+    const cases = [
+      { value: { installed: false, auth: "unknown", health: "unavailable", recovery: ["retry"] }, status: "unavailable", exitCode: 1 },
+      { value: { installed: false, auth: "unknown", recovery: ["retry"] }, status: "unknown", exitCode: 1 },
+      { value: { installed: false, auth: "unknown", recovery: ["install-provider"] }, status: "install-required", exitCode: 1 },
+      { value: { installed: true, auth: "authenticated", health: "unavailable", recovery: ["retry"] }, status: "unavailable", exitCode: 1 }
+    ] as const;
+    for (const item of cases) {
+      const result = await runDoctor(healthy({ detectProvider: id => Promise.resolve(id === "anthropic" ? { provider: id, ...item.value } : { provider: id, installed: true, auth: "authenticated", recovery: [] }) }));
+      expect(result.providers.anthropic.status).toBe(item.status);
+      expect(result.exitCode).toBe(item.exitCode);
+    }
+    const xai = await runDoctor(healthy({ detectProvider: id => Promise.resolve(id === "xai"
+      ? { provider: id, installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["retry"] }
+      : { provider: id, installed: true, auth: "authenticated", recovery: [] }) }));
+    expect(xai.providers.xai.status).toBe("unavailable");
+    expect(xai.exitCode).toBe(0);
+  });
+
+  it("enforces config and Google report pair invariants", async () => {
+    const valid = await runDoctor(healthy());
+    for (const status of ["invalid", "unavailable"] as const) {
+      const contradictory = structuredClone(valid);
+      contradictory.config.status = status;
+      contradictory.overall = status === "invalid" ? "unsafe" : "repairable";
+      contradictory.exitCode = status === "invalid" ? 2 : 1;
+      expect(sanitizeHealthReport(contradictory).config.status).toBe("unsafe");
+    }
+    const unsafe = await runDoctor(healthy({ inspectState: () => Promise.resolve("corrupt") }));
+    expect(unsafe.config.status).toBe("unsafe");
+    expect(unsafe.providers.google.selectedBackend).toBe("google-gemini");
+    expect(sanitizeHealthReport(unsafe)).toEqual(unsafe);
+  });
 });

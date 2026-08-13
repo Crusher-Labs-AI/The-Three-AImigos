@@ -72,6 +72,7 @@ export function sanitizeHealthReport(value: unknown, command?: "doctor" | "statu
       || !fixed(data.providers.openai, "openai", true)
       || !fixed(data.providers.xai, "xai", false)
       || !googlePaired
+      || ((data.config.status === "invalid" || data.config.status === "unavailable") && google.selectedBackend !== null)
       || (data.config.status === "healthy" && google.selected === null)) return unsafeReport(command ?? data.command);
     const requiredHealthy = data.config.status === "healthy" && google.selected !== null
       && [data.providers.anthropic, data.providers.openai, google.selected].every(report => report.status === "healthy");
@@ -100,17 +101,22 @@ function sanitizeStatus(expected: ProviderId, required: boolean, value: unknown)
   const candidate = parsed.data;
   const recoveryValues: RecoveryState[] = candidate.recovery;
   const oneOf = (...values: RecoveryState[]): boolean => recoveryValues.length === 1 && values.includes(recoveryValues[0] as RecoveryState);
+  const googleRecovery = (expected === "google-antigravity" || expected === "google-gemini") && oneOf("reconfigure-google-backend");
+  const transientRecovery = oneOf("retry") || googleRecovery;
   let status: SafeProviderStatus | undefined;
   if (candidate.auth === "authenticated") {
     if (candidate.installed && (candidate.health === undefined || candidate.health === "healthy") && recoveryValues.length === 0) status = "healthy";
+    else if (candidate.installed && candidate.health === "unavailable" && transientRecovery) status = "unavailable";
   } else if (!candidate.installed && candidate.auth === "unknown") {
-    if (expected === "xai" && (candidate.health === undefined || candidate.health === "optional-unavailable") && oneOf("continue-without-role")) status = "unavailable";
-    else if ((candidate.health === undefined || candidate.health === "unavailable") && oneOf("install-provider", "retry", "reconfigure-google-backend")) status = "install-required";
+    if (oneOf("install-provider") && (candidate.health === undefined || candidate.health === "unavailable")) status = "install-required";
+    else if (expected === "xai" && (candidate.health === undefined || candidate.health === "optional-unavailable") && oneOf("continue-without-role", "retry")) status = "unavailable";
+    else if (candidate.health === "unavailable" && transientRecovery) status = "unavailable";
+    else if (candidate.health === undefined && oneOf("retry")) status = "unknown";
   } else if (candidate.installed && candidate.auth === "unauthenticated") {
     if ((candidate.health === undefined || candidate.health === "unavailable") && oneOf("authenticate")) status = "auth-required";
   } else if (candidate.installed && candidate.auth === "unknown") {
     if (candidate.health !== "healthy" && (candidate.health !== "optional-unavailable" || expected === "xai")
-      && oneOf("retry", "authenticate", "reconfigure-google-backend", "continue-without-role")) {
+      && (oneOf("retry", "authenticate") || googleRecovery || (expected === "xai" && oneOf("continue-without-role")))) {
       status = candidate.health === "unavailable" || candidate.health === "optional-unavailable" ? "unavailable" : "unknown";
     }
   }

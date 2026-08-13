@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runDoctor, type HealthDependencies } from "../../src/application/doctor.js";
+import { HealthReportSchema, runDoctor, sanitizeHealthReport, type HealthDependencies } from "../../src/application/doctor.js";
 import { presentReport } from "../../src/ui/presenter.js";
 
 const config = {
@@ -24,17 +24,18 @@ describe("doctor", () => {
     const report = await runDoctor(healthy());
     expect(report.exitCode).toBe(0);
     expect(report.providers.google.selectedBackend).toBe("google-gemini");
-    expect(report.providers.google.alternate.provider).toBe("google-antigravity");
+    expect(report.providers.google.alternate?.provider).toBe("google-antigravity");
     expect(report.providers.xai.required).toBe(false);
   });
 
   it("does not substitute the alternate Google backend or fail for optional xAI", async () => {
     const report = await runDoctor(healthy({ detectProvider: id => Promise.resolve({
-      provider: id, installed: id !== "xai", auth: id === "google-gemini" ? "unauthenticated" : "authenticated", recovery: ["authenticate"]
+      provider: id, installed: id !== "xai", auth: id === "google-gemini" ? "unauthenticated" : id === "xai" ? "unknown" : "authenticated",
+      recovery: id === "google-gemini" ? ["authenticate"] : id === "xai" ? ["continue-without-role"] : []
     }) }));
     expect(report.exitCode).toBe(1);
-    expect(report.providers.google.selected.status).toBe("auth-required");
-    expect(report.providers.google.alternate.status).toBe("healthy");
+    expect(report.providers.google.selected?.status).toBe("auth-required");
+    expect(report.providers.google.alternate?.status).toBe("healthy");
     expect(report.providers.xai.status).not.toBe("healthy");
   });
 
@@ -49,6 +50,23 @@ describe("doctor", () => {
     expect(report.exitCode).toBe(2);
     expect(json).not.toContain("evil");
     expect(json).not.toContain("SECRET");
+  });
+
+  it("fails closed on contradictory provider health and hostile report input", async () => {
+    const contradictory = await runDoctor(healthy({ detectProvider: id => Promise.resolve({ provider: id, installed: true, auth: "authenticated", health: "unavailable", recovery: [] }) }));
+    expect(contradictory.exitCode).toBe(2);
+    const hostile = new Proxy({}, { get: () => { throw new Error("SECRET"); } });
+    const sanitized = sanitizeHealthReport(hostile, "status");
+    expect(HealthReportSchema.safeParse(sanitized).success).toBe(true);
+    expect(JSON.stringify(sanitized)).not.toContain("SECRET");
+  });
+
+  it("uses nullable Google reports when no backend can be selected", async () => {
+    const report = await runDoctor(healthy({ loadConfig: () => Promise.resolve({ ...config, roles: { ...config.roles, visionary: { provider: "anthropic", model: "claude", availability: "known" } } }) }));
+    expect(report.providers.google).toMatchObject({ selectedBackend: null, selected: null, alternateBackend: null, alternate: null });
+    expect(presentReport(report, "text")).not.toContain("Google Gemini");
+    const json = JSON.parse(presentReport(report, "json")) as { providers: { google: { selected: unknown } } };
+    expect(json.providers.google.selected).toBeNull();
   });
 
   it("derives concise text and deterministic redacted JSON from the same report", async () => {

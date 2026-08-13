@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { runDoctor } from "../../src/application/doctor.js";
 import { runStatus } from "../../src/application/status.js";
 import { refreshModels } from "../../src/application/models.js";
-import { runCli } from "../../src/cli.js";
+import { createDefaultCliServices, runCli } from "../../src/cli.js";
 
 const report = await runDoctor({
   loadConfig: () => Promise.resolve({ schemaVersion: 1, profile: "standard", roles: {
@@ -32,13 +32,38 @@ describe("status and CLI", () => {
     const output: string[] = [];
     const refresh = vi.fn(() => Promise.resolve({ refreshed: 1 }));
     const services = { doctor: () => Promise.resolve({ ...report, exitCode: 1 as const }), status: () => Promise.resolve({ ...report, command: "status" as const }), refreshModels: refresh };
-    expect(await runCli(["doctor", "--json"], { services, write: value => output.push(value) })).toBe(1);
+    expect(await runCli(["doctor", "--json"], { services, writeOut: value => output.push(value) })).toBe(1);
     expect(JSON.parse(output.join("")) as unknown).toMatchObject({ schemaVersion: 1 });
     output.length = 0;
-    expect(await runCli(["models", "refresh"], { services, write: value => output.push(value) })).toBe(0);
-    expect(await runCli(["models", "refresh", "--allow-probe"], { services, write: value => output.push(value) })).toBe(0);
+    expect(await runCli(["models", "refresh"], { services, writeOut: value => output.push(value) })).toBe(0);
+    expect(await runCli(["models", "refresh", "--allow-probe"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(refresh.mock.calls).toEqual([[{ allowProbe: false }], [{ allowProbe: true }]]);
-    expect(await runCli(["--version"], { services, write: value => output.push(value) })).toBe(0);
+    expect(await runCli(["--version"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(output.join("")).toContain("0.1.0-alpha.0");
+  });
+
+  it("keeps Commander and service failures in-band and secret-free", async () => {
+    const out: string[] = []; const err: string[] = [];
+    const services = { doctor: () => Promise.reject(new Error("SECRET")), status: () => Promise.resolve(report), refreshModels: () => Promise.resolve({ refreshed: Number.NaN }) };
+    expect(await runCli(["doctor", "--json"], { services, writeOut: value => out.push(value), writeErr: value => err.push(value) })).toBe(2);
+    expect(out.join("")).toBe('{"error":"command failed"}\n');
+    expect(await runCli(["unknown"], { services, writeOut: value => out.push(value), writeErr: value => err.push(value) })).toBe(2);
+    expect(await runCli(["models", "refresh"], { services, writeOut: value => out.push(value), writeErr: value => err.push(value) })).toBe(2);
+    expect(out.join("") + err.join("")).not.toContain("SECRET");
+  });
+
+  it("uses explicit probe approval for provider validation only", async () => {
+    const validateModel = vi.fn((modelId: string, options: { allowBillableProbe: boolean; context: unknown }) => {
+      void modelId; void options;
+      return Promise.resolve({ modelId: "m", availability: "verified" as const, recovery: [] });
+    });
+    const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel, invoke: vi.fn() };
+    const registry = { get: (id: string) => id === "anthropic" ? adapter : undefined, all: () => [adapter] };
+    const services = createDefaultCliServices("C:/repo", { registry, context: { cwd: "C:/repo", runProcess: vi.fn() } });
+    await services.refreshModels({ allowProbe: false });
+    expect(validateModel).not.toHaveBeenCalled();
+    await services.refreshModels({ allowProbe: true });
+    expect(validateModel).toHaveBeenCalledTimes(1);
+    expect(validateModel.mock.calls[0]?.[1]).toMatchObject({ allowBillableProbe: true, context: { cwd: "C:/repo" } });
   });
 });

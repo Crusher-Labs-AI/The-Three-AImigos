@@ -1,4 +1,5 @@
-import type { ProviderId, RoleId } from "../config/schema.js";
+import { z } from "zod";
+import { ProviderIdSchema, type ProviderId, type RoleId } from "../config/schema.js";
 import type { ProcessRequest, ProcessResult } from "../runtime/process-runner.js";
 
 export type { ProviderId, RoleId } from "../config/schema.js";
@@ -33,6 +34,15 @@ export interface ProviderStatus {
   recovery: readonly RecoveryState[];
   health?: "healthy" | "unavailable" | "optional-unavailable";
 }
+
+export const ProviderStatusSchema = z.object({
+  provider: ProviderIdSchema,
+  installed: z.boolean(),
+  auth: z.enum(["authenticated", "unauthenticated", "unknown"]),
+  version: z.string().optional(),
+  recovery: z.array(z.enum(recoveryStates)),
+  health: z.enum(["healthy", "unavailable", "optional-unavailable"]).optional()
+}).strict();
 
 export interface ModelDescriptor {
   provider: ProviderId;

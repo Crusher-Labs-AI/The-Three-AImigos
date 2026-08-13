@@ -1,31 +1,32 @@
 # The Three AIMigos Development Checkpoint
 
-Updated: 2026-08-12
+Updated: 2026-08-13
 
 ## Resume Point
 
 - Repository: `https://github.com/iambigd60/The-Three-AImigos`
 - Branch: `codex/three-aimigos-v1`
-- Completed through: Task 9, Interactive Initialization and Reconfiguration
-- Next task: Task 10, Role Contracts and Workflow Orchestration
+- Completed through: Task 10, Role Contracts and Workflow Orchestration
+- Next task: Task 11, Privacy-Preserving Run Records
 - Implementation plan: `docs/superpowers/plans/2026-08-12-the-three-aimigos-v1.md`
 - Design specification: `docs/superpowers/specs/2026-08-12-the-three-aimigos-design.md`
 
-Task 10 was paused before implementation began. No partial Task 10 changes need to be recovered.
+Task 10 passed five independent repair/review gates and a final controller adjudication for terminal escape-sequence presentation. The workflow system, profile behavior, scope enforcement, provider contracts, and CLI presentation are now implemented. The final controller verification passed after the escape-control correction.
 
 ## Verified State
 
-- Full verification: 235 of 235 tests passed
+- Full verification: 281 of 281 tests passed
 - Type checking, linting, and production build passed
 - Production dependency audit: 0 known vulnerabilities
 - No live-provider or billable acceptance calls have been run
 - The repository remains private until the release gates are complete
+- The local branch is ahead of `origin/codex/three-aimigos-v1`; do not reset or fast-forward it before its unpublished commits are preserved remotely.
 
 ## Working Rules
 
 - Use the Subagent-Driven Development workflow in the implementation plan.
 - Implement one task at a time with behavior-first tests and a fresh independent review.
-- Keep delegated tasks and reviews observable through completion; there is no automatic five-minute cutoff.
+- Keep delegated tasks and reviews observable through completion.
 - Do not run Task 17 live-provider acceptance tests without explicit user approval.
 - Do not merge this feature branch into `main` until all gates pass and the user explicitly approves the merge.
 
@@ -34,12 +35,13 @@ Task 10 was paused before implementation began. No partial Task 10 changes need 
 ```powershell
 git fetch origin
 git switch codex/three-aimigos-v1
-git pull --ff-only origin codex/three-aimigos-v1
+git status --short --branch
+git log --oneline origin/codex/three-aimigos-v1..HEAD
 npm ci
 npm run verify
 ```
 
-Then open Task 10 in the implementation plan and begin with its failing orchestration tests.
+Then open Task 11 in the implementation plan and begin with its failing retention tests.
 
 ## Local-Only Evidence
 

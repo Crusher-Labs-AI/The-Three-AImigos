@@ -58,30 +58,93 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-const terminalEscape = String.fromCodePoint(0x1B);
-const terminalBell = String.fromCodePoint(0x07);
-const terminalStringTerminator = String.fromCodePoint(0x9C);
-const terminalOsc = String.fromCodePoint(0x9D);
-const terminalCsi = String.fromCodePoint(0x9B);
-const terminalSequences = [
-  new RegExp(`${terminalEscape}\\][^${terminalBell}${terminalEscape}]*(?:${terminalBell}|${terminalEscape}\\\\)?`, "gu"),
-  new RegExp(`${terminalOsc}[^${terminalBell}${terminalStringTerminator}]*(?:${terminalBell}|${terminalStringTerminator})?`, "gu"),
-  new RegExp(`${terminalEscape}\\[[0-?]*[ -/]*[@-~]`, "gu"),
-  new RegExp(`${terminalCsi}[0-?]*[ -/]*[@-~]`, "gu"),
-  new RegExp(`${terminalEscape}[PX^_][\\s\\S]*?(?:${terminalEscape}\\\\|${terminalBell}|$)`, "gu"),
-  new RegExp(terminalEscape, "gu")
-] as const;
-const terminalControlCharacters = new RegExp(
-  `[${String.fromCodePoint(0)}-${String.fromCodePoint(8)}${String.fromCodePoint(11)}${String.fromCodePoint(12)}${String.fromCodePoint(14)}-${String.fromCodePoint(31)}${String.fromCodePoint(127)}-${String.fromCodePoint(159)}]`,
-  "gu"
-);
+const escape = 0x1B;
+const bell = 0x07;
+const carriageReturn = 0x0D;
+const lineFeed = 0x0A;
+const stringTerminator = 0x9C;
+const csi = 0x9B;
+const dcs = 0x90;
+const osc = 0x9D;
+const sos = 0x98;
+const pm = 0x9E;
+const apc = 0x9F;
+
+function skipCsi(input: string, start: number): number {
+  for (let index = start; index < input.length; index += 1) {
+    const code = input.charCodeAt(index);
+    if (code >= 0x40 && code <= 0x7E) return index + 1;
+  }
+  return input.length;
+}
+
+function skipString(input: string, start: number, acceptsBell: boolean): number {
+  for (let index = start; index < input.length; index += 1) {
+    const code = input.charCodeAt(index);
+    if ((acceptsBell && code === bell) || code === stringTerminator) return index + 1;
+    if (code === escape && input.charCodeAt(index + 1) === 0x5C) return index + 2;
+  }
+  return input.length;
+}
+
+function skipEscapeSequence(input: string, start: number): number {
+  let index = start;
+  while (index < input.length) {
+    const code = input.charCodeAt(index);
+    if (code < 0x20 || code > 0x2F) break;
+    index += 1;
+  }
+  return index < input.length && input.charCodeAt(index) >= 0x30 && input.charCodeAt(index) <= 0x7E
+    ? index + 1
+    : start;
+}
 
 export function sanitizeTerminalText(value: string): string {
-  const withoutSequences = terminalSequences.reduce((sanitized, sequence) => sanitized.replace(sequence, ""), value);
-  return withoutSequences
-    .replace(/\r\n?/gu, "\n")
-    .replace(terminalControlCharacters, "")
-    .replace(/\p{Cf}/gu, "");
+  let sanitized = "";
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code === carriageReturn) {
+      sanitized += "\n";
+      if (value.charCodeAt(index + 1) === lineFeed) index += 1;
+      continue;
+    }
+    if (code === lineFeed) {
+      sanitized += "\n";
+      continue;
+    }
+    if (code === escape) {
+      const introducer = value.charCodeAt(index + 1);
+      if (introducer === 0x5B) {
+        index = skipCsi(value, index + 2) - 1;
+        continue;
+      }
+      if (introducer === 0x5D) {
+        index = skipString(value, index + 2, true) - 1;
+        continue;
+      }
+      if (introducer === 0x50 || introducer === 0x58 || introducer === 0x5E || introducer === 0x5F) {
+        index = skipString(value, index + 2, false) - 1;
+        continue;
+      }
+      index = skipEscapeSequence(value, index + 1) - 1;
+      continue;
+    }
+    if (code === csi) {
+      index = skipCsi(value, index + 1) - 1;
+      continue;
+    }
+    if (code === osc) {
+      index = skipString(value, index + 1, true) - 1;
+      continue;
+    }
+    if (code === dcs || code === sos || code === pm || code === apc) {
+      index = skipString(value, index + 1, false) - 1;
+      continue;
+    }
+    if ((code >= 0 && code <= 0x1F) || (code >= 0x7F && code <= 0x9F)) continue;
+    sanitized += String.fromCharCode(code);
+  }
+  return sanitized.replace(/\p{Cf}/gu, "");
 }
 
 function presentResponseText(value: string): string {

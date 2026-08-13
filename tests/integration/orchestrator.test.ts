@@ -674,6 +674,40 @@ describe("start command", () => {
     expect(rendered).not.toContain("https://example.invalid");
   });
 
+  it("removes C0/C1 terminal strings without losing adjacent response text", async () => {
+    const unsafe = resultForCli();
+    unsafe.responses = [{
+      role: "architect",
+      result: "A\u001B]0;x\u009CB",
+      evidence: ["C\u009D0;x\u001B\\D"],
+      assumptions: ["E\u001BPpayload\u009CF"],
+      risks: ["G\u0090payload\u009CH"],
+      confidence: "high",
+      nextAction: "I\u0090payload\u001B\\J",
+      files: ["K\u001B[31mL\u001B[0mM\u009B31mN\u0000O\u0080P\u202EQ"],
+      verification: ["R\u0007S\nT\u202EU"]
+    }];
+    const services = {
+      doctor: vi.fn(),
+      status: vi.fn(),
+      refreshModels: vi.fn(),
+      start: vi.fn(() => Promise.resolve(unsafe))
+    } as unknown as CliServices;
+    const output: string[] = [];
+
+    expect(await runCli(["start", "Render terminal strings", "--path", "src/index.ts"], { services, writeOut: value => output.push(value) })).toBe(0);
+    expect(output.join("")).toBe(
+      "Workflow state: completed\n"
+      + "Architect result: AB\n"
+      + "Evidence: CD\n"
+      + "Assumptions: EF\n"
+      + "Risks: GH\n"
+      + "Next action: IJ\n"
+      + "Files: KLMNOPQ\n"
+      + "Verification: RS\nTU\n"
+    );
+  });
+
   it("rejects invalid start input before dispatch and malformed service results before rendering", async () => {
     const start = vi.fn(() => Promise.resolve(emptyResult()));
     const services = {

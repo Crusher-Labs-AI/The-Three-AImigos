@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createModelCatalog, refreshCatalog } from "../../src/catalog/catalog.js";
+import { CatalogSourceLoadError, createModelCatalog, refreshCatalog } from "../../src/catalog/catalog.js";
 import { officialModels } from "../../src/catalog/official-models.js";
 import type { CatalogModel, CatalogSource } from "../../src/catalog/types.js";
 
@@ -74,6 +74,57 @@ describe("model catalog", () => {
       { provider: "openai", id: "same", displayName: "Same", availability: "verified", capabilities: { multimodalInput: ["image"] as const, speed: "slow" as const }, source: { type: "cli-metadata" as const, url: "https://example.com/a" }, observedAt: "2026-08-12T00:00:00Z" }
     ];
     expect(createModelCatalog(records).models[0]).toEqual(createModelCatalog([...records].reverse()).models[0]);
+  });
+
+  it("uses code-unit ordering for composed and decomposed Unicode conflict ties", () => {
+    const records: CatalogModel[] = [
+      { provider: "openai", id: "same", displayName: "\u00e9", availability: "known", capabilities: {}, source: { type: "cli-metadata" }, observedAt: "2026-08-12T00:00:00Z" },
+      { provider: "openai", id: "same", displayName: "e\u0301", availability: "known", capabilities: {}, source: { type: "cli-metadata" }, observedAt: "2026-08-12T00:00:00Z" }
+    ];
+    const forward = JSON.stringify(createModelCatalog(records).models[0]);
+    const reverse = JSON.stringify(createModelCatalog([...records].reverse()).models[0]);
+    expect(forward).toBe(reverse);
+    expect(createModelCatalog(records).models[0]?.displayName).toBe("e\u0301");
+  });
+
+  it("rejects duplicate multimodal capabilities before they can inflate recommendations", async () => {
+    const model = { provider: "openai", id: "dup", displayName: "Dup", availability: "known", capabilities: { multimodalInput: ["image", "image"] }, source: { type: "cli-metadata" }, observedAt: "2026-08-12T00:00:00Z" };
+    expect(() => createModelCatalog([model] as never)).toThrow(/catalog model.*index 0/i);
+    await expect(refreshCatalog({ sources: [{ type: "cli-metadata", load: () => Promise.resolve([{ provider: model.provider, id: model.id, displayName: model.displayName, availability: model.availability, capabilities: model.capabilities, sourceUrl: "https://example.com", observedAt: model.observedAt }]) }], includeOfficial: false })).rejects.toThrow(/catalog model.*index 0/i);
+  });
+
+  it("controls public boundary errors before dereferencing hostile inputs", async () => {
+    for (const value of [null, {}, "catalog", 1]) expect(() => createModelCatalog(value as never)).toThrow("Invalid catalog input");
+    for (const context of [null, [], "context", 1]) await expect(refreshCatalog(context as never)).rejects.toThrow("Invalid catalog context");
+    await expect(refreshCatalog({ sources: null })).rejects.toThrow("Invalid catalog sources");
+    await expect(refreshCatalog({ sources: [null], includeOfficial: false })).rejects.toThrow("Invalid catalog source at index 0");
+    await expect(refreshCatalog({ sources: [{ type: "cli-metadata" }], includeOfficial: false })).rejects.toThrow("Invalid catalog source load at index 0");
+    await expect(refreshCatalog({ sources: [{ type: "cli-metadata", load: 1 }], includeOfficial: false })).rejects.toThrow("Invalid catalog source load at index 0");
+    await expect(refreshCatalog({ sources: [{ type: "cli-metadata", load: () => Promise.resolve(null) }], includeOfficial: false })).rejects.toThrow("Invalid cli-metadata source result at index 0");
+  });
+
+  it("rejects unsafe ids, display names, and provenance protocols while trimming text", async () => {
+    const valid = { provider: "openai", id: " provider/model:v1_2.0 ", displayName: " Model Name ", availability: "known", capabilities: {}, source: { type: "cli-metadata", url: "https://example.com" }, observedAt: "2026-08-12T00:00:00Z" } as const;
+    expect(createModelCatalog([valid]).models[0]).toMatchObject({ id: "provider/model:v1_2.0", displayName: "Model Name" });
+    for (const id of ["", "-bad", ".bad", "_bad", ":bad", "/bad", "has space", "bad\0id", "https://bad", "bad?id", "bad#id"])
+      expect(() => createModelCatalog([{ ...valid, id }] as never)).toThrow(/catalog model/i);
+    expect(() => createModelCatalog([{ ...valid, displayName: "bad\nname" }] as never)).toThrow(/catalog model/i);
+    for (const url of ["javascript:alert(1)", "data:text/plain,x", "file:///tmp/x", "ftp://example.com/x"])
+      expect(() => createModelCatalog([{ ...valid, source: { ...valid.source, url } }] as never)).toThrow(/catalog model/i);
+    for (const sourceUrl of ["javascript:alert(1)", "data:text/plain,x", "file:///tmp/x", "ftp://example.com/x"])
+      await expect(refreshCatalog({ sources: [{ type: "cli-metadata", load: () => Promise.resolve([{ provider: valid.provider, id: valid.id, displayName: valid.displayName, availability: valid.availability, capabilities: valid.capabilities, sourceUrl, observedAt: valid.observedAt }]) }], includeOfficial: false })).rejects.toThrow(/catalog model/i);
+  });
+
+  it("wraps loader failures with useful sanitized metadata only", async () => {
+    const secret = "TOP_SECRET_TOKEN";
+    const cause = Object.assign(new Error(`failed ${secret}`), { code: "ETIMEDOUT", stdout: secret, stderr: secret });
+    let caught: unknown;
+    try { await refreshCatalog({ sources: [{ type: "cli-metadata", load: () => Promise.reject(cause) }], includeOfficial: false }); }
+    catch (error) { caught = error; }
+    expect(caught).toBeInstanceOf(CatalogSourceLoadError);
+    expect(caught).toMatchObject({ sourceType: "cli-metadata", sourceIndex: 0, causeCategory: "error", causeName: "Error", causeCode: "ETIMEDOUT" });
+    const rendered = [String(caught), JSON.stringify(caught), (caught as Error).stack, String((caught as Error & { cause?: unknown }).cause)].join("\n");
+    expect(rendered).not.toContain(secret);
   });
 
   it("keeps official documented models known and preserves their provenance", async () => {

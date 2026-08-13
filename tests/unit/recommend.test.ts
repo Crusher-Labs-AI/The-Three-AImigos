@@ -80,4 +80,12 @@ describe("model recommendations", () => {
       "openai:zeta"
     ]);
   });
+
+  it("uses code-unit ordering for final provider and id ties", () => {
+    const catalog = createModelCatalog([
+      model("openai", "a_a", { reasoning: "high" }),
+      model("openai", "a:a", { reasoning: "high" })
+    ]);
+    expect(recommendModels("architect", catalog).map(item => item.model.id)).toEqual(["a:a", "a_a"]);
+  });
 });

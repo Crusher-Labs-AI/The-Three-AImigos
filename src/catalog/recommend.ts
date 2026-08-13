@@ -4,6 +4,7 @@ const levelScore = { low: 1, medium: 2, high: 3 } as const;
 const contextScore = { standard: 1, large: 2, "very-large": 3 } as const;
 const speedScore = { slow: 1, medium: 2, fast: 3 } as const;
 const costScore = { high: 1, medium: 2, low: 3 } as const;
+const compareCodeUnits = (left: string, right: string): number => left === right ? 0 : left < right ? -1 : 1;
 
 function score(model: CatalogModel, role: RecommendationRole, options: RecommendationOptions): { score: number; reasons: string[] } {
   const capabilities = model.capabilities;
@@ -53,8 +54,8 @@ export function recommendModels(role: RecommendationRole, catalog: ModelCatalog,
         if (leftIndependent !== rightIndependent) return leftIndependent ? -1 : 1;
       }
       return right.score - left.score
-        || left.model.provider.localeCompare(right.model.provider)
-        || left.model.id.localeCompare(right.model.id);
+        || compareCodeUnits(left.model.provider, right.model.provider)
+        || compareCodeUnits(left.model.id, right.model.id);
     });
   return Object.freeze(ranked);
 }

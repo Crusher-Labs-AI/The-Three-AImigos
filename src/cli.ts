@@ -286,6 +286,7 @@ export function createProgram(options: CliOptions, state: { exitCode: number; ac
       const parsed = command.opts<{ host?: unknown; dryRun?: unknown }>();
       try {
         const result = await options.services.install({ hosts: selectedHosts(parsed.host), dryRun: parsed.dryRun === true });
+        if (result.refusedUnowned.length > 0 || result.retainedModified.length > 0) state.exitCode = 1;
         options.writeOut(presentInstallResult(result));
       } catch (error) {
         const message = safeInstallError(error);

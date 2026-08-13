@@ -1,10 +1,10 @@
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runCli } from "../../src/cli.js";
-import { configPath } from "../../src/config/paths.js";
-import { installedSkillPath, runInstall } from "../../src/application/install.js";
+import { configDirectory, configPath } from "../../src/config/paths.js";
+import { installedSkillPath, readInstallReceipt, runInstall } from "../../src/application/install.js";
 import { runUninstall } from "../../src/application/uninstall.js";
 
 async function exists(path: string): Promise<boolean> {
@@ -25,8 +25,10 @@ async function installedFixture(): Promise<{ root: string; home: string; package
   await mkdir(join(home), { recursive: true });
   await mkdir(join(projectRoot, ".three-aimigos"), { recursive: true });
   await writeFile(join(packageRoot, "skills", "the-three-aimigos", "SKILL.md"), "# Three AIMigos\n", "utf8");
+  await mkdir(join(packageRoot, "skills", "the-three-aimigos", "references"), { recursive: true });
+  await writeFile(join(packageRoot, "skills", "the-three-aimigos", "references", "handoff.md"), "Use the bounded handoff.\n", "utf8");
   await writeFile(configPath(projectRoot), "{}\n", "utf8");
-  await runInstall({ home, packageRoot, packageVersion: "1.2.3", hosts: ["codex", "claude"] });
+  await runInstall({ home, packageRoot, packageVersion: "1.2.3", hosts: ["codex", "claude"], environment: {} });
   return { root, home, packageRoot, projectRoot };
 }
 
@@ -38,6 +40,59 @@ describe("host skill uninstallation", () => {
       expect(result.removed).toEqual(["codex", "claude"]);
       expect(await exists(installedSkillPath(data.home, "codex"))).toBe(false);
       expect(await exists(installedSkillPath(data.home, "claude"))).toBe(false);
+      expect(await exists(join(data.home, ".codex", "skills", "the-three-aimigos", "references", "handoff.md"))).toBe(false);
+      expect(await exists(configPath(data.projectRoot))).toBe(true);
+    } finally {
+      await rm(data.root, { recursive: true, force: true });
+    }
+  });
+
+  it("retains a file edited after validation instead of deleting it", async () => {
+    const data = await installedFixture();
+    try {
+      const destination = installedSkillPath(data.home, "codex");
+      const result = await runUninstall({ home: data.home, projectRoot: data.projectRoot }, {
+        beforeOwnedFileCapture: async ({ path }) => { if (path === destination) await writeFile(path, "editor changes\n", "utf8"); }
+      });
+      expect(result.retainedModified).toEqual(["codex"]);
+      await expect(readFile(destination, "utf8")).resolves.toBe("editor changes\n");
+      expect(await readInstallReceipt(data.home)).toMatchObject({ files: [{ host: "codex", logicalPath: "SKILL.md" }] });
+    } finally {
+      await rm(data.root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses linked project configuration paths when the host permits directory links", async () => {
+    const data = await installedFixture();
+    try {
+      const outside = join(data.root, "outside-config");
+      await mkdir(outside, { recursive: true });
+      await writeFile(join(outside, "config.json"), "outside\n", "utf8");
+      await rm(configDirectory(data.projectRoot), { recursive: true, force: true });
+      try {
+        await symlink(outside, configDirectory(data.projectRoot), process.platform === "win32" ? "junction" : "dir");
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "EPERM") return;
+        throw error;
+      }
+      await expect(runUninstall({ home: data.home, projectRoot: data.projectRoot, removeProjectConfig: true })).rejects.toThrow("linked project configuration path");
+      await expect(readFile(join(outside, "config.json"), "utf8")).resolves.toBe("outside\n");
+    } finally {
+      await rm(data.root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a linked project root when removing project configuration", async () => {
+    const data = await installedFixture();
+    try {
+      const alias = join(data.root, "project-alias");
+      try {
+        await symlink(data.projectRoot, alias, process.platform === "win32" ? "junction" : "dir");
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "EPERM") return;
+        throw error;
+      }
+      await expect(runUninstall({ home: data.home, projectRoot: alias, removeProjectConfig: true })).rejects.toThrow("linked project root");
       expect(await exists(configPath(data.projectRoot))).toBe(true);
     } finally {
       await rm(data.root, { recursive: true, force: true });
@@ -69,6 +124,20 @@ describe("host skill uninstallation", () => {
       const removed = await runUninstall({ home: data.home, projectRoot: data.projectRoot, removeProjectConfig: true });
       expect(removed.removedProjectConfig).toBe(true);
       expect(await exists(configPath(data.projectRoot))).toBe(false);
+    } finally {
+      await rm(data.root, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the same injected host-root overrides during uninstallation", async () => {
+    const data = await installedFixture();
+    try {
+      const environment = { GEMINI_CLI_HOME: join(data.root, "custom-gemini-home") };
+      await runInstall({ home: data.home, packageRoot: data.packageRoot, packageVersion: "1.2.3", hosts: ["gemini"], environment });
+      const destination = join(environment.GEMINI_CLI_HOME, ".gemini", "skills", "the-three-aimigos", "SKILL.md");
+      expect(await exists(destination)).toBe(true);
+      await runUninstall({ home: data.home, projectRoot: data.projectRoot, environment });
+      expect(await exists(destination)).toBe(false);
     } finally {
       await rm(data.root, { recursive: true, force: true });
     }

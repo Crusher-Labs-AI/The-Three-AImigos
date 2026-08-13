@@ -15,6 +15,10 @@ import {
   type RecoveryState
 } from "../providers/types.js";
 import {
+  recordRunSummary as defaultRecordRunSummary,
+  type RunSummaryRecord
+} from "../runtime/run-recorder.js";
+import {
   AuditorRoleResponseSchema,
   ExpectedProviderCallSchema,
   RoleRequestSchema,
@@ -73,6 +77,8 @@ interface WorkflowDependencies {
   registry: Pick<ProviderRegistry, "get">;
   disclose(disclosure: WorkflowDisclosure): void | Promise<void>;
   cancelSignal?: AbortSignal;
+  now?: () => Date;
+  recordRunSummary?: typeof defaultRecordRunSummary;
 }
 
 interface InvocationSuccess {
@@ -158,6 +164,71 @@ function invalidResult(): WorkflowResult {
     providerCalls: [],
     recovery: ["stop"]
   }));
+}
+
+function errorCategoryForState(state: WorkflowState): RunSummaryRecord["errorCategory"] {
+  switch (state) {
+    case "failed": return "provider-failure";
+    case "timed-out": return "timeout";
+    case "canceled": return "canceled";
+    case "malformed-response": return "malformed-response";
+    case "unsupported-command-surface": return "unsupported-command-surface";
+    case "permission-denied": return "permission-denied";
+    case "invalid-request": return "invalid-request";
+    case "blocked": return "blocked";
+    case "user-decision-required": return "user-decision-required";
+    case "completed": return null;
+  }
+}
+
+function auditorVerdict(result: WorkflowResult): RunSummaryRecord["verdict"] {
+  for (let index = result.responses.length - 1; index >= 0; index -= 1) {
+    const response = result.responses[index];
+    if (response?.role !== "auditor") continue;
+    if (result.state === "completed" && response.verdict === "APPROVED") return response.verdict;
+    if (result.state === "blocked" && response.verdict === "BLOCKED") return response.verdict;
+    if (result.state === "user-decision-required" && response.verdict === "CHANGES_REQUIRED") return response.verdict;
+    return null;
+  }
+  return null;
+}
+
+function runFilePaths(result: WorkflowResult): string[] {
+  return [...new Set(result.responses.flatMap(response => response.files))];
+}
+
+function safeTimestamp(now: () => Date): string | undefined {
+  try {
+    const value = now();
+    return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
+  } catch {
+    return undefined;
+  }
+}
+
+function summaryFor(
+  request: WorkflowRequest,
+  result: WorkflowResult,
+  startedAt: string,
+  completedAt: string
+): RunSummaryRecord & { retention: WorkflowRequest["config"]["retention"] } {
+  return deepFreeze({
+    retention: request.config.retention,
+    runId: result.runId,
+    startedAt,
+    completedAt,
+    profile: result.profile,
+    roles: result.providerCalls.map(call => ({
+      role: call.role,
+      provider: call.provider,
+      model: call.model,
+      availability: call.availability
+    })),
+    filePaths: runFilePaths(result),
+    verdict: auditorVerdict(result),
+    state: result.state,
+    errorCategory: errorCategoryForState(result.state)
+  });
 }
 
 function allowedOperations(role: RoleId, phase: RoleRequest["phase"], request: WorkflowRequest): RoleRequest["allowedOperations"] {
@@ -255,14 +326,10 @@ function expectedFullCouncilCalls(request: WorkflowRequest): ExpectedProviderCal
   return calls;
 }
 
-export async function runWorkflow(
-  input: unknown,
+async function executeWorkflow(
+  request: WorkflowRequest,
   dependencies: WorkflowDependencies
 ): Promise<WorkflowResult> {
-  const parsed = WorkflowRequestSchema.safeParse(input);
-  if (!parsed.success) return invalidResult();
-  const request = deepFreeze(parsed.data);
-
   let plan: ReturnType<typeof createWorkflowPlan>;
   let roleContexts: Record<RoleId, RoleContext>;
   let permittedPaths: string[];
@@ -548,6 +615,32 @@ export async function runWorkflow(
   if (!implementation.ok) return failed(implementation);
   responses.push(implementation.response);
   return auditAndCorrect();
+}
+
+export async function runWorkflow(
+  input: unknown,
+  dependencies: WorkflowDependencies
+): Promise<WorkflowResult> {
+  const parsed = WorkflowRequestSchema.safeParse(input);
+  if (!parsed.success) return invalidResult();
+  const request = deepFreeze(parsed.data);
+  const now = dependencies.now ?? (() => new Date());
+  const recordRunSummary = dependencies.recordRunSummary ?? defaultRecordRunSummary;
+  const startedAt = safeTimestamp(now);
+  const result = await executeWorkflow(request, dependencies);
+
+  if (request.config.retention !== "none" && startedAt !== undefined) {
+    const completedAt = safeTimestamp(now);
+    if (completedAt !== undefined) {
+      try {
+        await recordRunSummary(request.projectRoot, summaryFor(request, result, startedAt, completedAt));
+      } catch {
+        // Recording is best-effort and must not change or repeat workflow execution.
+      }
+    }
+  }
+
+  return result;
 }
 
 export type { WorkflowDependencies };

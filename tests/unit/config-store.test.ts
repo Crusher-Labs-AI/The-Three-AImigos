@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -8,11 +8,13 @@ import {
   type MachineState,
   type ProjectConfig
 } from "../../src/config/schema.js";
-import { configPath, statePath } from "../../src/config/paths.js";
+import { configDirectory, configPath, statePath } from "../../src/config/paths.js";
 import {
+  createConfigStore,
   loadProjectConfig,
   saveMachineState,
-  saveProjectConfig
+  saveProjectConfig,
+  type WindowsCommandRunner
 } from "../../src/config/store.js";
 
 const validConfig = {
@@ -107,5 +109,65 @@ describe("project configuration", () => {
 
     expect(JSON.parse(await readFile(statePath(root), "utf8"))).toEqual(state);
     await expectPrivateFile(statePath(root));
+  });
+
+  it("restricts the Windows temporary config file before writing content", async () => {
+    const commands: Array<{ command: string; arguments: readonly string[] }> = [];
+    const runWindowsCommand: WindowsCommandRunner = async (command, arguments_) => {
+      commands.push({ command, arguments: arguments_ });
+
+      if (command === "whoami") {
+        return { exitCode: 0, stdout: "CONTOSO\\Ava" };
+      }
+
+      await expect(readFile(arguments_[0]!, "utf8")).resolves.toBe("");
+      return { exitCode: 0, stdout: "" };
+    };
+    const store = createConfigStore({ platform: "win32", runWindowsCommand });
+
+    await store.saveProjectConfig(root, validConfig);
+
+    expect(commands).toHaveLength(2);
+    expect(commands[0]).toEqual({ command: "whoami", arguments: [] });
+    expect(commands[1]).toEqual({
+      command: "icacls",
+      arguments: [
+        expect.stringMatching(/\.config\.json\.[^\\]+\.tmp$/),
+        "/inheritance:r",
+        "/grant:r",
+        "CONTOSO\\Ava:(F)"
+      ]
+    });
+    await expect(readFile(configPath(root), "utf8")).resolves.toContain("gpt-a");
+  });
+
+  it.each([
+    ["identity lookup", [{ exitCode: 1, stdout: "" }]],
+    ["ACL application", [{ exitCode: 0, stdout: "CONTOSO\\Ava" }, { exitCode: 1, stdout: "" }]]
+  ])("keeps the valid config when Windows %s fails", async (_failure, results) => {
+    await saveProjectConfig(root, validConfig);
+    const savedConfig = await readFile(configPath(root), "utf8");
+    const commands: Array<{ command: string; arguments: readonly string[] }> = [];
+    const runWindowsCommand: WindowsCommandRunner = async (command, arguments_) => {
+      commands.push({ command, arguments: arguments_ });
+      const result = results.shift();
+
+      if (result === undefined) {
+        throw new Error("Unexpected Windows command");
+      }
+
+      return result;
+    };
+    const store = createConfigStore({ platform: "win32", runWindowsCommand });
+
+    await expect(store.saveProjectConfig(root, validConfig)).rejects.toThrow(
+      /Unable to protect Windows configuration file/
+    );
+
+    await expect(readFile(configPath(root), "utf8")).resolves.toBe(savedConfig);
+    await expect(readdir(configDirectory(root))).resolves.toEqual(["config.json"]);
+    expect(commands.map(({ command }) => command)).toEqual(
+      _failure === "identity lookup" ? ["whoami"] : ["whoami", "icacls"]
+    );
   });
 });

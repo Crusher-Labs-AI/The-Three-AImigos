@@ -508,7 +508,15 @@ describe("workflow run recording", () => {
     ];
 
     const result = await runWorkflow(workflowRequest(root, "run-workflow-complete"), {
-      registry: registryUsing(invocation => Promise.resolve(completedInvocation(invocation))),
+      registry: registryUsing(invocation => Promise.resolve({
+        ...completedInvocation(invocation),
+        usage: {
+          inputTokens: 10,
+          outputTokens: 4,
+          totalTokens: 14,
+          reporting: "exact"
+        }
+      })),
       disclose: vi.fn(),
       now: () => times.shift() ?? new Date("2099-01-01T00:00:00.000Z")
     });
@@ -528,11 +536,56 @@ describe("workflow run recording", () => {
       filePaths: ["src/index.ts"],
       verdict: null,
       state: "completed",
-      errorCategory: null
+      errorCategory: null,
+      usage: {
+        inputTokens: 10,
+        outputTokens: 4,
+        totalTokens: 14,
+        reporting: "exact"
+      }
     });
     expect(await readdir(runsPath(root))).toEqual(["run-workflow-complete.summary.json"]);
     expect(JSON.stringify(await readJson(join(runsPath(root), "run-workflow-complete.summary.json"))))
       .not.toContain("workflow-secret");
+  });
+
+  it("retains only validated normalized usage fields in summaries", async () => {
+    const root = await temporaryRoot();
+    const summary = sensitiveSummary() as Record<string, unknown>;
+    summary.usage = {
+      inputTokens: 12,
+      cachedInputTokens: 3,
+      outputTokens: 5,
+      totalTokens: 17,
+      reporting: "exact",
+      rawEnvelope: "password=usage-secret"
+    };
+
+    await recordRunSummary(root, summary);
+
+    const stored = await readJson(join(runsPath(root), "run-privacy-1.summary.json")) as Record<string, unknown>;
+    expect(stored.usage).toEqual({
+      inputTokens: 12,
+      cachedInputTokens: 3,
+      outputTokens: 5,
+      totalTokens: 17,
+      reporting: "exact"
+    });
+    expect(JSON.stringify(stored)).not.toContain("usage-secret");
+    expect(JSON.stringify(stored)).not.toContain("rawEnvelope");
+  });
+
+  it("rejects contradictory normalized usage before writing a summary", async () => {
+    const root = await temporaryRoot();
+    const summary = sensitiveSummary() as Record<string, unknown>;
+    summary.usage = {
+      inputTokens: 10,
+      totalTokens: 9,
+      reporting: "exact"
+    };
+
+    await expect(recordRunSummary(root, summary)).rejects.toThrow(/usage|token|total/i);
+    await expect(access(runsPath(root))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("records a recoverable provider failure as a sanitized category", async () => {

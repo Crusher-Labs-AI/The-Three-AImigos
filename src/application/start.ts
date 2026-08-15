@@ -7,6 +7,8 @@ import {
   type ProjectConfig
 } from "../config/schema.js";
 import { loadProjectConfig } from "../config/store.js";
+import type { DashboardObserver } from "../dashboard/contracts.js";
+import { createDashboardObserver } from "../dashboard/snapshot-store.js";
 import { redactSensitiveText } from "../runtime/redact.js";
 import {
   CapabilityNeedSchema,
@@ -42,12 +44,14 @@ export interface StartDependencies {
   registry: WorkflowDependencies["registry"];
   disclose(disclosure: WorkflowDisclosure): void | Promise<void>;
   createRunId(): string;
+  createObserver?(root: string, request: WorkflowRequest): DashboardObserver;
   executeWorkflow(request: WorkflowRequest, dependencies: WorkflowDependencies): Promise<WorkflowResult>;
 }
 
 const defaultStartDependencies = {
   loadConfig: loadProjectConfig,
   createRunId: randomUUID,
+  createObserver: createDashboardObserver,
   executeWorkflow: runWorkflow
 };
 
@@ -272,6 +276,7 @@ export async function runStart(
   const loadConfig = dependencies.loadConfig ?? defaultStartDependencies.loadConfig;
   const createRunId = dependencies.createRunId ?? defaultStartDependencies.createRunId;
   const executeWorkflow = dependencies.executeWorkflow ?? defaultStartDependencies.executeWorkflow;
+  const createObserver = dependencies.createObserver ?? defaultStartDependencies.createObserver;
   const config = ProjectConfigSchema.parse(await loadConfig(root));
   const paths = startRequest.wholeRepository ? ["."] : startRequest.paths;
   const roles = ["architect", "auditor", "visionary"] as const;
@@ -295,8 +300,15 @@ export async function runStart(
     deadlineMs: null,
     retryBudget: 0
   }));
+  let onEvent: DashboardObserver | undefined;
+  try {
+    onEvent = createObserver(root, request);
+  } catch {
+    // Dashboard setup is optional and must not block a workflow.
+  }
   return WorkflowResultSchema.parse(await executeWorkflow(request, {
     registry: dependencies.registry,
-    disclose: dependencies.disclose
+    disclose: dependencies.disclose,
+    ...(onEvent === undefined ? {} : { onEvent })
   }));
 }

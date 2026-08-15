@@ -17,6 +17,7 @@ import { officialModels } from "./catalog/official-models.js";
 import { statePath } from "./config/paths.js";
 import { MachineStateSchema } from "./config/schema.js";
 import { loadProjectConfig } from "./config/store.js";
+import { createDashboardObserver } from "./dashboard/snapshot-store.js";
 import { createDefaultProviderRegistry, type ProviderRegistry } from "./providers/registry.js";
 import type { ProviderAdapter, ProviderContext } from "./providers/types.js";
 import { runProcess } from "./runtime/process-runner.js";
@@ -241,7 +242,8 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
     uninstall: request => runUninstall({ ...request, home: homedir(), projectRoot: root }),
     start: request => runStart(root, request, {
       registry,
-      disclose: disclosure => { writeOut(presentWorkflowDisclosure(disclosure)); }
+      disclose: disclosure => { writeOut(presentWorkflowDisclosure(disclosure)); },
+      createObserver: createDashboardObserver
     }),
     refreshModels: options => refreshModels(options, { refresh: async ({ allowProbe }) => {
       if (!allowProbe) return { refreshed: (await refreshCatalog()).models.length, verified: 0, unavailable: 0 };

@@ -1,0 +1,243 @@
+import { access, mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { dashboardCurrentPath, dashboardPath } from "../../src/config/paths.js";
+import { ProjectConfigSchema } from "../../src/config/schema.js";
+import {
+  DashboardEventSchema,
+  DashboardSnapshotSchema,
+  type DashboardEvent
+} from "../../src/dashboard/contracts.js";
+import { createDashboardObserver } from "../../src/dashboard/snapshot-store.js";
+import { WorkflowRequestSchema, type WorkflowRequest } from "../../src/orchestration/contracts.js";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
+});
+
+async function temporaryRoot(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "three-aimigos-dashboard-"));
+  roots.push(root);
+  return root;
+}
+
+function workflowRequest(root: string): WorkflowRequest {
+  const config = ProjectConfigSchema.parse({
+    schemaVersion: 1,
+    profile: "standard",
+    roles: {
+      architect: { provider: "anthropic", model: "claude-opus-4-8", availability: "verified" },
+      auditor: { provider: "openai", model: "gpt-5.5", availability: "verified" },
+      visionary: { provider: "google-gemini", model: "gemini-3.5-flash", availability: "verified" }
+    },
+    requireCrossProviderAuditor: true,
+    maxAuditRounds: 2,
+    retention: "summary",
+    allowFullCouncil: true
+  });
+  return WorkflowRequestSchema.parse({
+    runId: "run-dashboard-1",
+    config,
+    objective: `Implement OPENAI_API_\u0000KEY=dashboard-secret ${"x".repeat(600)}`,
+    acceptanceCriteria: ["Keep the dashboard observational"],
+    projectRoot: root,
+    permittedPaths: ["."],
+    context: {
+      entries: [{ kind: "repository", path: ".", roles: ["architect", "auditor", "visionary"] }],
+      priorDecisions: []
+    },
+    capabilityNeeds: [],
+    materialDeliverable: true,
+    wholeRepository: true,
+    deadlineMs: null,
+    retryBudget: 0
+  });
+}
+
+function event(value: DashboardEvent): DashboardEvent {
+  return DashboardEventSchema.parse(value);
+}
+
+describe("dashboard event contracts", () => {
+  it("uses a strict discriminated union and rejects raw content or contradictory usage", () => {
+    expect(DashboardEventSchema.safeParse({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 2,
+      maxAuditRounds: 2
+    }).success).toBe(true);
+
+    expect(DashboardEventSchema.safeParse({
+      type: "role-started",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution",
+      rawPrompt: "password=event-secret"
+    }).success).toBe(false);
+
+    expect(DashboardEventSchema.safeParse({
+      type: "role-completed",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution",
+      changedFileCount: 1,
+      usage: {
+        inputTokens: 10,
+        totalTokens: 9,
+        reporting: "exact"
+      }
+    }).success).toBe(false);
+  });
+});
+
+describe("atomic dashboard snapshots", () => {
+  it("stores bounded redacted activity with count-only files and normalized usage", async () => {
+    const root = await temporaryRoot();
+    const observe = createDashboardObserver(root, workflowRequest(root));
+
+    await observe(event({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 2,
+      maxAuditRounds: 2
+    }));
+    await observe(event({
+      type: "role-started",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution"
+    }));
+    await observe(event({
+      type: "role-completed",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution",
+      changedFileCount: 2,
+      usage: {
+        inputTokens: 10,
+        outputTokens: 4,
+        totalTokens: 14,
+        reporting: "exact"
+      }
+    }));
+    await observe(event({
+      type: "role-started",
+      runId: "run-dashboard-1",
+      role: "auditor",
+      provider: "openai",
+      model: "gpt-5.5",
+      phase: "review"
+    }));
+    await observe(event({
+      type: "role-completed",
+      runId: "run-dashboard-1",
+      role: "auditor",
+      provider: "openai",
+      model: "gpt-5.5",
+      phase: "review",
+      changedFileCount: 3,
+      usage: {
+        inputTokens: 2,
+        outputTokens: 3,
+        totalTokens: 5,
+        reporting: "partial-estimate"
+      }
+    }));
+    for (let index = 0; index < 105; index += 1) {
+      await observe(event({
+        type: "handoff-recorded",
+        runId: "run-dashboard-1",
+        source: index % 2 === 0 ? "auditor" : "full-council"
+      }));
+    }
+    await observe(event({
+      type: "audit-verdict",
+      runId: "run-dashboard-1",
+      verdict: "APPROVED",
+      round: 0
+    }));
+    await observe(event({
+      type: "workflow-completed",
+      runId: "run-dashboard-1",
+      state: "completed",
+      auditRounds: 0,
+      changedFileCount: 3,
+      fallbackCount: 0,
+      recovery: []
+    }));
+
+    const currentPath = dashboardCurrentPath(root);
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(await readFile(currentPath, "utf8")) as unknown);
+    expect(snapshot).toMatchObject({
+      schemaVersion: 1,
+      runId: "run-dashboard-1",
+      profile: "standard",
+      state: "completed",
+      providerCalls: { expected: 2, completed: 2 },
+      auditRounds: { current: 0, maximum: 2 },
+      changedFileCount: 3,
+      fallbackCount: 0,
+      recovery: [],
+      usage: {
+        inputTokens: 12,
+        outputTokens: 7,
+        totalTokens: 19,
+        reporting: "partial-estimate"
+      }
+    });
+    expect(snapshot.roles.find(role => role.role === "architect")).toMatchObject({
+      status: "completed",
+      completedCalls: 1,
+      usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14, reporting: "exact" }
+    });
+    expect(snapshot.roles.find(role => role.role === "auditor")).toMatchObject({
+      status: "completed",
+      completedCalls: 1,
+      usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5, reporting: "partial-estimate" }
+    });
+    expect(snapshot.activity).toHaveLength(100);
+    expect(snapshot.activity.at(-1)).toMatchObject({ type: "workflow-completed", category: "workflow" });
+    expect(snapshot.objective.length).toBeLessThanOrEqual(240);
+
+    const serialized = JSON.stringify(snapshot);
+    expect(serialized).not.toContain("dashboard-secret");
+    expect(serialized).not.toContain(root);
+    expect(serialized).not.toContain("src/index.ts");
+    expect(serialized).not.toContain("rawPrompt");
+    expect((await readdir(dashboardPath(root))).filter(name => name.endsWith(".tmp"))).toEqual([]);
+    if (process.platform !== "win32") {
+      expect((await stat(currentPath)).mode & 0o777).toBe(0o600);
+      expect((await stat(dashboardPath(root))).mode & 0o777).toBe(0o700);
+    }
+  });
+
+  it("leaves no partial temporary file when atomic publication fails", async () => {
+    const root = await temporaryRoot();
+    const currentPath = dashboardCurrentPath(root);
+    await mkdir(currentPath, { recursive: true });
+    const observe = createDashboardObserver(root, workflowRequest(root));
+
+    await expect(observe(event({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 1,
+      maxAuditRounds: 2
+    }))).rejects.toThrow();
+
+    expect((await stat(currentPath)).isDirectory()).toBe(true);
+    expect((await readdir(dashboardPath(root))).filter(name => name.endsWith(".tmp"))).toEqual([]);
+    await expect(access(join(root, ".three-aimigos", "current.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});

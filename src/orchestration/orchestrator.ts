@@ -15,7 +15,15 @@ import {
   type ProviderInvocation,
   type RecoveryState
 } from "../providers/types.js";
-import { ProviderTokenUsageSchema } from "../providers/token-usage.js";
+import {
+  aggregateProviderTokenUsage,
+  ProviderTokenUsageSchema,
+  type ProviderTokenUsage
+} from "../providers/token-usage.js";
+import {
+  DashboardEventSchema,
+  type DashboardEvent
+} from "../dashboard/contracts.js";
 import {
   recordRunSummary as defaultRecordRunSummary,
   type RunSummaryRecord
@@ -82,6 +90,7 @@ interface WorkflowDependencies {
   cancelSignal?: AbortSignal;
   now?: () => Date;
   recordRunSummary?: typeof defaultRecordRunSummary;
+  onEvent?: (event: DashboardEvent) => void | Promise<void>;
 }
 
 interface InvocationSuccess {
@@ -89,9 +98,18 @@ interface InvocationSuccess {
   response: RoleResponse;
 }
 
+type InvocationFailureState = Extract<WorkflowState,
+  | "failed"
+  | "timed-out"
+  | "malformed-response"
+  | "canceled"
+  | "unsupported-command-surface"
+  | "permission-denied"
+>;
+
 interface InvocationFailure {
   ok: false;
-  state: WorkflowState;
+  state: InvocationFailureState;
   recovery: RecoveryState[];
 }
 
@@ -213,8 +231,11 @@ function summaryFor(
   request: WorkflowRequest,
   result: WorkflowResult,
   startedAt: string,
-  completedAt: string
+  completedAt: string,
+  usages: readonly ProviderTokenUsage[]
 ): RunSummaryRecord & { retention: WorkflowRequest["config"]["retention"] } {
+  const aggregateUsage = usages.length === 0 ? undefined : aggregateProviderTokenUsage(usages);
+  const usage = aggregateUsage?.reporting === "not-reported" ? undefined : aggregateUsage;
   return deepFreeze({
     retention: request.config.retention,
     runId: result.runId,
@@ -230,8 +251,22 @@ function summaryFor(
     filePaths: runFilePaths(result),
     verdict: auditorVerdict(result),
     state: result.state,
-    errorCategory: errorCategoryForState(result.state)
+    errorCategory: errorCategoryForState(result.state),
+    ...(usage === undefined ? {} : { usage })
   });
+}
+
+async function emitDashboardEvent(
+  observer: WorkflowDependencies["onEvent"],
+  event: DashboardEvent
+): Promise<void> {
+  if (observer === undefined) return;
+  try {
+    const result = observer(deepFreeze(DashboardEventSchema.parse(event)));
+    if (result !== undefined) await result;
+  } catch {
+    // Dashboard observation is best-effort; workflow execution remains authoritative.
+  }
 }
 
 function allowedOperations(role: RoleId, phase: RoleRequest["phase"], request: WorkflowRequest): RoleRequest["allowedOperations"] {
@@ -354,7 +389,9 @@ function expectedProviderCalls(request: WorkflowRequest, plan: ReturnType<typeof
 
 async function executeWorkflow(
   request: WorkflowRequest,
-  dependencies: WorkflowDependencies
+  dependencies: WorkflowDependencies,
+  observer: WorkflowDependencies["onEvent"],
+  usages: ProviderTokenUsage[]
 ): Promise<WorkflowResult> {
   let plan: ReturnType<typeof createWorkflowPlan>;
   let roleContexts: Record<RoleId, RoleContext>;
@@ -389,6 +426,7 @@ async function executeWorkflow(
 
   const responses: RoleResponse[] = [];
   const providerCalls: ExpectedProviderCall[] = [];
+  const observedFiles = new Set<string>();
   let disagreements: Disagreement[] = [];
   let auditRounds = 0;
   let writeTail = Promise.resolve();
@@ -409,6 +447,16 @@ async function executeWorkflow(
     uniqueRecovery(outcome.recovery, ["stop"])
   );
 
+  const expectedCalls = expectedProviderCalls(request, plan);
+  if (observer !== undefined) {
+    await emitDashboardEvent(observer, {
+      type: "workflow-started",
+      runId: request.runId,
+      expectedProviderCalls: expectedCalls.length,
+      maxAuditRounds: request.config.maxAuditRounds
+    });
+  }
+
   try {
     const disclosure = dependencies.disclose(deepFreeze({
       type: "whole-repository",
@@ -416,11 +464,10 @@ async function executeWorkflow(
       calls: []
     }));
     if (disclosure !== undefined) await disclosure;
-    const calls = expectedProviderCalls(request, plan);
     const expectedCallsDisclosure = dependencies.disclose(deepFreeze({
       type: "expected-provider-calls",
       message: "Planned provider model calls and conditional follow-up work are shown before dispatch.",
-      calls
+      calls: expectedCalls
     }));
     if (expectedCallsDisclosure !== undefined) await expectedCallsDisclosure;
   } catch {
@@ -448,15 +495,42 @@ async function executeWorkflow(
     const projectRoot = permittedPaths[0];
     if (projectRoot === undefined) return { ok: false, state: "permission-denied", recovery: ["stop"] };
     const assignment = request.config.roles[role];
+    if (observer !== undefined) {
+      await emitDashboardEvent(observer, {
+        type: "role-started",
+        runId: request.runId,
+        role,
+        provider: assignment.provider,
+        model: assignment.model,
+        phase
+      });
+    }
+    const failRole = async (
+      state: InvocationFailureState,
+      recovery: RecoveryState[]
+    ): Promise<InvocationFailure> => {
+      if (observer !== undefined) {
+        await emitDashboardEvent(observer, {
+          type: "role-failed",
+          runId: request.runId,
+          role,
+          provider: assignment.provider,
+          model: assignment.model,
+          phase,
+          state
+        });
+      }
+      return { ok: false, state, recovery };
+    };
     let adapter: unknown;
     try {
       adapter = dependencies.registry.get(assignment.provider);
     } catch {
-      return { ok: false, state: "failed", recovery: ["reconfigure-role"] };
+      return failRole("failed", ["reconfigure-role"]);
     }
     const target = snapshotAdapter(adapter, assignment.provider);
     if (target === undefined) {
-      return { ok: false, state: "failed", recovery: ["reconfigure-role"] };
+      return failRole("failed", ["reconfigure-role"]);
     }
 
     const roleRequest = deepFreeze(RoleRequestSchema.parse({
@@ -498,14 +572,14 @@ async function executeWorkflow(
     try {
       rawResult = await dispatch(target, invocation);
     } catch {
-      return { ok: false, state: "failed", recovery: ["retry", "reconfigure-role"] };
+      return failRole("failed", ["retry", "reconfigure-role"]);
     }
 
     let invocationResult: z.infer<typeof ProviderInvocationResultSchema>;
     try {
       invocationResult = ProviderInvocationResultSchema.parse(rawResult);
     } catch {
-      return { ok: false, state: "malformed-response", recovery: ["retry", "reconfigure-role"] };
+      return failRole("malformed-response", ["retry", "reconfigure-role"]);
     }
     if (
       invocationResult.provider !== assignment.provider
@@ -513,20 +587,16 @@ async function executeWorkflow(
       || invocationResult.modelId !== assignment.model
       || (invocationResult.observedModelId !== undefined && invocationResult.observedModelId !== assignment.model)
     ) {
-      return { ok: false, state: "malformed-response", recovery: ["retry", "reconfigure-role"] };
+      return failRole("malformed-response", ["retry", "reconfigure-role"]);
     }
     if (invocationResult.state !== "completed") {
       const recovery = invocationResult.state === "malformed-response"
         ? uniqueRecovery(invocationResult.recovery, ["retry", "reconfigure-role"])
         : uniqueRecovery(invocationResult.recovery);
-      return {
-        ok: false,
-        state: invocationResult.state,
-        recovery
-      };
+      return failRole(invocationResult.state, recovery);
     }
     if (invocationResult.output === undefined || invocationResult.recovery.length !== 0) {
-      return { ok: false, state: "malformed-response", recovery: ["retry", "reconfigure-role"] };
+      return failRole("malformed-response", ["retry", "reconfigure-role"]);
     }
 
     let response: RoleResponse;
@@ -546,7 +616,29 @@ async function executeWorkflow(
         })
       });
     } catch {
-      return { ok: false, state: "malformed-response", recovery: ["retry", "reconfigure-role"] };
+      return failRole("malformed-response", ["retry", "reconfigure-role"]);
+    }
+    for (const file of response.files) observedFiles.add(file);
+    usages.push(invocationResult.usage ?? { reporting: "not-reported" });
+    if (observer !== undefined) {
+      await emitDashboardEvent(observer, {
+        type: "role-completed",
+        runId: request.runId,
+        role,
+        provider: assignment.provider,
+        model: assignment.model,
+        phase,
+        changedFileCount: observedFiles.size,
+        ...(invocationResult.usage === undefined ? {} : { usage: invocationResult.usage })
+      });
+      if (response.role === "auditor") {
+        await emitDashboardEvent(observer, {
+          type: "audit-verdict",
+          runId: request.runId,
+          verdict: response.verdict,
+          round: auditRounds
+        });
+      }
     }
     return { ok: true, response: deepFreeze(response) };
   };
@@ -561,6 +653,13 @@ async function executeWorkflow(
       handoff
     }));
     if (disclosure !== undefined) await disclosure;
+    if (observer !== undefined) {
+      await emitDashboardEvent(observer, {
+        type: "handoff-recorded",
+        runId: request.runId,
+        source: handoff.source
+      });
+    }
   };
 
   const auditAndCorrect = async (): Promise<WorkflowResult> => {
@@ -579,6 +678,13 @@ async function executeWorkflow(
         await discloseHandoff(handoff);
       } catch {
         return finish("permission-denied", ["stop"]);
+      }
+      if (observer !== undefined) {
+        await emitDashboardEvent(observer, {
+          type: "correction-started",
+          runId: request.runId,
+          round
+        });
       }
       const correction = await invokeRole("architect", "correction", handoff);
       if (!correction.ok) return failed(correction);
@@ -653,14 +759,39 @@ export async function runWorkflow(
   const request = deepFreeze(parsed.data);
   const now = dependencies.now ?? (() => new Date());
   const recordRunSummary = dependencies.recordRunSummary ?? defaultRecordRunSummary;
+  const observer = dependencies.onEvent;
+  const usages: ProviderTokenUsage[] = [];
   const startedAt = safeTimestamp(now);
-  const result = await executeWorkflow(request, dependencies);
+  const result = await executeWorkflow(request, dependencies, observer, usages);
+
+  const terminalDetails = {
+    runId: request.runId,
+    auditRounds: result.auditRounds,
+    changedFileCount: runFilePaths(result).length,
+    fallbackCount: result.recovery.filter(state => state !== "stop").length,
+    recovery: result.recovery
+  };
+  if (observer !== undefined) {
+    if (result.state === "completed") {
+      await emitDashboardEvent(observer, {
+        ...terminalDetails,
+        type: "workflow-completed",
+        state: result.state
+      });
+    } else {
+      await emitDashboardEvent(observer, {
+        ...terminalDetails,
+        type: "workflow-failed",
+        state: result.state
+      });
+    }
+  }
 
   if (request.config.retention !== "none" && startedAt !== undefined) {
     const completedAt = safeTimestamp(now);
     if (completedAt !== undefined) {
       try {
-        await recordRunSummary(request.projectRoot, summaryFor(request, result, startedAt, completedAt));
+        await recordRunSummary(request.projectRoot, summaryFor(request, result, startedAt, completedAt, usages));
       } catch {
         // Recording is best-effort and must not change or repeat workflow execution.
       }

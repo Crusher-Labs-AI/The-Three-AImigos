@@ -6,9 +6,85 @@ export const ProviderTokenUsageSchema = z.object({
   outputTokens: z.number().int().nonnegative().optional(),
   totalTokens: z.number().int().nonnegative().optional(),
   reporting: z.enum(["exact", "partial-estimate", "not-reported"])
-}).strict();
+}).strict().superRefine((usage, context) => {
+  const counts = [usage.inputTokens, usage.cachedInputTokens, usage.outputTokens, usage.totalTokens];
+  const hasCounts = counts.some(count => count !== undefined);
+  if (usage.reporting === "not-reported" && hasCounts) {
+    context.addIssue({
+      code: "custom",
+      path: ["reporting"],
+      message: "Not-reported usage cannot include token counts"
+    });
+  }
+  if (usage.reporting !== "not-reported" && !hasCounts) {
+    context.addIssue({
+      code: "custom",
+      path: ["reporting"],
+      message: "Reported usage requires at least one token count"
+    });
+  }
+  if (usage.totalTokens !== undefined && usage.inputTokens !== undefined && usage.totalTokens < usage.inputTokens) {
+    context.addIssue({
+      code: "custom",
+      path: ["totalTokens"],
+      message: "Total token count cannot be less than input token count"
+    });
+  }
+  if (usage.totalTokens !== undefined && usage.outputTokens !== undefined && usage.totalTokens < usage.outputTokens) {
+    context.addIssue({
+      code: "custom",
+      path: ["totalTokens"],
+      message: "Total token count cannot be less than output token count"
+    });
+  }
+  if (
+    usage.totalTokens !== undefined
+    && usage.inputTokens !== undefined
+    && usage.outputTokens !== undefined
+    && usage.totalTokens !== usage.inputTokens + usage.outputTokens
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["totalTokens"],
+      message: "Total token count must equal input plus output token counts"
+    });
+  }
+});
 
 export type ProviderTokenUsage = z.infer<typeof ProviderTokenUsageSchema>;
+
+const countFields = ["inputTokens", "cachedInputTokens", "outputTokens"] as const;
+
+export function aggregateProviderTokenUsage(values: readonly ProviderTokenUsage[]): ProviderTokenUsage {
+  const usages = values.map(value => ProviderTokenUsageSchema.parse(value));
+  if (usages.length === 0) return { reporting: "not-reported" };
+
+  const aggregate: Partial<Record<(typeof countFields)[number], number>> = {};
+  for (const field of countFields) {
+    const reported = usages.flatMap(usage => usage[field] === undefined ? [] : [usage[field]]);
+    if (reported.length > 0) aggregate[field] = reported.reduce((total, count) => total + count, 0);
+  }
+
+  const totals = usages.map(usage => {
+    if (usage.totalTokens !== undefined) return usage.totalTokens;
+    if (usage.inputTokens !== undefined && usage.outputTokens !== undefined) {
+      return usage.inputTokens + usage.outputTokens;
+    }
+    return undefined;
+  });
+  const hasCompleteTotal = totals.every((total): total is number => total !== undefined);
+  const hasCounts = Object.keys(aggregate).length > 0 || hasCompleteTotal;
+  if (!hasCounts) return { reporting: "not-reported" };
+
+  const reporting = usages.every(usage => usage.reporting === "exact")
+    ? "exact"
+    : "partial-estimate";
+  return ProviderTokenUsageSchema.parse({
+    ...aggregate,
+    ...(hasCompleteTotal ? { totalTokens: totals.reduce((total, count) => total + count, 0) } : {}),
+    reporting
+  });
+}
 
 function readCount(record: Record<string, unknown>, key: string): number | undefined | null {
   const value = record[key];
@@ -29,13 +105,14 @@ export function parseTokenUsage(value: unknown): ProviderTokenUsage | undefined 
   if (inputTokens !== undefined && outputTokens !== undefined && totalTokens !== undefined && totalTokens !== inputTokens + outputTokens) return undefined;
   const cached = cachedInputTokens ?? cacheReadInputTokens;
   if (inputTokens === undefined && cached === undefined && outputTokens === undefined && totalTokens === undefined) return undefined;
-  return {
+  const normalized = ProviderTokenUsageSchema.safeParse({
     ...(inputTokens === undefined ? {} : { inputTokens }),
     ...(cached === undefined ? {} : { cachedInputTokens: cached }),
     ...(outputTokens === undefined ? {} : { outputTokens }),
     ...(totalTokens === undefined ? {} : { totalTokens }),
     reporting: "exact"
-  };
+  });
+  return normalized.success ? normalized.data : undefined;
 }
 
 function visibleTextTokens(value: string): number | undefined {

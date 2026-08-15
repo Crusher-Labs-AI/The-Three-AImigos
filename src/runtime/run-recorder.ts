@@ -14,6 +14,7 @@ import {
   WorkflowStateSchema,
   type WorkflowState
 } from "../orchestration/contracts.js";
+import { ProviderTokenUsageSchema } from "../providers/token-usage.js";
 import { redactSensitiveText } from "./redact.js";
 
 const RetentionSchema = z.enum(["none", "summary", "full"]);
@@ -97,7 +98,8 @@ export const RunSummaryRecordSchema = z.object({
   filePaths: z.array(RelativeFilePathSchema).max(MAX_FILE_PATHS),
   verdict: AuditorVerdictSchema.nullable(),
   state: WorkflowStateSchema,
-  errorCategory: RunErrorCategorySchema.nullable()
+  errorCategory: RunErrorCategorySchema.nullable(),
+  usage: ProviderTokenUsageSchema.optional()
 }).strict().superRefine((record, context) => {
   if (Date.parse(record.completedAt) < Date.parse(record.startedAt)) {
     context.addIssue({
@@ -255,12 +257,24 @@ function constructRole(input: unknown): z.infer<typeof RunRoleRecordSchema> {
   });
 }
 
+function constructUsage(input: unknown): z.infer<typeof ProviderTokenUsageSchema> {
+  const source = plainObject(input, "Run usage");
+  return ProviderTokenUsageSchema.parse({
+    inputTokens: dataProperty(source, "inputTokens", "Run usage", false),
+    cachedInputTokens: dataProperty(source, "cachedInputTokens", "Run usage", false),
+    outputTokens: dataProperty(source, "outputTokens", "Run usage", false),
+    totalTokens: dataProperty(source, "totalTokens", "Run usage", false),
+    reporting: dataProperty(source, "reporting", "Run usage")
+  });
+}
+
 function constructSummary(input: unknown): SummaryInput {
   const source = plainObject(input, "Run summary");
   const roles = dataArray(dataProperty(source, "roles", "Run summary"), "Run roles", MAX_ROLE_RECORDS)
     .map(constructRole);
   const filePaths = dataArray(dataProperty(source, "filePaths", "Run summary"), "Run file paths", MAX_FILE_PATHS)
     .map(path => RelativeFilePathSchema.parse(redactSensitiveText(RelativeFilePathSchema.parse(path))));
+  const usageInput = dataProperty(source, "usage", "Run summary", false);
   const record = RunSummaryRecordSchema.parse({
     runId: dataProperty(source, "runId", "Run summary"),
     startedAt: dataProperty(source, "startedAt", "Run summary"),
@@ -270,7 +284,8 @@ function constructSummary(input: unknown): SummaryInput {
     filePaths,
     verdict: dataProperty(source, "verdict", "Run summary"),
     state: dataProperty(source, "state", "Run summary"),
-    errorCategory: dataProperty(source, "errorCategory", "Run summary")
+    errorCategory: dataProperty(source, "errorCategory", "Run summary"),
+    ...(usageInput === undefined ? {} : { usage: constructUsage(usageInput) })
   });
   return { retention: RetentionSchema.parse(dataProperty(source, "retention", "Run summary")), record };
 }

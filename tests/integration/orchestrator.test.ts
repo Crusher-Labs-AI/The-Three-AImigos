@@ -15,6 +15,7 @@ import {
 } from "../../src/application/start.js";
 import { configPath } from "../../src/config/paths.js";
 import { ProjectConfigSchema, type ProjectConfig, type ProviderId, type RoleId } from "../../src/config/schema.js";
+import type { DashboardEvent } from "../../src/dashboard/contracts.js";
 import type {
   CoordinatorHandoff,
   WorkflowDisclosure,
@@ -250,6 +251,81 @@ describe("workflow orchestration", () => {
       recovery: [],
       responses: [{ role: "architect", result: "architect result" }]
     });
+  });
+
+  it("emits ordered workflow, role, handoff, audit, correction, and completion events", async () => {
+    const events: DashboardEvent[] = [];
+    let auditorCalls = 0;
+    const registry = registryFor((provider, invocation) => {
+      const verdict = invocation.role === "auditor"
+        ? (++auditorCalls === 1 ? "CHANGES_REQUIRED" : "APPROVED")
+        : undefined;
+      return Promise.resolve({
+        ...completed(provider, invocation, roleOutput(invocation.role, verdict === undefined ? {} : { verdict })),
+        usage: {
+          inputTokens: 10,
+          outputTokens: 4,
+          totalTokens: 14,
+          reporting: "exact"
+        }
+      });
+    });
+
+    const result = await runWorkflow(request(config()), {
+      registry,
+      disclose: vi.fn(),
+      onEvent: event => { events.push(event); }
+    });
+
+    expect(result.state).toBe("completed");
+    expect(result.auditRounds).toBe(1);
+    expect(result.responses.at(-1)).toMatchObject({ role: "auditor", verdict: "APPROVED" });
+    expect(events.map(event => event.type)).toEqual([
+      "workflow-started",
+      "role-started",
+      "role-completed",
+      "role-started",
+      "role-completed",
+      "audit-verdict",
+      "handoff-recorded",
+      "correction-started",
+      "role-started",
+      "role-completed",
+      "role-started",
+      "role-completed",
+      "audit-verdict",
+      "workflow-completed"
+    ]);
+    expect(events.filter(event => event.type === "role-completed")).toHaveLength(4);
+    expect(events.find(event => event.type === "handoff-recorded")).toMatchObject({ source: "auditor" });
+    expect(events.filter(event => event.type === "audit-verdict")).toEqual([
+      expect.objectContaining({ verdict: "CHANGES_REQUIRED", round: 0 }),
+      expect.objectContaining({ verdict: "APPROVED", round: 1 })
+    ]);
+    expect(events.every(event => Object.isFrozen(event))).toBe(true);
+  });
+
+  it("keeps observer failures from changing or repeating workflow results", async () => {
+    let providerCalls = 0;
+    let observerCalls = 0;
+    const registry = registryFor((provider, invocation) => {
+      providerCalls += 1;
+      return Promise.resolve(completed(provider, invocation));
+    });
+
+    const result = await runWorkflow(request(config()), {
+      registry,
+      disclose: vi.fn(),
+      onEvent: () => {
+        observerCalls += 1;
+        return Promise.reject(new Error("dashboard unavailable"));
+      }
+    });
+
+    expect(result.state).toBe("completed");
+    expect(result.responses.at(-1)).toMatchObject({ role: "auditor", verdict: "APPROVED" });
+    expect(providerCalls).toBe(2);
+    expect(observerCalls).toBeGreaterThan(0);
   });
 
   it("keeps Focused bounded to the selected role", async () => {

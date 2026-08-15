@@ -17,6 +17,8 @@ describe("provider token usage", () => {
     { input_tokens: -1 },
     { output_tokens: 1.5 },
     { total_tokens: Number.POSITIVE_INFINITY },
+    { input_tokens: 10, total_tokens: 9 },
+    { output_tokens: 4, total_tokens: 3 },
     { input_tokens: 10, output_tokens: 4, total_tokens: 13 },
     { input_tokens: 10, output_tokens: 4, total_tokens: 15 },
     { ignored_count: 14 }

@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -132,7 +132,7 @@ describe("secured local dashboard server", () => {
       snapshot: {
         schemaVersion: 1,
         runId: "http-boundary",
-        objective: "Read C:\\Users\\Alice\\secret.txt OPENAI_API_KEY=http-secret",
+        objective: "Read C:\\Users\\Alice\\secret.txt for alice@example.com OPENAI_API_KEY=http-secret",
         profile: "focused",
         state: "running",
         startedAt: "2026-08-15T12:00:00.000Z",
@@ -158,13 +158,35 @@ describe("secured local dashboard server", () => {
     const body = await response.text();
 
     expect(response.status).toBe(200);
-    expect(body).toContain("Read [PATH] OPENAI_API_KEY=[REDACTED]");
-    expect(body).not.toMatch(/Alice|http-secret/u);
+    expect(body).toContain("Read [PATH] for [REDACTED] OPENAI_API_KEY=[REDACTED]");
+    expect(body).not.toMatch(/Alice|alice@example\.com|http-secret/u);
 
     malicious.readSnapshot = () => Promise.resolve({ schemaVersion: 1, snapshot: null, rawPrompt: "SECRET_RAW_PROMPT" } as never);
     const rejected = await fetch(authorizedUrl(server, "/api/snapshot"));
     expect(rejected.status).toBe(500);
     expect(await rejected.text()).not.toContain("SECRET_RAW_PROMPT");
+  });
+
+  it("refuses a fixed asset linked outside the asset root", async () => {
+    const fixture = await fixtureRoot();
+    const linkedAsset = join(fixture.assetRoot, "dashboard.js");
+    const outsideAsset = join(fixture.root, "outside-dashboard.js");
+    await rm(linkedAsset);
+    await writeFile(outsideAsset, "globalThis.exposedOutsideAsset = true;", "utf8");
+    await symlink(outsideAsset, linkedAsset, "file");
+    const server = await startDashboardServer({
+      root: fixture.root,
+      assetRoot: fixture.assetRoot,
+      dataService: dataService(),
+      openBrowser: false
+    });
+    servers.push(server);
+
+    const response = await fetch(authorizedUrl(server, "/dashboard.js"));
+    const body = await response.text();
+
+    expect(response.status).toBe(500);
+    expect(body).not.toContain("exposedOutsideAsset");
   });
 
   it("fails an explicit port collision and closes idempotently", async () => {

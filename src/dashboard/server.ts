@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { createServer, type Server as HttpServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -16,12 +15,15 @@ import {
   DashboardSnapshotResponseSchema,
   createDashboardDataService,
   validateDashboardResponse,
-  type DashboardDataService
+  type DashboardDataService,
+  type DashboardFileSystem
 } from "./data-service.js";
+import { createContainedFileAccess } from "./file-access.js";
 
 const LOOPBACK_HOST = "127.0.0.1" as const;
 const SESSION_KEY_BYTES = 32;
 const SESSION_KEY_PLACEHOLDER = "__THREE_AIMIGOS_DASHBOARD_KEY__";
+const MAX_ASSET_BYTES = 1_048_576;
 
 export const DASHBOARD_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -68,6 +70,7 @@ export interface StartDashboardServerOptions {
   dataService?: DashboardDataService;
   registry?: ProviderRegistry;
   context?: ProviderContext;
+  fileSystem?: DashboardFileSystem;
 }
 
 export interface RunDashboardCommandOptions extends StartDashboardServerOptions {
@@ -187,10 +190,12 @@ function closeServer(server: HttpServer): () => Promise<void> {
 
 export async function startDashboardServer(options: StartDashboardServerOptions): Promise<DashboardServer> {
   const sessionKey = randomBytes(SESSION_KEY_BYTES).toString("base64url");
+  const assetAccess = createContainedFileAccess(options.assetRoot, options.fileSystem);
   const service = options.dataService ?? createDashboardDataService({
     root: options.root,
     ...(options.registry === undefined ? {} : { registry: options.registry }),
-    ...(options.context === undefined ? {} : { context: options.context })
+    ...(options.context === undefined ? {} : { context: options.context }),
+    ...(options.fileSystem === undefined ? {} : { fileSystem: options.fileSystem })
   });
   const server = createServer((request, response) => {
     void (async () => {
@@ -220,7 +225,7 @@ export async function startDashboardServer(options: StartDashboardServerOptions)
 
       try {
         if (asset !== undefined) {
-          let contents = await readFile(join(options.assetRoot, asset.name));
+          let contents = await assetAccess.readBuffer(join(options.assetRoot, asset.name), MAX_ASSET_BYTES);
           if (asset.name === "index.html") {
             contents = Buffer.from(contents.toString("utf8").replaceAll(SESSION_KEY_PLACEHOLDER, encodeURIComponent(sessionKey)), "utf8");
           }

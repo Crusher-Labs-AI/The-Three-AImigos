@@ -1,16 +1,14 @@
-import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
 
-import { dashboardCurrentPath, runsPath } from "../config/paths.js";
+import { configPath, dashboardCurrentPath, runsPath } from "../config/paths.js";
 import {
   ProjectConfigSchema,
   ProviderIdSchema,
   RoleAssignmentSchema,
   RoleIdSchema
 } from "../config/schema.js";
-import { loadProjectConfig } from "../config/store.js";
 import { AuditorVerdictSchema, WorkflowStateSchema } from "../orchestration/contracts.js";
 import { ProviderTokenUsageSchema } from "../providers/token-usage.js";
 import { createDefaultProviderRegistry, type ProviderRegistry } from "../providers/registry.js";
@@ -21,7 +19,14 @@ import {
 import { runProcess } from "../runtime/process-runner.js";
 import { RunErrorCategorySchema, RunSummaryRecordSchema } from "../runtime/run-recorder.js";
 import { DashboardSnapshotSchema } from "./contracts.js";
+import {
+  createContainedFileAccess,
+  type ContainedFileMetadata,
+  type DashboardFileSystem
+} from "./file-access.js";
 import { sanitizeDashboardDisplayText } from "./snapshot-store.js";
+
+export type { DashboardFileSystem } from "./file-access.js";
 
 const MAX_JSON_BYTES = 1_048_576;
 const MAX_HISTORY_ROWS = 100;
@@ -97,22 +102,19 @@ export interface DashboardDataServiceOptions {
   root: string;
   registry?: ProviderRegistry;
   context?: ProviderContext;
+  fileSystem?: DashboardFileSystem;
 }
 
 function isMissingFile(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }
 
-async function readBoundedJson(path: string): Promise<unknown> {
-  const contents = await readFile(path, "utf8");
-  if (Buffer.byteLength(contents, "utf8") > MAX_JSON_BYTES) {
-    throw new Error("Dashboard data file exceeds the size limit");
-  }
-  return JSON.parse(contents) as unknown;
-}
+const BARE_EMAIL_PATTERN = /\b[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+\b/giu;
 
 function sanitizeJsonValue(value: unknown): unknown {
-  if (typeof value === "string") return sanitizeDashboardDisplayText(value, 512);
+  if (typeof value === "string") {
+    return sanitizeDashboardDisplayText(value, 512).replace(BARE_EMAIL_PATTERN, "[REDACTED]");
+  }
   if (Array.isArray(value)) return value.map(entry => sanitizeJsonValue(entry));
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, sanitizeJsonValue(entry)]));
@@ -125,9 +127,25 @@ export function validateDashboardResponse<T>(schema: z.ZodType<T>, value: unknow
   return schema.parse(sanitizeJsonValue(validated));
 }
 
-async function readSnapshot(root: string): Promise<z.infer<typeof DashboardSnapshotResponseSchema>> {
+type ContainedFileAccess = ReturnType<typeof createContainedFileAccess>;
+
+function newestFirst(left: ContainedFileMetadata, right: ContainedFileMetadata): number {
+  return right.mtimeMs - left.mtimeMs || right.name.localeCompare(left.name);
+}
+
+function retainNewest(candidates: ContainedFileMetadata[], candidate: ContainedFileMetadata): void {
+  candidates.push(candidate);
+  candidates.sort(newestFirst);
+  if (candidates.length > MAX_HISTORY_ROWS) candidates.pop();
+}
+
+async function readBoundedJson(access: ContainedFileAccess, path: string): Promise<unknown> {
+  return JSON.parse(await access.readUtf8(path, MAX_JSON_BYTES)) as unknown;
+}
+
+async function readSnapshot(root: string, access: ContainedFileAccess): Promise<z.infer<typeof DashboardSnapshotResponseSchema>> {
   try {
-    const snapshot = DashboardSnapshotSchema.parse(await readBoundedJson(dashboardCurrentPath(root)));
+    const snapshot = DashboardSnapshotSchema.parse(await readBoundedJson(access, dashboardCurrentPath(root)));
     return validateDashboardResponse(DashboardSnapshotResponseSchema, { schemaVersion: 1, snapshot });
   } catch (error) {
     if (isMissingFile(error)) return { schemaVersion: 1, snapshot: null };
@@ -135,39 +153,51 @@ async function readSnapshot(root: string): Promise<z.infer<typeof DashboardSnaps
   }
 }
 
-async function readHistory(root: string): Promise<z.infer<typeof DashboardHistoryResponseSchema>> {
-  let entries;
+async function readHistory(root: string, access: ContainedFileAccess): Promise<z.infer<typeof DashboardHistoryResponseSchema>> {
+  let directory;
   try {
-    entries = await readdir(runsPath(root), { withFileTypes: true });
+    directory = await access.openDirectory(runsPath(root));
   } catch (error) {
     if (isMissingFile(error)) return { schemaVersion: 1, runs: [] };
     throw error;
   }
 
-  const summaries = await Promise.all(entries
-    .filter(entry => entry.isFile() && entry.name.endsWith(".summary.json"))
-    .map(async entry => {
+  const candidates: ContainedFileMetadata[] = [];
+  try {
+    for await (const entry of directory) {
+      if (!entry.name.endsWith(".summary.json")) continue;
       try {
-        const summary = RunSummaryRecordSchema.parse(await readBoundedJson(join(runsPath(root), entry.name)));
-        return DashboardRunHistorySchema.parse({
-          runId: summary.runId,
-          startedAt: summary.startedAt,
-          completedAt: summary.completedAt,
-          profile: summary.profile,
-          roles: summary.roles,
-          changedFileCount: summary.filePaths.length,
-          verdict: summary.verdict,
-          state: summary.state,
-          errorCategory: summary.errorCategory,
-          ...(summary.usage === undefined ? {} : { usage: summary.usage })
-        });
+        retainNewest(candidates, await access.inspectFile(join(runsPath(root), entry.name), MAX_JSON_BYTES));
       } catch {
-        return null;
+        // Invalid, oversized, or linked history files are never dashboard candidates.
       }
-    }));
+    }
+  } finally {
+    await directory.close().catch(() => undefined);
+  }
+
+  const summaries = [];
+  for (const candidate of candidates) {
+    try {
+      const summary = RunSummaryRecordSchema.parse(await readBoundedJson(access, candidate.path));
+      summaries.push(DashboardRunHistorySchema.parse({
+        runId: summary.runId,
+        startedAt: summary.startedAt,
+        completedAt: summary.completedAt,
+        profile: summary.profile,
+        roles: summary.roles,
+        changedFileCount: summary.filePaths.length,
+        verdict: summary.verdict,
+        state: summary.state,
+        errorCategory: summary.errorCategory,
+        ...(summary.usage === undefined ? {} : { usage: summary.usage })
+      }));
+    } catch {
+      // A retained file can be replaced or become invalid before it is read.
+    }
+  }
 
   const runs = summaries
-    .filter(summary => summary !== null)
     .sort((left, right) => right.completedAt.localeCompare(left.completedAt) || right.runId.localeCompare(left.runId))
     .slice(0, MAX_HISTORY_ROWS);
   return validateDashboardResponse(DashboardHistoryResponseSchema, { schemaVersion: 1, runs });
@@ -200,18 +230,19 @@ async function readProviders(
   return validateDashboardResponse(DashboardProvidersResponseSchema, { schemaVersion: 1, providers });
 }
 
-async function readConfig(root: string): Promise<z.infer<typeof DashboardConfigResponseSchema>> {
-  const config = ProjectConfigSchema.parse(await loadProjectConfig(root));
+async function readConfig(root: string, access: ContainedFileAccess): Promise<z.infer<typeof DashboardConfigResponseSchema>> {
+  const config = ProjectConfigSchema.parse(await readBoundedJson(access, configPath(root)));
   return validateDashboardResponse(DashboardConfigResponseSchema, { schemaVersion: 1, config });
 }
 
 export function createDashboardDataService(options: DashboardDataServiceOptions): DashboardDataService {
   const registry = options.registry ?? createDefaultProviderRegistry();
   const context = options.context ?? { cwd: options.root, runProcess };
+  const access = createContainedFileAccess(options.root, options.fileSystem);
   return {
-    readSnapshot: () => readSnapshot(options.root),
-    readHistory: () => readHistory(options.root),
+    readSnapshot: () => readSnapshot(options.root, access),
+    readHistory: () => readHistory(options.root, access),
     readProviders: () => readProviders(registry, context),
-    readConfig: () => readConfig(options.root)
+    readConfig: () => readConfig(options.root, access)
   };
 }

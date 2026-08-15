@@ -118,6 +118,22 @@ describe("atomic dashboard snapshots", () => {
       phase: "execution"
     }));
     await observe(event({
+      type: "provider-call-started",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution"
+    }));
+    await observe(event({
+      type: "provider-call-completed",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution"
+    }));
+    await observe(event({
       type: "role-completed",
       runId: "run-dashboard-1",
       role: "architect",
@@ -134,6 +150,22 @@ describe("atomic dashboard snapshots", () => {
     }));
     await observe(event({
       type: "role-started",
+      runId: "run-dashboard-1",
+      role: "auditor",
+      provider: "openai",
+      model: "gpt-5.5",
+      phase: "review"
+    }));
+    await observe(event({
+      type: "provider-call-started",
+      runId: "run-dashboard-1",
+      role: "auditor",
+      provider: "openai",
+      model: "gpt-5.5",
+      phase: "review"
+    }));
+    await observe(event({
+      type: "provider-call-completed",
       runId: "run-dashboard-1",
       role: "auditor",
       provider: "openai",
@@ -221,6 +253,114 @@ describe("atomic dashboard snapshots", () => {
       expect((await stat(currentPath)).mode & 0o777).toBe(0o600);
       expect((await stat(dashboardPath(root))).mode & 0o777).toBe(0o700);
     }
+  });
+
+  it("removes portable absolute paths from every persisted objective and model display", async () => {
+    const root = await temporaryRoot();
+    const request = workflowRequest(root);
+    request.objective = "Review C:\\Users\\Alice Smith\\private.txt, \\\\fileserver\\private share\\private.txt, and /home/alice smith/private.txt safely";
+    request.config.roles.architect.model = "C:\\Private Models\\private-architect.bin";
+    request.config.roles.auditor.model = "\\\\models\\private share\\auditor.bin";
+    request.config.roles.visionary.model = "/opt/private models/visionary.bin";
+    const observe = createDashboardObserver(root, request);
+
+    await observe(event({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 3,
+      maxAuditRounds: 2
+    }));
+
+    let snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(root), "utf8")
+    ) as unknown);
+    expect(snapshot.objective).toBe("[PATH]");
+    expect(snapshot.roles.map(role => role.model)).toEqual(["[PATH]", "[PATH]", "[PATH]"]);
+
+    const eventModels = {
+      architect: "D:/private models/runtime-architect.bin",
+      auditor: "\\\\runtime-server\\private models\\auditor.bin",
+      visionary: "/srv/private models/runtime-visionary.bin"
+    } as const;
+    for (const role of ["architect", "auditor", "visionary"] as const) {
+      await observe(event({
+        type: "role-started",
+        runId: "run-dashboard-1",
+        role,
+        provider: request.config.roles[role].provider,
+        model: eventModels[role],
+        phase: role === "auditor" ? "review" : role === "architect" ? "execution" : "analysis"
+      }));
+    }
+
+    snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(root), "utf8")
+    ) as unknown);
+    expect(snapshot.roles.map(role => role.model)).toEqual(["[PATH]", "[PATH]", "[PATH]"]);
+    const serialized = JSON.stringify(snapshot);
+    for (const leaked of ["Alice Smith", "fileserver", "Private Models", "private-architect", "runtime-server", "/srv/private"]) {
+      expect(serialized).not.toContain(leaked);
+    }
+  });
+
+  it("counts dispatched provider calls separately from successful and failed outcomes", async () => {
+    const root = await temporaryRoot();
+    const observe = createDashboardObserver(root, workflowRequest(root));
+
+    await observe(event({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 1,
+      maxAuditRounds: 2
+    }));
+    await observe(event({
+      type: "role-started",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution"
+    }));
+    await observe(event({
+      type: "provider-call-started",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution"
+    }));
+    await observe(event({
+      type: "provider-call-failed",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution",
+      state: "failed"
+    }));
+    await observe(event({
+      type: "role-failed",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution",
+      state: "failed"
+    }));
+
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(root), "utf8")
+    ) as unknown);
+    expect(snapshot.providerCalls).toEqual({
+      expected: 1,
+      dispatched: 1,
+      completed: 0,
+      failed: 1
+    });
+    expect(snapshot.roles.find(role => role.role === "architect")).toMatchObject({
+      status: "failed",
+      completedCalls: 0
+    });
   });
 
   it("leaves no partial temporary file when atomic publication fails", async () => {

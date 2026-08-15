@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,9 +13,10 @@ import {
   sanitizeTerminalText,
   type StartRequest
 } from "../../src/application/start.js";
-import { configPath } from "../../src/config/paths.js";
+import { configPath, dashboardCurrentPath } from "../../src/config/paths.js";
 import { ProjectConfigSchema, type ProjectConfig, type ProviderId, type RoleId } from "../../src/config/schema.js";
-import type { DashboardEvent } from "../../src/dashboard/contracts.js";
+import { DashboardSnapshotSchema, type DashboardEvent } from "../../src/dashboard/contracts.js";
+import { createDashboardObserver } from "../../src/dashboard/snapshot-store.js";
 import type {
   CoordinatorHandoff,
   WorkflowDisclosure,
@@ -283,15 +284,23 @@ describe("workflow orchestration", () => {
     expect(events.map(event => event.type)).toEqual([
       "workflow-started",
       "role-started",
+      "provider-call-started",
+      "provider-call-completed",
       "role-completed",
       "role-started",
+      "provider-call-started",
+      "provider-call-completed",
       "role-completed",
       "audit-verdict",
       "handoff-recorded",
       "correction-started",
       "role-started",
+      "provider-call-started",
+      "provider-call-completed",
       "role-completed",
       "role-started",
+      "provider-call-started",
+      "provider-call-completed",
       "role-completed",
       "audit-verdict",
       "workflow-completed"
@@ -326,6 +335,37 @@ describe("workflow orchestration", () => {
     expect(result.responses.at(-1)).toMatchObject({ role: "auditor", verdict: "APPROVED" });
     expect(providerCalls).toBe(2);
     expect(observerCalls).toBeGreaterThan(0);
+  });
+
+  it("abandons a never-settling observer without blocking or repeating provider execution", async () => {
+    let providerCalls = 0;
+    const registry = registryFor((provider, invocation) => {
+      providerCalls += 1;
+      return Promise.resolve(completed(provider, invocation));
+    });
+    const workflow = runWorkflow(request(config("focused"), {
+      focusedRole: "architect"
+    }), {
+      registry,
+      disclose: vi.fn(),
+      onEvent: () => new Promise<void>(() => undefined)
+    });
+
+    const outcome = await Promise.race([
+      workflow.then(result => ({ kind: "result" as const, result })),
+      new Promise<{ kind: "timed-out" }>(resolveTimeout => {
+        setTimeout(() => { resolveTimeout({ kind: "timed-out" }); }, 500);
+      })
+    ]);
+
+    expect(outcome).toMatchObject({
+      kind: "result",
+      result: {
+        state: "completed",
+        responses: [{ role: "architect", result: "architect result" }]
+      }
+    });
+    expect(providerCalls).toBe(1);
   });
 
   it("keeps Focused bounded to the selected role", async () => {
@@ -728,6 +768,77 @@ describe("workflow orchestration", () => {
 
     expect(result).toMatchObject({ state: "permission-denied", responses: [], providerCalls: [], recovery: ["stop"] });
     expect(invocations).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: "context scope denial",
+      makeRequest: () => request(config("focused"), {
+        focusedRole: "architect",
+        wholeRepository: false,
+        permittedPaths: ["src"],
+        context: {
+          entries: [{ kind: "file" as const, path: "src/index.ts", roles: ["architect" as const] }],
+          priorDecisions: []
+        }
+      })
+    },
+    {
+      name: "unsupported configured model",
+      makeRequest: () => {
+        const projectConfig = config("focused");
+        projectConfig.roles.architect = { ...projectConfig.roles.architect, model: "gpt-4o" };
+        return request(projectConfig, { focusedRole: "architect" });
+      }
+    }
+  ])("emits one start before one terminal event for $name", async ({ makeRequest }) => {
+    const events: DashboardEvent[] = [];
+    const invoke = vi.fn();
+
+    const result = await runWorkflow(makeRequest(), {
+      registry: registryFor((provider, invocation) => {
+        invoke(provider, invocation);
+        return Promise.resolve(completed(provider, invocation));
+      }),
+      disclose: vi.fn(),
+      onEvent: event => { events.push(event); }
+    });
+
+    expect(result).toMatchObject({ state: "permission-denied", providerCalls: [] });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(events.map(event => event.type)).toEqual(["workflow-started", "workflow-failed"]);
+  });
+
+  it("does not count a missing adapter as a dispatched or completed provider call", async () => {
+    const workflowRequest = request(config("focused"), { focusedRole: "architect" });
+    const observe = createDashboardObserver(workflowRequest.projectRoot, workflowRequest);
+    const events: DashboardEvent[] = [];
+
+    const result = await runWorkflow(workflowRequest, {
+      registry: { get: vi.fn(() => undefined as never) },
+      disclose: vi.fn(),
+      onEvent: async event => {
+        events.push(event);
+        await observe(event);
+      }
+    });
+
+    expect(result).toMatchObject({ state: "failed", providerCalls: [] });
+    expect(events.map(event => event.type)).toEqual([
+      "workflow-started",
+      "role-started",
+      "role-failed",
+      "workflow-failed"
+    ]);
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(workflowRequest.projectRoot), "utf8")
+    ) as unknown);
+    expect(snapshot.providerCalls).toEqual({
+      expected: 1,
+      dispatched: 0,
+      completed: 0,
+      failed: 0
+    });
   });
 });
 

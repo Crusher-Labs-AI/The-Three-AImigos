@@ -257,14 +257,26 @@ function constructRole(input: unknown): z.infer<typeof RunRoleRecordSchema> {
   });
 }
 
+function constructUsageCoverage(
+  input: unknown
+): { completeInvocations: unknown; totalInvocations: unknown } {
+  const source = plainObject(input, "Run usage coverage");
+  return {
+    completeInvocations: dataProperty(source, "completeInvocations", "Run usage coverage"),
+    totalInvocations: dataProperty(source, "totalInvocations", "Run usage coverage")
+  };
+}
+
 function constructUsage(input: unknown): z.infer<typeof ProviderTokenUsageSchema> {
   const source = plainObject(input, "Run usage");
+  const coverage = dataProperty(source, "coverage", "Run usage", false);
   return ProviderTokenUsageSchema.parse({
     inputTokens: dataProperty(source, "inputTokens", "Run usage", false),
     cachedInputTokens: dataProperty(source, "cachedInputTokens", "Run usage", false),
     outputTokens: dataProperty(source, "outputTokens", "Run usage", false),
     totalTokens: dataProperty(source, "totalTokens", "Run usage", false),
-    reporting: dataProperty(source, "reporting", "Run usage")
+    reporting: dataProperty(source, "reporting", "Run usage"),
+    ...(coverage === undefined ? {} : { coverage: constructUsageCoverage(coverage) })
   });
 }
 

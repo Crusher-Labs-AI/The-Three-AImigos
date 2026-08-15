@@ -1,11 +1,25 @@
 import { z } from "zod";
 
+const ProviderTokenCoverageSchema = z.object({
+  completeInvocations: z.number().int().nonnegative(),
+  totalInvocations: z.number().int().positive()
+}).strict().superRefine((coverage, context) => {
+  if (coverage.completeInvocations > coverage.totalInvocations) {
+    context.addIssue({
+      code: "custom",
+      path: ["completeInvocations"],
+      message: "Complete invocation coverage cannot exceed total invocations"
+    });
+  }
+});
+
 export const ProviderTokenUsageSchema = z.object({
   inputTokens: z.number().int().nonnegative().optional(),
   cachedInputTokens: z.number().int().nonnegative().optional(),
   outputTokens: z.number().int().nonnegative().optional(),
   totalTokens: z.number().int().nonnegative().optional(),
-  reporting: z.enum(["exact", "partial-estimate", "not-reported"])
+  reporting: z.enum(["exact", "partial-estimate", "not-reported"]),
+  coverage: ProviderTokenCoverageSchema.optional()
 }).strict().superRefine((usage, context) => {
   const counts = [usage.inputTokens, usage.cachedInputTokens, usage.outputTokens, usage.totalTokens];
   const hasCounts = counts.some(count => count !== undefined);
@@ -21,6 +35,40 @@ export const ProviderTokenUsageSchema = z.object({
       code: "custom",
       path: ["reporting"],
       message: "Reported usage requires at least one token count"
+    });
+  }
+  if (
+    usage.coverage !== undefined
+    && usage.reporting !== "not-reported"
+    && usage.coverage.completeInvocations !== usage.coverage.totalInvocations
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["coverage"],
+      message: "Reported aggregate usage requires complete invocation coverage"
+    });
+  }
+  if (
+    usage.coverage !== undefined
+    && usage.reporting !== "not-reported"
+    && usage.totalTokens === undefined
+    && (usage.inputTokens === undefined || usage.outputTokens === undefined)
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["coverage"],
+      message: "Complete invocation coverage requires a compatible total"
+    });
+  }
+  if (
+    usage.coverage !== undefined
+    && usage.reporting === "not-reported"
+    && usage.coverage.completeInvocations === usage.coverage.totalInvocations
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["coverage"],
+      message: "Not-reported usage cannot claim complete invocation coverage"
     });
   }
   if (usage.totalTokens !== undefined && usage.inputTokens !== undefined && usage.totalTokens < usage.inputTokens) {
@@ -59,10 +107,30 @@ export function aggregateProviderTokenUsage(values: readonly ProviderTokenUsage[
   const usages = values.map(value => ProviderTokenUsageSchema.parse(value));
   if (usages.length === 0) return { reporting: "not-reported" };
 
+  const coverage = usages.reduce((aggregate, usage) => {
+    const total = usage.coverage?.totalInvocations ?? 1;
+    const complete = usage.coverage?.completeInvocations ?? (
+      usage.reporting !== "not-reported"
+      && (usage.totalTokens !== undefined || (usage.inputTokens !== undefined && usage.outputTokens !== undefined))
+        ? 1
+        : 0
+    );
+    return {
+      completeInvocations: aggregate.completeInvocations + complete,
+      totalInvocations: aggregate.totalInvocations + total
+    };
+  }, { completeInvocations: 0, totalInvocations: 0 });
+
+  if (coverage.completeInvocations !== coverage.totalInvocations) {
+    return ProviderTokenUsageSchema.parse({ reporting: "not-reported", coverage });
+  }
+
   const aggregate: Partial<Record<(typeof countFields)[number], number>> = {};
   for (const field of countFields) {
-    const reported = usages.flatMap(usage => usage[field] === undefined ? [] : [usage[field]]);
-    if (reported.length > 0) aggregate[field] = reported.reduce((total, count) => total + count, 0);
+    const reported = usages.map(usage => usage[field]);
+    if (reported.every((count): count is number => count !== undefined)) {
+      aggregate[field] = reported.reduce((total, count) => total + count, 0);
+    }
   }
 
   const totals = usages.map(usage => {
@@ -72,17 +140,16 @@ export function aggregateProviderTokenUsage(values: readonly ProviderTokenUsage[
     }
     return undefined;
   });
-  const hasCompleteTotal = totals.every((total): total is number => total !== undefined);
-  const hasCounts = Object.keys(aggregate).length > 0 || hasCompleteTotal;
-  if (!hasCounts) return { reporting: "not-reported" };
+  const completeTotals = totals.filter((total): total is number => total !== undefined);
 
   const reporting = usages.every(usage => usage.reporting === "exact")
     ? "exact"
     : "partial-estimate";
   return ProviderTokenUsageSchema.parse({
     ...aggregate,
-    ...(hasCompleteTotal ? { totalTokens: totals.reduce((total, count) => total + count, 0) } : {}),
-    reporting
+    totalTokens: completeTotals.reduce((total, count) => total + count, 0),
+    reporting,
+    coverage
   });
 }
 

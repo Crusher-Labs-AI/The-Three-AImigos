@@ -36,6 +36,26 @@ export const DashboardEventSchema = z.discriminatedUnion("type", [
     ...roleEventShape
   }).strict(),
   z.object({
+    type: z.literal("provider-call-started"),
+    ...roleEventShape
+  }).strict(),
+  z.object({
+    type: z.literal("provider-call-completed"),
+    ...roleEventShape
+  }).strict(),
+  z.object({
+    type: z.literal("provider-call-failed"),
+    ...roleEventShape,
+    state: z.enum([
+      "failed",
+      "timed-out",
+      "malformed-response",
+      "canceled",
+      "unsupported-command-surface",
+      "permission-denied"
+    ])
+  }).strict(),
+  z.object({
     type: z.literal("role-completed"),
     ...roleEventShape,
     changedFileCount: CountSchema,
@@ -92,6 +112,7 @@ export const DashboardEventSchema = z.discriminatedUnion("type", [
 export const DashboardActivityCategorySchema = z.enum([
   "workflow",
   "role",
+  "provider",
   "handoff",
   "audit"
 ]);
@@ -99,6 +120,9 @@ export const DashboardActivityCategorySchema = z.enum([
 export const DashboardEventTypeSchema = z.enum([
   "workflow-started",
   "role-started",
+  "provider-call-started",
+  "provider-call-completed",
+  "provider-call-failed",
   "role-completed",
   "role-failed",
   "handoff-recorded",
@@ -146,8 +170,17 @@ export const DashboardSnapshotSchema = z.object({
   roles: z.array(DashboardRoleStateSchema).length(3),
   providerCalls: z.object({
     expected: CountSchema,
-    completed: CountSchema
-  }).strict(),
+    dispatched: CountSchema,
+    completed: CountSchema,
+    failed: CountSchema
+  }).strict().superRefine((calls, context) => {
+    if (calls.dispatched > calls.expected) {
+      context.addIssue({ code: "custom", path: ["dispatched"], message: "Dispatched calls cannot exceed expected calls" });
+    }
+    if (calls.completed + calls.failed > calls.dispatched) {
+      context.addIssue({ code: "custom", path: ["completed"], message: "Provider outcomes cannot exceed dispatched calls" });
+    }
+  }),
   auditRounds: z.object({
     current: z.number().int().min(0).max(2),
     maximum: z.number().int().min(0).max(2)

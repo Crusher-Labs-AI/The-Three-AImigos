@@ -541,7 +541,11 @@ describe("workflow run recording", () => {
         inputTokens: 10,
         outputTokens: 4,
         totalTokens: 14,
-        reporting: "exact"
+        reporting: "exact",
+        coverage: {
+          completeInvocations: 1,
+          totalInvocations: 1
+        }
       }
     });
     expect(await readdir(runsPath(root))).toEqual(["run-workflow-complete.summary.json"]);
@@ -558,6 +562,11 @@ describe("workflow run recording", () => {
       outputTokens: 5,
       totalTokens: 17,
       reporting: "exact",
+      coverage: {
+        completeInvocations: 2,
+        totalInvocations: 2,
+        rawCoverage: "password=coverage-secret"
+      },
       rawEnvelope: "password=usage-secret"
     };
 
@@ -569,9 +578,14 @@ describe("workflow run recording", () => {
       cachedInputTokens: 3,
       outputTokens: 5,
       totalTokens: 17,
-      reporting: "exact"
+      reporting: "exact",
+      coverage: {
+        completeInvocations: 2,
+        totalInvocations: 2
+      }
     });
     expect(JSON.stringify(stored)).not.toContain("usage-secret");
+    expect(JSON.stringify(stored)).not.toContain("coverage-secret");
     expect(JSON.stringify(stored)).not.toContain("rawEnvelope");
   });
 

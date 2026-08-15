@@ -26,6 +26,13 @@ const roleNames: Record<RoleId, string> = {
   visionary: "Visionary"
 };
 
+function containsPortableAbsolutePath(value: string): boolean {
+  return /[A-Za-z]:[\\/]/u.test(value)
+    || /\\\\[^\\\s]+[\\/]/u.test(value)
+    || /(?:^|[\s("'`,;=])\/\/[^/\s]+\//u.test(value)
+    || /(?:^|[\s("'`,;=])\/(?!\/)/u.test(value);
+}
+
 function safeDisplayText(value: string, maximum: number): string {
   const withoutLineBreaks = value.replace(/[\r\n\u2028\u2029]/gu, "");
   const withoutControls = Array.from(withoutLineBreaks, character => {
@@ -34,7 +41,9 @@ function safeDisplayText(value: string, maximum: number): string {
       ? ""
       : character;
   }).join("").replace(/\p{Cf}/gu, "");
-  const redacted = redactSensitiveText(withoutControls).replace(/\s+/gu, " ").trim();
+  const redacted = containsPortableAbsolutePath(withoutControls)
+    ? "[PATH]"
+    : redactSensitiveText(withoutControls).replace(/\s+/gu, " ").trim();
   return (redacted || "Unavailable").slice(0, maximum);
 }
 
@@ -49,6 +58,36 @@ function activityFor(event: DashboardEvent, sequence: number, at: string): Dashb
         type: event.type,
         category: "role",
         text: `${roleNames[event.role]} started ${event.phase}`,
+        role: event.role,
+        phase: event.phase
+      };
+    case "provider-call-started":
+      return {
+        sequence,
+        at,
+        type: event.type,
+        category: "provider",
+        text: `${roleNames[event.role]} provider call dispatched`,
+        role: event.role,
+        phase: event.phase
+      };
+    case "provider-call-completed":
+      return {
+        sequence,
+        at,
+        type: event.type,
+        category: "provider",
+        text: `${roleNames[event.role]} provider call completed`,
+        role: event.role,
+        phase: event.phase
+      };
+    case "provider-call-failed":
+      return {
+        sequence,
+        at,
+        type: event.type,
+        category: "provider",
+        text: `${roleNames[event.role]} provider call failed`,
         role: event.role,
         phase: event.phase
       };
@@ -122,7 +161,7 @@ function initialSnapshot(request: WorkflowRequest, at: string): DashboardSnapsho
     startedAt: at,
     updatedAt: at,
     roles,
-    providerCalls: { expected: 0, completed: 0 },
+    providerCalls: { expected: 0, dispatched: 0, completed: 0, failed: 0 },
     auditRounds: { current: 0, maximum: request.config.maxAuditRounds },
     auditorVerdict: null,
     changedFileCount: 0,
@@ -190,6 +229,24 @@ function applyEvent(
         }))
       };
       break;
+    case "provider-call-started":
+      next = {
+        ...next,
+        providerCalls: { ...next.providerCalls, dispatched: next.providerCalls.dispatched + 1 }
+      };
+      break;
+    case "provider-call-completed":
+      next = {
+        ...next,
+        providerCalls: { ...next.providerCalls, completed: next.providerCalls.completed + 1 }
+      };
+      break;
+    case "provider-call-failed":
+      next = {
+        ...next,
+        providerCalls: { ...next.providerCalls, failed: next.providerCalls.failed + 1 }
+      };
+      break;
     case "role-completed": {
       const usage = event.usage ?? { reporting: "not-reported" as const };
       next = {
@@ -203,7 +260,6 @@ function applyEvent(
           completedCalls: role.completedCalls + 1,
           usage: combineUsage(role.usage, usage)
         })),
-        providerCalls: { ...next.providerCalls, completed: next.providerCalls.completed + 1 },
         changedFileCount: event.changedFileCount,
         usage: combineUsage(next.usage, usage)
       };
@@ -218,8 +274,7 @@ function applyEvent(
           model: safeDisplayText(event.model, 512),
           phase: event.phase,
           status: "failed"
-        })),
-        providerCalls: { ...next.providerCalls, completed: next.providerCalls.completed + 1 }
+        }))
       };
       break;
     case "handoff-recorded":

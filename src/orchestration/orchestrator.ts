@@ -93,6 +93,10 @@ interface WorkflowDependencies {
   onEvent?: (event: DashboardEvent) => void | Promise<void>;
 }
 
+type DashboardEventEmitter = (event: DashboardEvent) => Promise<void>;
+
+const dashboardObserverTimeoutMs = 50;
+
 interface InvocationSuccess {
   ok: true;
   response: RoleResponse;
@@ -256,17 +260,43 @@ function summaryFor(
   });
 }
 
+function createDashboardEventEmitter(
+  observer: WorkflowDependencies["onEvent"]
+): DashboardEventEmitter | undefined {
+  if (observer === undefined) return undefined;
+  let disabled = false;
+  let tail = Promise.resolve();
+
+  return event => {
+    const operation = tail.then(async () => {
+      if (disabled) return;
+      try {
+        const observed = Promise.resolve().then(() => observer(
+          deepFreeze(DashboardEventSchema.parse(event))
+        ));
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const completed = await Promise.race([
+          observed.then(() => true, () => false),
+          new Promise<false>(resolveTimeout => {
+            timer = setTimeout(() => { resolveTimeout(false); }, dashboardObserverTimeoutMs);
+          })
+        ]);
+        if (timer !== undefined) clearTimeout(timer);
+        if (!completed) disabled = true;
+      } catch {
+        disabled = true;
+      }
+    });
+    tail = operation;
+    return operation;
+  };
+}
+
 async function emitDashboardEvent(
-  observer: WorkflowDependencies["onEvent"],
+  observer: DashboardEventEmitter | undefined,
   event: DashboardEvent
 ): Promise<void> {
-  if (observer === undefined) return;
-  try {
-    const result = observer(deepFreeze(DashboardEventSchema.parse(event)));
-    if (result !== undefined) await result;
-  } catch {
-    // Dashboard observation is best-effort; workflow execution remains authoritative.
-  }
+  if (observer !== undefined) await observer(event);
 }
 
 function allowedOperations(role: RoleId, phase: RoleRequest["phase"], request: WorkflowRequest): RoleRequest["allowedOperations"] {
@@ -353,18 +383,20 @@ function expectedProviderCall(
   });
 }
 
-function expectedProviderCalls(request: WorkflowRequest, plan: ReturnType<typeof createWorkflowPlan>): ExpectedProviderCall[] {
-  if (plan.profile === "focused") {
-    const phase = plan.selectedRole === "architect"
+function expectedProviderCalls(request: WorkflowRequest): ExpectedProviderCall[] {
+  if (request.config.profile === "focused") {
+    const selectedRole = request.focusedRole;
+    if (selectedRole === undefined) return [];
+    const phase = selectedRole === "architect"
       ? "execution"
-      : plan.selectedRole === "auditor" ? "review" : "analysis";
-    return [expectedProviderCall(request, plan.selectedRole, phase, phase !== "execution", false)];
+      : selectedRole === "auditor" ? "review" : "analysis";
+    return [expectedProviderCall(request, selectedRole, phase, phase !== "execution", false)];
   }
 
-  if (plan.profile === "standard") {
+  if (request.config.profile === "standard") {
     const calls: ExpectedProviderCall[] = [expectedProviderCall(request, "architect", "execution", false, false)];
-    if (plan.includeVisionary) calls.push(expectedProviderCall(request, "visionary", "analysis", true, true));
-    if (!plan.requiresAudit) return calls;
+    if (request.capabilityNeeds.length > 0) calls.push(expectedProviderCall(request, "visionary", "analysis", true, true));
+    if (!request.materialDeliverable) return calls;
     calls.push(expectedProviderCall(request, "auditor", "review", true, true));
     for (let round = 0; round < request.config.maxAuditRounds; round += 1) {
       calls.push(expectedProviderCall(request, "architect", "correction", false, true));
@@ -390,9 +422,19 @@ function expectedProviderCalls(request: WorkflowRequest, plan: ReturnType<typeof
 async function executeWorkflow(
   request: WorkflowRequest,
   dependencies: WorkflowDependencies,
-  observer: WorkflowDependencies["onEvent"],
+  observer: DashboardEventEmitter | undefined,
   usages: ProviderTokenUsage[]
 ): Promise<WorkflowResult> {
+  const expectedCalls = expectedProviderCalls(request);
+  if (observer !== undefined) {
+    await emitDashboardEvent(observer, {
+      type: "workflow-started",
+      runId: request.runId,
+      expectedProviderCalls: expectedCalls.length,
+      maxAuditRounds: request.config.maxAuditRounds
+    });
+  }
+
   let plan: ReturnType<typeof createWorkflowPlan>;
   let roleContexts: Record<RoleId, RoleContext>;
   let permittedPaths: string[];
@@ -447,16 +489,6 @@ async function executeWorkflow(
     uniqueRecovery(outcome.recovery, ["stop"])
   );
 
-  const expectedCalls = expectedProviderCalls(request, plan);
-  if (observer !== undefined) {
-    await emitDashboardEvent(observer, {
-      type: "workflow-started",
-      runId: request.runId,
-      expectedProviderCalls: expectedCalls.length,
-      maxAuditRounds: request.config.maxAuditRounds
-    });
-  }
-
   try {
     const disclosure = dependencies.disclose(deepFreeze({
       type: "whole-repository",
@@ -495,6 +527,7 @@ async function executeWorkflow(
     const projectRoot = permittedPaths[0];
     if (projectRoot === undefined) return { ok: false, state: "permission-denied", recovery: ["stop"] };
     const assignment = request.config.roles[role];
+    let providerCallDispatched = false;
     if (observer !== undefined) {
       await emitDashboardEvent(observer, {
         type: "role-started",
@@ -510,6 +543,17 @@ async function executeWorkflow(
       recovery: RecoveryState[]
     ): Promise<InvocationFailure> => {
       if (observer !== undefined) {
+        if (providerCallDispatched) {
+          await emitDashboardEvent(observer, {
+            type: "provider-call-failed",
+            runId: request.runId,
+            role,
+            provider: assignment.provider,
+            model: assignment.model,
+            phase,
+            state
+          });
+        }
         await emitDashboardEvent(observer, {
           type: "role-failed",
           runId: request.runId,
@@ -567,6 +611,17 @@ async function executeWorkflow(
       readOnly,
       ...(dependencies.cancelSignal === undefined ? {} : { cancelSignal: dependencies.cancelSignal })
     });
+    providerCallDispatched = true;
+    if (observer !== undefined) {
+      await emitDashboardEvent(observer, {
+        type: "provider-call-started",
+        runId: request.runId,
+        role,
+        provider: assignment.provider,
+        model: assignment.model,
+        phase
+      });
+    }
 
     let rawResult: unknown;
     try {
@@ -621,6 +676,14 @@ async function executeWorkflow(
     for (const file of response.files) observedFiles.add(file);
     usages.push(invocationResult.usage ?? { reporting: "not-reported" });
     if (observer !== undefined) {
+      await emitDashboardEvent(observer, {
+        type: "provider-call-completed",
+        runId: request.runId,
+        role,
+        provider: assignment.provider,
+        model: assignment.model,
+        phase
+      });
       await emitDashboardEvent(observer, {
         type: "role-completed",
         runId: request.runId,
@@ -759,7 +822,7 @@ export async function runWorkflow(
   const request = deepFreeze(parsed.data);
   const now = dependencies.now ?? (() => new Date());
   const recordRunSummary = dependencies.recordRunSummary ?? defaultRecordRunSummary;
-  const observer = dependencies.onEvent;
+  const observer = createDashboardEventEmitter(dependencies.onEvent);
   const usages: ProviderTokenUsage[] = [];
   const startedAt = safeTimestamp(now);
   const result = await executeWorkflow(request, dependencies, observer, usages);

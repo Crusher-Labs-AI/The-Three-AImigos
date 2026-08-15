@@ -8,6 +8,7 @@ import {
   realpath,
   rm,
   symlink,
+  utimes,
   writeFile
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -91,20 +92,56 @@ function snapshot() {
 
 function trackedFileSystem(): {
   fileSystem: DashboardFileSystem;
-  counts: { opens: number; reads: number };
+  counts: {
+    entries: number;
+    stats: number;
+    activeStats: number;
+    maximumConcurrentStats: number;
+    opens: number;
+    reads: number;
+  };
 } {
-  const counts = { opens: 0, reads: 0 };
+  const counts = {
+    entries: 0,
+    stats: 0,
+    activeStats: 0,
+    maximumConcurrentStats: 0,
+    opens: 0,
+    reads: 0
+  };
+  const trackStat = async <T>(operation: () => Promise<T>): Promise<T> => {
+    counts.stats += 1;
+    counts.activeStats += 1;
+    counts.maximumConcurrentStats = Math.max(counts.maximumConcurrentStats, counts.activeStats);
+    await Promise.resolve();
+    try {
+      return await operation();
+    } finally {
+      counts.activeStats -= 1;
+    }
+  };
   return {
     counts,
     fileSystem: {
-      lstat,
+      lstat: path => trackStat(() => lstat(path)),
       realpath,
-      openDirectory: path => opendir(path),
+      async openDirectory(path) {
+        const directory = await opendir(path);
+        return {
+          async *[Symbol.asyncIterator]() {
+            for await (const entry of directory) {
+              counts.entries += 1;
+              yield entry;
+            }
+          },
+          close: () => directory.close()
+        };
+      },
       async openFile(path, flags) {
         counts.opens += 1;
         const handle = await open(path, flags);
         return {
-          stat: () => handle.stat(),
+          stat: () => trackStat(() => handle.stat()),
           async readBuffer() {
             counts.reads += 1;
             return handle.readFile();
@@ -257,7 +294,8 @@ describe("dashboard data service", () => {
     });
 
     await expect(service.readSnapshot()).rejects.toThrow(/size limit/iu);
-    expect(tracked.counts).toEqual({ opens: 1, reads: 0 });
+    expect(tracked.counts.opens).toBe(1);
+    expect(tracked.counts.reads).toBe(0);
   });
 
   it("opens and reads at most 100 safe history candidates", async () => {
@@ -288,7 +326,64 @@ describe("dashboard data service", () => {
 
     expect(response.runs).toHaveLength(100);
     expect(response.runs.some(run => run.runId === "linked")).toBe(false);
-    expect(tracked.counts).toEqual({ opens: 100, reads: 100 });
+    expect(tracked.counts.opens).toBe(100);
+    expect(tracked.counts.reads).toBe(100);
+  });
+
+  it("continues past 100 malformed newer summaries to return an older valid summary", async () => {
+    const root = await temporaryRoot();
+    await mkdir(runsPath(root), { recursive: true });
+    const validPath = join(runsPath(root), "valid.summary.json");
+    await writeFile(validPath, JSON.stringify(summary("valid", "2026-08-15T12:00:00.000Z")), "utf8");
+    await utimes(validPath, new Date(1_000), new Date(1_000));
+    for (let index = 0; index < 100; index += 1) {
+      const malformedPath = join(runsPath(root), `malformed-${String(index).padStart(3, "0")}.summary.json`);
+      await writeFile(malformedPath, "{\"not\":\"a run summary\"}", "utf8");
+      await utimes(malformedPath, new Date(10_000 + index), new Date(10_000 + index));
+    }
+    const tracked = trackedFileSystem();
+    const service = createDashboardDataService({
+      root,
+      registry: createProviderRegistry([]),
+      context: { cwd: root, runProcess: vi.fn() },
+      fileSystem: tracked.fileSystem
+    });
+
+    const response = await service.readHistory();
+
+    expect(response.runs.map(run => run.runId)).toEqual(["valid"]);
+    expect(tracked.counts.entries).toBe(101);
+    expect(tracked.counts.opens).toBe(101);
+    expect(tracked.counts.reads).toBe(101);
+    expect(tracked.counts.maximumConcurrentStats).toBe(1);
+  });
+
+  it("hard-bounds history enumeration, metadata, opens, and reads", async () => {
+    const root = await temporaryRoot();
+    await mkdir(runsPath(root), { recursive: true });
+    for (let index = 0; index < 1_001; index += 1) {
+      await writeFile(
+        join(runsPath(root), `malformed-${String(index).padStart(4, "0")}.summary.json`),
+        "{\"not\":\"a run summary\"}",
+        "utf8"
+      );
+    }
+    const tracked = trackedFileSystem();
+    const service = createDashboardDataService({
+      root,
+      registry: createProviderRegistry([]),
+      context: { cwd: root, runProcess: vi.fn() },
+      fileSystem: tracked.fileSystem
+    });
+
+    const response = await service.readHistory();
+
+    expect(response.runs).toEqual([]);
+    expect(tracked.counts.entries).toBeLessThanOrEqual(1_000);
+    expect(tracked.counts.stats).toBeLessThanOrEqual(1_404);
+    expect(tracked.counts.opens).toBeLessThanOrEqual(200);
+    expect(tracked.counts.reads).toBeLessThanOrEqual(200);
+    expect(tracked.counts.maximumConcurrentStats).toBe(1);
   });
 
   it("uses non-billable detection only and maps provider health to dashboard states", async () => {

@@ -47,6 +47,10 @@ function contained(root: string, target: string): boolean {
   return pathFromRoot === "" || (!isAbsolute(pathFromRoot) && pathFromRoot !== ".." && !pathFromRoot.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`));
 }
 
+function samePath(left: string, right: string): boolean {
+  return relative(resolve(left), resolve(right)) === "";
+}
+
 function sameFile(left: Stats, right: Stats): boolean {
   return left.dev === right.dev
     && left.ino === right.ino
@@ -64,11 +68,25 @@ function readFlags(): number {
 
 export function createContainedFileAccess(root: string, fileSystem: DashboardFileSystem = defaultFileSystem) {
   const lexicalRoot = resolve(root);
-  const canonicalRoot = fileSystem.realpath(lexicalRoot).then(async resolvedRoot => {
-    const rootStats = await fileSystem.lstat(resolvedRoot);
-    if (!rootStats.isDirectory()) throw accessError("root is not a directory");
+  let canonicalRootPromise: Promise<string> | undefined;
+
+  async function validateRoot(): Promise<string> {
+    const before = await fileSystem.lstat(lexicalRoot);
+    if (before.isSymbolicLink()) throw accessError("linked or reparse-point roots are not allowed");
+    if (!before.isDirectory()) throw accessError("root is not a directory");
+    const resolvedRoot = await fileSystem.realpath(lexicalRoot);
+    if (!samePath(lexicalRoot, resolvedRoot)) throw accessError("root resolves through a link or reparse point");
+    const after = await fileSystem.lstat(lexicalRoot);
+    if (after.isSymbolicLink() || !after.isDirectory() || !sameFile(before, after)) {
+      throw accessError("root changed while it was validated");
+    }
     return resolvedRoot;
-  });
+  }
+
+  function canonicalRoot(): Promise<string> {
+    canonicalRootPromise ??= validateRoot();
+    return canonicalRootPromise;
+  }
 
   function lexicalCandidate(path: string): string {
     const candidate = resolve(path);
@@ -77,7 +95,7 @@ export function createContainedFileAccess(root: string, fileSystem: DashboardFil
   }
 
   async function canonicalCandidate(path: string): Promise<string> {
-    const resolvedRoot = await canonicalRoot;
+    const resolvedRoot = await canonicalRoot();
     const resolvedTarget = await fileSystem.realpath(path);
     if (!contained(resolvedRoot, resolvedTarget)) throw accessError("target is outside the configured root");
     return resolvedTarget;
@@ -122,6 +140,9 @@ export function createContainedFileAccess(root: string, fileSystem: DashboardFil
   }
 
   return {
+    async ready(): Promise<void> {
+      await canonicalRoot();
+    },
     readBuffer(path: string, maximumBytes: number): Promise<Buffer> {
       return readFile(path, maximumBytes, handle => handle.readBuffer(), contents => contents.byteLength);
     },

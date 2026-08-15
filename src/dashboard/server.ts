@@ -197,6 +197,8 @@ export async function startDashboardServer(options: StartDashboardServerOptions)
     ...(options.context === undefined ? {} : { context: options.context }),
     ...(options.fileSystem === undefined ? {} : { fileSystem: options.fileSystem })
   });
+  await assetAccess.ready();
+  await service.ready();
   const server = createServer((request, response) => {
     void (async () => {
       let requestUrl: URL;

@@ -29,7 +29,12 @@ import { sanitizeDashboardDisplayText } from "./snapshot-store.js";
 export type { DashboardFileSystem } from "./file-access.js";
 
 const MAX_JSON_BYTES = 1_048_576;
-const MAX_HISTORY_ROWS = 100;
+export const DASHBOARD_HISTORY_LIMITS = Object.freeze({
+  entriesExamined: 1_000,
+  candidates: 200,
+  rows: 100
+});
+const MAX_HISTORY_ROWS = DASHBOARD_HISTORY_LIMITS.rows;
 
 const DashboardHistoryRoleSchema = z.object({
   role: RoleIdSchema,
@@ -92,6 +97,7 @@ export const DashboardConfigResponseSchema = z.object({
 }).strict();
 
 export interface DashboardDataService {
+  ready(): Promise<void>;
   readSnapshot(): Promise<z.infer<typeof DashboardSnapshotResponseSchema>>;
   readHistory(): Promise<z.infer<typeof DashboardHistoryResponseSchema>>;
   readProviders(): Promise<z.infer<typeof DashboardProvidersResponseSchema>>;
@@ -136,7 +142,7 @@ function newestFirst(left: ContainedFileMetadata, right: ContainedFileMetadata):
 function retainNewest(candidates: ContainedFileMetadata[], candidate: ContainedFileMetadata): void {
   candidates.push(candidate);
   candidates.sort(newestFirst);
-  if (candidates.length > MAX_HISTORY_ROWS) candidates.pop();
+  if (candidates.length > DASHBOARD_HISTORY_LIMITS.candidates) candidates.pop();
 }
 
 async function readBoundedJson(access: ContainedFileAccess, path: string): Promise<unknown> {
@@ -164,7 +170,11 @@ async function readHistory(root: string, access: ContainedFileAccess): Promise<z
 
   const candidates: ContainedFileMetadata[] = [];
   try {
-    for await (const entry of directory) {
+    const entries = directory[Symbol.asyncIterator]();
+    for (let examined = 0; examined < DASHBOARD_HISTORY_LIMITS.entriesExamined; examined += 1) {
+      const next = await entries.next();
+      if (next.done === true) break;
+      const entry = next.value;
       if (!entry.name.endsWith(".summary.json")) continue;
       try {
         retainNewest(candidates, await access.inspectFile(join(runsPath(root), entry.name), MAX_JSON_BYTES));
@@ -178,6 +188,7 @@ async function readHistory(root: string, access: ContainedFileAccess): Promise<z
 
   const summaries = [];
   for (const candidate of candidates) {
+    if (summaries.length >= MAX_HISTORY_ROWS) break;
     try {
       const summary = RunSummaryRecordSchema.parse(await readBoundedJson(access, candidate.path));
       summaries.push(DashboardRunHistorySchema.parse({
@@ -240,6 +251,7 @@ export function createDashboardDataService(options: DashboardDataServiceOptions)
   const context = options.context ?? { cwd: options.root, runProcess };
   const access = createContainedFileAccess(options.root, options.fileSystem);
   return {
+    ready: () => access.ready(),
     readSnapshot: () => readSnapshot(options.root, access),
     readHistory: () => readHistory(options.root, access),
     readProviders: () => readProviders(registry, context),

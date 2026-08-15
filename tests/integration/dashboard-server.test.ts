@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,6 +37,7 @@ async function fixtureRoot(): Promise<{ root: string; assetRoot: string }> {
 
 function dataService(): DashboardDataService {
   return {
+    ready: () => Promise.resolve(),
     readSnapshot: () => Promise.resolve({ schemaVersion: 1, snapshot: null }),
     readHistory: () => Promise.resolve({ schemaVersion: 1, runs: [] }),
     readProviders: () => Promise.resolve({ schemaVersion: 1, providers: [] }),
@@ -80,6 +83,46 @@ async function startFixtureServer(options: Partial<Parameters<typeof startDashbo
   });
   servers.push(server);
   return server;
+}
+
+async function availablePort(): Promise<number> {
+  const server = createHttpServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address() as AddressInfo;
+  await new Promise<void>((resolve, reject) => server.close(error => {
+    if (error === undefined) resolve();
+    else reject(error);
+  }));
+  return address.port;
+}
+
+async function expectPortAvailable(port: number): Promise<void> {
+  const server = createHttpServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  await new Promise<void>((resolve, reject) => server.close(error => {
+    if (error === undefined) resolve();
+    else reject(error);
+  }));
+}
+
+async function rejectedStart(options: Parameters<typeof startDashboardServer>[0]): Promise<unknown> {
+  let started: DashboardServer | undefined;
+  let failure: unknown;
+  try {
+    started = await startDashboardServer(options);
+  } catch (error) {
+    failure = error;
+  } finally {
+    await started?.close();
+  }
+  expect(started).toBeUndefined();
+  return failure;
 }
 
 describe("secured local dashboard server", () => {
@@ -187,6 +230,88 @@ describe("secured local dashboard server", () => {
 
     expect(response.status).toBe(500);
     expect(body).not.toContain("exposedOutsideAsset");
+  });
+
+  it("rejects an asset root that is itself a symlink or junction before listening or opening a browser", async () => {
+    const fixture = await fixtureRoot();
+    const aliasParent = await mkdtemp(join(tmpdir(), "three-aimigos-dashboard-asset-alias-"));
+    roots.push(aliasParent);
+    const linkedAssetRoot = join(aliasParent, "dashboard");
+    await symlink(fixture.assetRoot, linkedAssetRoot, process.platform === "win32" ? "junction" : "dir");
+    const port = await availablePort();
+    const opened = vi.fn(() => Promise.resolve());
+
+    const failure = await rejectedStart({
+      root: fixture.root,
+      assetRoot: linkedAssetRoot,
+      dataService: dataService(),
+      port,
+      openBrowser: true,
+      openUrl: opened
+    });
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(String(failure)).toMatch(/root|link|reparse/iu);
+    expect(opened).not.toHaveBeenCalled();
+    await expectPortAvailable(port);
+  });
+
+  it("rejects a linked project root before listening", async () => {
+    const fixture = await fixtureRoot();
+    const aliasParent = await mkdtemp(join(tmpdir(), "three-aimigos-dashboard-project-alias-"));
+    roots.push(aliasParent);
+    const linkedProjectRoot = join(aliasParent, "project");
+    await symlink(fixture.root, linkedProjectRoot, process.platform === "win32" ? "junction" : "dir");
+    const port = await availablePort();
+
+    const failure = await rejectedStart({
+      root: linkedProjectRoot,
+      assetRoot: fixture.assetRoot,
+      port,
+      openBrowser: false
+    });
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(String(failure)).toMatch(/root|link|reparse/iu);
+    await expectPortAvailable(port);
+  });
+
+  it("rejects a missing asset root cleanly without listening or launching the browser", async () => {
+    const fixture = await fixtureRoot();
+    const port = await availablePort();
+    const opened = vi.fn(() => Promise.resolve());
+
+    const failure = await rejectedStart({
+      root: fixture.root,
+      assetRoot: join(fixture.root, "missing-dashboard-assets"),
+      dataService: dataService(),
+      port,
+      openBrowser: true,
+      openUrl: opened
+    });
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(String(failure)).toMatch(/root|missing|ENOENT/iu);
+    expect(opened).not.toHaveBeenCalled();
+    await expectPortAvailable(port);
+  });
+
+  it("serves empty optional snapshot and history state from a real project root", async () => {
+    const fixture = await fixtureRoot();
+    const server = await startDashboardServer({
+      root: fixture.root,
+      assetRoot: fixture.assetRoot,
+      openBrowser: false
+    });
+    servers.push(server);
+
+    const snapshotResponse = await fetch(authorizedUrl(server, "/api/snapshot"));
+    const historyResponse = await fetch(authorizedUrl(server, "/api/history"));
+
+    expect(snapshotResponse.status).toBe(200);
+    expect(await snapshotResponse.json()).toEqual({ schemaVersion: 1, snapshot: null });
+    expect(historyResponse.status).toBe(200);
+    expect(await historyResponse.json()).toEqual({ schemaVersion: 1, runs: [] });
   });
 
   it("fails an explicit port collision and closes idempotently", async () => {

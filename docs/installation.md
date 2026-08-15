@@ -20,9 +20,10 @@ Each provider must be installed, available on `PATH`, and authenticated in the s
 
 ## Run the prerequisite check
 
-After cloning the repository, run this diagnostic before linking the CLI:
+After cloning the repository, change to the Three AImigos source checkout and run this diagnostic before linking the CLI. Do not run these source-build commands from the target project.
 
 ```powershell
+Set-Location "C:\path\to\The-Three-AImigos"
 npm ci
 npm run prerequisites
 ```
@@ -133,9 +134,10 @@ This does not work until the package is published.
 
 ### Work from this repository now
 
-Authorized collaborators can use an existing checkout:
+Authorized collaborators can use an existing checkout. Run this block from the Three AImigos source checkout, not from the target project:
 
 ```powershell
+Set-Location "C:\path\to\The-Three-AImigos"
 npm ci
 npm run build
 npm link
@@ -280,9 +282,10 @@ Use `three-aimigos doctor --json` for automation. Exit code `0` is healthy, `1` 
 
 ## Updates
 
-For a repository checkout, pull through your normal reviewed Git workflow, then run:
+For a repository checkout, pull through your normal reviewed Git workflow, change to the Three AImigos source checkout, then run:
 
 ```powershell
+Set-Location "C:\path\to\The-Three-AImigos"
 npm ci
 npm run build
 three-aimigos install --host all

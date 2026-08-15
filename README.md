@@ -22,9 +22,10 @@ After the prerelease is published, the canonical npm route will be:
 npm install -g the-three-aimigos@next
 ```
 
-To work from this repository today, use an authorized checkout:
+To work from this repository today, open a terminal in an authorized Three AImigos source checkout. Do not run these commands from the project where you intend to use the skill.
 
 ```powershell
+Set-Location "C:\path\to\The-Three-AImigos"
 npm ci
 npm run build
 npm link
@@ -41,16 +42,23 @@ Host-native plugin and extension routes are separate distribution mechanisms. Th
 - **Grok Build** is optional. Its CLI can be installed for future xAI use, but it does not replace one of the three core providers in the current release.
 - Provider CLI access and model probes can consume a subscription, credits, or API charges.
 
-Install and authenticate the provider CLIs using the [step-by-step installation guide](docs/installation.md#install-the-provider-clis), then run these commands from the repository and project you intend to use:
+Install and authenticate the provider CLIs using the [step-by-step installation guide](docs/installation.md#install-the-provider-clis). Build and link the CLI from the Three AImigos source checkout:
 
 ```powershell
+Set-Location "C:\path\to\The-Three-AImigos"
 npm ci
 npm run build
 npm link
 three-aimigos prerequisites
 three-aimigos install --host all
-three-aimigos doctor
+```
+
+Then change to the project where you want to use Three AImigos:
+
+```powershell
+Set-Location "C:\path\to\your-project"
 three-aimigos init
+three-aimigos doctor
 three-aimigos status
 three-aimigos start "Review the current change and implement the accepted fixes" --whole-repository --material --acceptance "Tests pass"
 ```

@@ -17,9 +17,10 @@ Both commands sanitize their output. Do not attach run records or provider outpu
 
 ## `three-aimigos` is not found
 
-The npm prerelease is not yet published and the source repository is private. Authorized repository collaborators should run the repository workflow:
+The npm prerelease is not yet published and the source repository is private. Authorized repository collaborators should run the repository workflow from the Three AImigos source checkout, not from the target project:
 
 ```powershell
+Set-Location "C:\path\to\The-Three-AImigos"
 npm ci
 npm run build
 npm link

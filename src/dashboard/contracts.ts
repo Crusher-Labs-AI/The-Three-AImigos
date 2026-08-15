@@ -71,7 +71,8 @@ export const DashboardEventSchema = z.discriminatedUnion("type", [
       "canceled",
       "unsupported-command-surface",
       "permission-denied"
-    ])
+    ]),
+    usage: ProviderTokenUsageSchema.optional()
   }).strict(),
   z.object({
     type: z.literal("handoff-recorded"),

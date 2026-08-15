@@ -23,7 +23,7 @@ import type {
   WorkflowRequest,
   WorkflowResult
 } from "../../src/orchestration/contracts.js";
-import { runWorkflow } from "../../src/orchestration/orchestrator.js";
+import { createDashboardEventEmitter, runWorkflow } from "../../src/orchestration/orchestrator.js";
 import { createProviderRegistry, type ProviderRegistry } from "../../src/providers/registry.js";
 import type {
   ProviderAdapter,
@@ -36,6 +36,22 @@ const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
+
+async function waitForTerminalDashboard(root: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    try {
+      const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+        await readFile(dashboardCurrentPath(root), "utf8")
+      ) as unknown);
+      if (snapshot.state !== "running") return;
+    } catch {
+      // The first atomic snapshot may not have been published yet.
+    }
+    await new Promise(resolveDelay => { setTimeout(resolveDelay, 10); });
+  }
+  throw new Error("Dashboard did not publish a terminal snapshot");
+}
 
 function config(profile: ProjectConfig["profile"] = "standard", overrides: Partial<ProjectConfig> = {}): ProjectConfig {
   return ProjectConfigSchema.parse({
@@ -257,6 +273,7 @@ describe("workflow orchestration", () => {
   it("accounts for every dispatched provider call when a later call times out", async () => {
     const invocations: ProviderInvocation[] = [];
     const summaries: unknown[] = [];
+    const events: DashboardEvent[] = [];
     const registry = registryFor((provider, invocation) => {
       invocations.push(invocation);
       if (invocation.role === "architect") {
@@ -286,7 +303,8 @@ describe("workflow orchestration", () => {
       recordRunSummary: (_root, summary) => {
         summaries.push(summary);
         return Promise.resolve();
-      }
+      },
+      onEvent: event => { events.push(event); }
     });
 
     expect(result.state).toBe("timed-out");
@@ -300,6 +318,12 @@ describe("workflow orchestration", () => {
           totalInvocations: 2
         }
       }
+    });
+    expect(events.find(event => event.type === "role-failed")).toMatchObject({
+      type: "role-failed",
+      role: "auditor",
+      state: "timed-out",
+      usage: { reporting: "not-reported" }
     });
   });
 
@@ -434,9 +458,11 @@ describe("workflow orchestration", () => {
     expect(observerCalls).toBeGreaterThan(0);
   });
 
-  it("delivers later and terminal events when an observer takes longer than 50 ms", async () => {
+  it("delivers every event in order when a healthy observer takes 300 ms", async () => {
     const events: DashboardEvent["type"][] = [];
     const registry = registryFor((provider, invocation) => Promise.resolve(completed(provider, invocation)));
+    let terminalReceived!: () => void;
+    const terminal = new Promise<void>(resolve => { terminalReceived = resolve; });
 
     const result = await runWorkflow(request(config("focused"), {
       focusedRole: "architect"
@@ -444,11 +470,12 @@ describe("workflow orchestration", () => {
       registry,
       disclose: vi.fn(),
       onEvent: async event => {
-        await new Promise(resolveDelay => { setTimeout(resolveDelay, 75); });
+        await new Promise(resolveDelay => { setTimeout(resolveDelay, 300); });
         events.push(event.type);
+        if (event.type === "workflow-completed" || event.type === "workflow-failed") terminalReceived();
       }
     });
-    await new Promise(resolveDelay => { setTimeout(resolveDelay, 100); });
+    await terminal;
 
     expect(result.state).toBe("completed");
     expect(events).toEqual([
@@ -494,7 +521,57 @@ describe("workflow orchestration", () => {
       }
     });
     expect(providerCalls).toBe(1);
-    expect(observerCalls).toBeLessThanOrEqual(4);
+    expect(observerCalls).toBe(1);
+  });
+
+  it("bounds queued activity while preserving the newest events and terminal result", async () => {
+    const received: DashboardEvent[] = [];
+    let releaseFirst!: () => void;
+    const firstBlocked = new Promise<void>(resolve => { releaseFirst = resolve; });
+    let terminalReceived!: () => void;
+    const terminal = new Promise<void>(resolve => { terminalReceived = resolve; });
+    let first = true;
+    const emit = createDashboardEventEmitter(async event => {
+      received.push(event);
+      if (first) {
+        first = false;
+        await firstBlocked;
+      }
+      if (event.type === "workflow-completed") terminalReceived();
+    });
+    expect(emit).toBeTypeOf("function");
+    if (emit === undefined) return;
+
+    await emit({
+      type: "workflow-started",
+      runId: "blocked",
+      expectedProviderCalls: 0,
+      maxAuditRounds: 0
+    });
+    for (let index = 0; index < 105; index += 1) {
+      await emit({
+        type: "handoff-recorded",
+        runId: `queued-${index.toString()}`,
+        source: "auditor"
+      });
+    }
+    await emit({
+      type: "workflow-completed",
+      runId: "terminal",
+      state: "completed",
+      auditRounds: 0,
+      changedFileCount: 0,
+      fallbackCount: 0,
+      recovery: []
+    });
+
+    expect(received.map(event => event.runId)).toEqual(["blocked"]);
+    releaseFirst();
+    await terminal;
+
+    expect(received).toHaveLength(101);
+    expect(received[1]?.runId).toBe("queued-6");
+    expect(received.at(-1)?.runId).toBe("terminal");
   });
 
   it("keeps Focused bounded to the selected role", async () => {
@@ -942,6 +1019,8 @@ describe("workflow orchestration", () => {
     const workflowRequest = request(config("focused"), { focusedRole: "architect" });
     const observe = createDashboardObserver(workflowRequest.projectRoot, workflowRequest);
     const events: DashboardEvent[] = [];
+    let terminalReceived!: () => void;
+    const terminal = new Promise<void>(resolve => { terminalReceived = resolve; });
 
     const result = await runWorkflow(workflowRequest, {
       registry: { get: vi.fn(() => undefined as never) },
@@ -949,8 +1028,10 @@ describe("workflow orchestration", () => {
       onEvent: async event => {
         events.push(event);
         await observe(event);
+        if (event.type === "workflow-completed" || event.type === "workflow-failed") terminalReceived();
       }
     });
+    await terminal;
 
     expect(result).toMatchObject({ state: "failed", providerCalls: [] });
     expect(events.map(event => event.type)).toEqual([
@@ -1137,6 +1218,7 @@ describe("start command", () => {
       "multimodal",
       "--whole-repository"
     ], { services, writeOut: value => output.push(value) })).toBe(0);
+    await waitForTerminalDashboard(root);
 
     expect(invocations).toHaveLength(1);
     expect(invocations[0]).toMatchObject({
@@ -1171,6 +1253,7 @@ describe("start command", () => {
       "--whole-repository",
       "--material"
     ], { services, writeOut: value => output.push(value) })).toBe(0);
+    await waitForTerminalDashboard(root);
 
     expect(invocations).toHaveLength(2);
     expect(invocations).toMatchObject([

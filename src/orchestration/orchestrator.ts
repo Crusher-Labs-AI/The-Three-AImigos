@@ -95,8 +95,7 @@ interface WorkflowDependencies {
 
 type DashboardEventEmitter = (event: DashboardEvent) => Promise<void>;
 
-const dashboardObserverTimeoutMs = 125;
-const maximumPendingDashboardOperations = 2;
+const maximumQueuedDashboardEvents = 100;
 
 interface InvocationSuccess {
   ok: true;
@@ -263,40 +262,66 @@ function summaryFor(
   });
 }
 
-function createDashboardEventEmitter(
+function isTerminalDashboardEvent(event: DashboardEvent): boolean {
+  return event.type === "provider-call-completed"
+    || event.type === "provider-call-failed"
+    || event.type === "role-completed"
+    || event.type === "role-failed"
+    || event.type === "workflow-completed"
+    || event.type === "workflow-failed";
+}
+
+export function createDashboardEventEmitter(
   observer: WorkflowDependencies["onEvent"]
 ): DashboardEventEmitter | undefined {
   if (observer === undefined) return undefined;
-  let tail = Promise.resolve();
-  let pendingOperations = 0;
+  const queue: DashboardEvent[] = [];
+  let draining = false;
+
+  const startDrain = (): void => {
+    if (draining) return;
+    draining = true;
+    const drain = async (): Promise<void> => {
+      while (queue.length > 0) {
+        const next = queue.shift();
+        if (next === undefined) continue;
+        try {
+          const operation = observer(next);
+          if (operation !== undefined) await operation;
+        } catch {
+          // Dashboard observation is best-effort and cannot change workflow execution.
+        }
+      }
+      draining = false;
+      if (queue.length > 0) startDrain();
+    };
+    void Promise.resolve()
+      .then(drain)
+      .catch(() => {
+        draining = false;
+        if (queue.length > 0) startDrain();
+      });
+  };
 
   return event => {
-    const operation = tail.then(async () => {
-      try {
-        const parsed = deepFreeze(DashboardEventSchema.parse(event));
-        const isTerminal = parsed.type === "workflow-completed" || parsed.type === "workflow-failed";
-        const pendingLimit = maximumPendingDashboardOperations + (isTerminal ? 1 : 0);
-        if (pendingOperations >= pendingLimit) return;
-        pendingOperations += 1;
-        const observed = Promise.resolve()
-          .then(() => observer(parsed))
-          .then(() => undefined, () => undefined)
-          .finally(() => { pendingOperations -= 1; });
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([
-          observed,
-          new Promise<void>(resolveTimeout => {
-            timer = setTimeout(resolveTimeout, dashboardObserverTimeoutMs);
-          })
-        ]);
-        if (timer !== undefined) clearTimeout(timer);
-      } catch {
-        // Dashboard observation is best-effort and cannot change workflow execution.
+    try {
+      const parsed = deepFreeze(DashboardEventSchema.parse(event));
+      if (queue.length >= maximumQueuedDashboardEvents) {
+        const oldestActivity = queue.findIndex(queued => !isTerminalDashboardEvent(queued));
+        if (oldestActivity >= 0) {
+          queue.splice(oldestActivity, 1);
+        } else if (isTerminalDashboardEvent(parsed)) {
+          queue.shift();
+        } else {
+          return Promise.resolve();
+        }
       }
-    });
-    const isolated = operation.catch(() => undefined);
-    tail = isolated;
-    return isolated;
+      queue.push(parsed);
+      startDrain();
+    } catch {
+      // Invalid observation data is isolated from authoritative workflow execution.
+    }
+    return Promise.resolve();
   };
 }
 
@@ -557,7 +582,8 @@ async function executeWorkflow(
       recovery: RecoveryState[],
       usage?: ProviderTokenUsage
     ): Promise<InvocationFailure> => {
-      recordProviderUsage(usage);
+      const recordedUsage = usage ?? { reporting: "not-reported" as const };
+      recordProviderUsage(recordedUsage);
       if (observer !== undefined) {
         if (providerCallDispatched) {
           await emitDashboardEvent(observer, {
@@ -577,7 +603,8 @@ async function executeWorkflow(
           provider: assignment.provider,
           model: assignment.model,
           phase,
-          state
+          state,
+          ...(providerCallDispatched ? { usage: recordedUsage } : {})
         });
       }
       return { ok: false, state, recovery };

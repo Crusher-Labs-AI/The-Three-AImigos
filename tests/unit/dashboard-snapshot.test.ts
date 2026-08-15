@@ -305,6 +305,21 @@ describe("atomic dashboard snapshots", () => {
 
   it.each([
     {
+      label: "an angle-delimited POSIX path",
+      objective: "Inspect </home/alice/private.txt>; then summarize findings.",
+      expected: "Inspect <[PATH]>; then summarize findings."
+    },
+    {
+      label: "a colon-delimited Windows path",
+      objective: "Path:C:\\Users\\Alice\\private.txt; then summarize findings.",
+      expected: "Path:[PATH]; then summarize findings."
+    },
+    {
+      label: "a quoted Windows path followed by prose",
+      objective: "Inspect \"C:\\private.txt then summarize findings\" before approval.",
+      expected: "Inspect \"[PATH] then summarize findings\" before approval."
+    },
+    {
       label: "a bracket-delimited POSIX path",
       objective: "Inspect [/home/alice/private.txt], then summarize findings.",
       expected: "Inspect [[PATH]], then summarize findings."
@@ -405,6 +420,93 @@ describe("atomic dashboard snapshots", () => {
     expect(snapshot.roles.find(role => role.role === "architect")).toMatchObject({
       status: "failed",
       completedCalls: 0
+    });
+  });
+
+  it("marks dashboard usage incomplete when a dispatched provider times out", async () => {
+    const root = await temporaryRoot();
+    const observe = createDashboardObserver(root, workflowRequest(root));
+
+    await observe(event({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 2,
+      maxAuditRounds: 2
+    }));
+    await observe(event({
+      type: "provider-call-started",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution"
+    }));
+    await observe(event({
+      type: "provider-call-completed",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution"
+    }));
+    await observe(event({
+      type: "role-completed",
+      runId: "run-dashboard-1",
+      role: "architect",
+      provider: "anthropic",
+      model: "claude-opus-4-8",
+      phase: "execution",
+      changedFileCount: 1,
+      usage: {
+        inputTokens: 10,
+        outputTokens: 4,
+        totalTokens: 14,
+        reporting: "exact"
+      }
+    }));
+    await observe(event({
+      type: "provider-call-started",
+      runId: "run-dashboard-1",
+      role: "auditor",
+      provider: "openai",
+      model: "gpt-5.5",
+      phase: "review"
+    }));
+    await observe(event({
+      type: "provider-call-failed",
+      runId: "run-dashboard-1",
+      role: "auditor",
+      provider: "openai",
+      model: "gpt-5.5",
+      phase: "review",
+      state: "timed-out"
+    }));
+    await observe(event({
+      type: "role-failed",
+      runId: "run-dashboard-1",
+      role: "auditor",
+      provider: "openai",
+      model: "gpt-5.5",
+      phase: "review",
+      state: "timed-out",
+      usage: { reporting: "not-reported" }
+    }));
+
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(root), "utf8")
+    ) as unknown);
+    expect(snapshot.providerCalls).toEqual({
+      expected: 2,
+      dispatched: 2,
+      completed: 1,
+      failed: 1
+    });
+    expect(snapshot.usage).toEqual({
+      reporting: "not-reported",
+      coverage: {
+        completeInvocations: 1,
+        totalInvocations: 2
+      }
     });
   });
 

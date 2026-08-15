@@ -26,9 +26,13 @@ const roleNames: Record<RoleId, string> = {
   visionary: "Visionary"
 };
 
+function isPathTokenCharacter(character: string): boolean {
+  return /[\p{L}\p{N}_.~+\-/\\]/u.test(character);
+}
+
 function isPathBoundary(value: string, index: number): boolean {
   if (index === 0) return true;
-  return /[\s("'`[\]{},;=]/u.test(value[index - 1] ?? "");
+  return !isPathTokenCharacter(value[index - 1] ?? "");
 }
 
 function isPortableAbsolutePathStart(value: string, index: number): boolean {
@@ -42,32 +46,20 @@ function isPortableAbsolutePathStart(value: string, index: number): boolean {
   if (current === "\\" && next === "\\") {
     return afterNext !== undefined && !/[\s\\]/u.test(afterNext);
   }
-  return current === "/" && next !== undefined && !/[\s,;!?\])}'"`]/u.test(next);
-}
-
-function closingDelimiter(value: string, pathStart: number): string | undefined {
-  switch (value[pathStart - 1]) {
-    case "\"": return "\"";
-    case "'": return "'";
-    case "[": return "]";
-    case "(": return ")";
-    case "{": return "}";
-    default: return undefined;
-  }
+  return current === "/"
+    && next !== undefined
+    && next !== "/"
+    && !/[\s,;!?\])}'"`}>|]/u.test(next);
 }
 
 function isPathTerminator(character: string): boolean {
-  return /[,;!?\])}'"`}>|]/u.test(character);
+  return !/\s/u.test(character) && !isPathTokenCharacter(character);
 }
 
 function pathTokenEnd(value: string, start: number): number {
-  const delimiter = closingDelimiter(value, start);
-  if (delimiter !== undefined) {
-    const end = value.indexOf(delimiter, start);
-    if (end !== -1) return end;
-  }
-
-  let cursor = start;
+  const drivePath = /[A-Za-z]/u.test(value[start] ?? "") && value[start + 1] === ":";
+  const uncPath = value[start] === "\\" && value[start + 1] === "\\";
+  let cursor = start + (drivePath ? 3 : uncPath ? 2 : 1);
   while (cursor < value.length) {
     const character = value[cursor] ?? "";
     if (isPathTerminator(character)) return cursor;
@@ -351,8 +343,10 @@ function applyEvent(
           provider: event.provider,
           model: safeDisplayText(event.model, 512),
           phase: event.phase,
-          status: "failed"
-        }))
+          status: "failed",
+          ...(event.usage === undefined ? {} : { usage: combineUsage(role.usage, event.usage) })
+        })),
+        ...(event.usage === undefined ? {} : { usage: combineUsage(next.usage, event.usage) })
       };
       break;
     case "handoff-recorded":

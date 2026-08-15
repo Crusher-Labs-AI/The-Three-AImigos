@@ -31,7 +31,7 @@ Reports are especially useful for:
 - unauthorized provider invocation, model substitution, or permission expansion;
 - command injection or malformed provider output that crosses a trust boundary.
 
-Provider service vulnerabilities, account disputes, pricing, and provider CLI defects should normally be reported to the provider. Report them here only when Three AIMigos introduces or materially worsens the issue.
+Provider service vulnerabilities, account disputes, pricing, and provider CLI defects should normally be reported to the provider. Report them here only when Three AImigos introduces or materially worsens the issue.
 
 ## Response expectations
 

@@ -1,12 +1,12 @@
 # Security and Privacy
 
-Three AIMigos is a local orchestrator. It coordinates installed provider CLIs; it is not an identity provider, credential broker, telemetry service, or hosted execution environment.
+Three AImigos is a local orchestrator. It coordinates installed provider CLIs; it is not an identity provider, credential broker, telemetry service, or hosted execution environment.
 
 For a security vulnerability in the project itself, follow the private process in [SECURITY.md](../SECURITY.md).
 
 ## Provider authentication
 
-Sign in with each provider's own CLI. Three AIMigos does not copy credentials into `.three-aimigos/config.json`, prompts, receipts, or run records, and it cannot access missing credentials. Never place secrets in objectives, acceptance criteria, configuration, bug reports, or test fixtures.
+Sign in with each provider's own CLI. Three AImigos does not copy credentials into `.three-aimigos/config.json`, prompts, receipts, or run records, and it cannot access missing credentials. Never place secrets in objectives, acceptance criteria, configuration, bug reports, or test fixtures.
 
 Provider CLIs may transmit prompts and permitted context to their services. Review the provider's account, data, retention, and billing policies before use.
 
@@ -48,6 +48,6 @@ The host installer tracks package-owned files with hashes in a receipt. It refus
 
 ## Network services and cost
 
-Three AIMigos does not add telemetry and does not host workflow content. Network behavior comes from provider-owned CLIs or an explicit research capability. Provider usage may consume subscriptions, credits, or API charges.
+Three AImigos does not add telemetry and does not host workflow content. Network behavior comes from provider-owned CLIs or an explicit research capability. Provider usage may consume subscriptions, credits, or API charges.
 
 The project is not affiliated with Anthropic, OpenAI, Google, or xAI. Provider names are compatibility identifiers, not endorsements.

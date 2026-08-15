@@ -6,7 +6,7 @@ The source repository is currently a private repository and the `next` npm prere
 
 ## Requirements
 
-Three AIMigos requires Node.js 22 or later, npm, and Git. Check the local tools before installing:
+Three AImigos requires Node.js 22 or later, npm, and Git. Check the local tools before installing:
 
 ```powershell
 node --version
@@ -97,7 +97,7 @@ gemini --version
 
 Source: [Gemini CLI installation documentation](https://geminicli.com/docs/get-started/installation/).
 
-Gemini CLI is the supported Google execution route. Google Antigravity detection is diagnostic only: the current runtime may report whether it is present, but Antigravity cannot be selected for a role or invoked by Three AIMigos. It is never substituted for Gemini CLI.
+Gemini CLI is the supported Google execution route. Google Antigravity detection is diagnostic only: the current runtime may report whether it is present, but Antigravity cannot be selected for a role or invoked by Three AImigos. It is never substituted for Gemini CLI.
 
 ### Step 4: Optionally install Grok Build
 
@@ -119,7 +119,7 @@ grok --version
 
 xAI/Grok support is optional in this release. Install it only when a compatible local command surface and account access are available; a missing optional Grok integration does not grant free provider use and must not be replaced silently. It also does not currently replace Claude Code, Codex, or Gemini CLI. Source: [xAI Grok Build](https://github.com/xai-org/grok-build).
 
-## Install the Three AIMigos CLI
+## Install the Three AImigos CLI
 
 ### Future public prerelease
 
@@ -147,7 +147,7 @@ three-aimigos --version
 
 ## Install a host integration
 
-The canonical and most reliable local route is the Three AIMigos installer:
+The canonical and most reliable local route is the Three AImigos installer:
 
 ```text
 three-aimigos install [--host codex|claude|gemini|all] [--dry-run]
@@ -197,7 +197,7 @@ The install command copies the skill but does not launch or restart a host. Keep
 
 1. Finish the current Codex session and start a new one so startup discovery sees the installed skill.
 2. Confirm `SKILL.md` exists at the Codex destination reported by the installer, normally `~/.codex/skills/the-three-aimigos/SKILL.md`.
-3. Ask Codex to use the `the-three-aimigos` skill for a concrete task. A recognized skill begins with the Three AIMigos CLI status or initialization flow; it does not impersonate a role or call a provider directly.
+3. Ask Codex to use the `the-three-aimigos` skill for a concrete task. A recognized skill begins with the Three AImigos CLI status or initialization flow; it does not impersonate a role or call a provider directly.
 
 **Claude Code**
 
@@ -230,7 +230,7 @@ After the GitHub repository is public, run these slash commands inside Claude Co
 
 Adding a marketplace only registers its catalog; the install command is the second required step. Until publication, this route is available only to accounts that can access the private repository.
 
-Run `/reload-plugins` after installation, verify the plugin in `/plugin` or the skill in `/help`, and invoke it as `/the-three-aimigos:the-three-aimigos <objective>`. Marketplace plugin skills are namespaced; this differs from the standalone `/the-three-aimigos` skill installed by the Three AIMigos CLI.
+Run `/reload-plugins` after installation, verify the plugin in `/plugin` or the skill in `/help`, and invoke it as `/the-three-aimigos:the-three-aimigos <objective>`. Marketplace plugin skills are namespaced; this differs from the standalone `/the-three-aimigos` skill installed by the Three AImigos CLI.
 
 Source: [Claude Code plugin installation](https://code.claude.com/docs/en/discover-plugins).
 
@@ -263,7 +263,7 @@ three-aimigos prerequisites [--json]
 three-aimigos doctor [--json]
 ```
 
-Before project initialization, `doctor` may show `Three AIMigos doctor: Action required` and `Configuration: unavailable`. That is a repairable state. Initialize interactively:
+Before project initialization, `doctor` may show `Three AImigos doctor: Action required` and `Configuration: unavailable`. That is a repairable state. Initialize interactively:
 
 ```text
 three-aimigos init
@@ -272,7 +272,7 @@ three-aimigos init
 The wizard reports local provider health, asks for role and profile choices, and discloses potential provider charges before an access probe. Probes run from a fresh temporary working directory, so the target repository's instructions, configuration, hooks, and plugins are not loaded. It writes `.three-aimigos/config.json` only after the selected assignments verify; an unavailable or unverified selection leaves initialization incomplete. A fully configured healthy project begins with:
 
 ```text
-Three AIMigos doctor: Healthy
+Three AImigos doctor: Healthy
 Configuration: healthy
 ```
 

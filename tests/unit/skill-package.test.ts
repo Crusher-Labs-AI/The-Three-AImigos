@@ -38,7 +38,7 @@ function documentedStartCommands(markdown: string): string[] {
   });
 }
 
-describe("Three AIMigos skill package", () => {
+describe("Three AImigos skill package", () => {
   it("has valid discoverable frontmatter and no legacy branding", async () => {
     const { skill, all } = await readPackage();
 

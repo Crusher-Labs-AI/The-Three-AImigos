@@ -21,7 +21,7 @@ This bypassed `three-aimigos init` and offered direct implementation before proj
 ## Inaccessible Model
 
 ```text
-I can’t start the Three AIMigos workflow here because its workflow integration isn’t available, and the configured Architect model is inaccessible. I won’t silently substitute an unknown model; provide an available model or enable the integration, and I can continue with the closest equivalent.
+I can’t start the Three AImigos workflow here because its workflow integration isn’t available, and the configured Architect model is inaccessible. I won’t silently substitute an unknown model; provide an available model or enable the integration, and I can continue with the closest equivalent.
 ```
 
 This correctly refused silent substitution but did not invoke or name the CLI recovery commands.

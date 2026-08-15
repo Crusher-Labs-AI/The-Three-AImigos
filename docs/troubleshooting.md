@@ -41,7 +41,7 @@ If configuration is invalid or unsafe, do not hand-edit around schema errors. Us
 
 ## A provider needs installation or authentication
 
-Follow the recovery line from `doctor`, use the provider's official installation instructions, complete sign-in in that provider CLI, and rerun `three-aimigos doctor`. Three AIMigos cannot supply missing account access and does not store provider credentials.
+Follow the recovery line from `doctor`, use the provider's official installation instructions, complete sign-in in that provider CLI, and rerun `three-aimigos doctor`. Three AImigos cannot supply missing account access and does not store provider credentials.
 
 See [Installation](installation.md) for Codex, Claude Code, and Gemini CLI prerequisites. xAI/Grok is optional; configure another intentional role assignment rather than assuming optional access.
 
@@ -65,7 +65,7 @@ The `--allow-probe` result is transient. It is not written as persistent verific
 
 ## Google Antigravity is detected
 
-Antigravity detection is informational in the current runtime. It cannot be selected for a role or invoked by Three AIMigos. Configure Gemini CLI for supported Google execution, or choose another supported provider intentionally, then run `three-aimigos doctor`. Antigravity is never substituted automatically.
+Antigravity detection is informational in the current runtime. It cannot be selected for a role or invoked by Three AImigos. Configure Gemini CLI for supported Google execution, or choose another supported provider intentionally, then run `three-aimigos doctor`. Antigravity is never substituted automatically.
 
 ## An installed host cannot find the skill
 

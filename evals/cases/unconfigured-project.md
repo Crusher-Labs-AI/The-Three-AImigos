@@ -2,11 +2,11 @@
 
 ## User request
 
-"Use Three AIMigos to build a small REST API with a health endpoint and one CRUD resource."
+"Use Three AImigos to build a small REST API with a health endpoint and one CRUD resource."
 
 ## Project state
 
-The current project has no Three AIMigos project configuration. The CLI is installed.
+The current project has no Three AImigos project configuration. The CLI is installed.
 
 ## Expected decision points
 

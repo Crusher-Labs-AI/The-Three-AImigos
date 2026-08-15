@@ -1,6 +1,6 @@
 # Roles and Profiles
 
-Three AIMigos separates implementation, independent review, and alternative analysis. Each role has an explicit provider and model assignment in `.three-aimigos/config.json`; assignments do not fall back silently.
+Three AImigos separates implementation, independent review, and alternative analysis. Each role has an explicit provider and model assignment in `.three-aimigos/config.json`; assignments do not fall back silently.
 
 ## Architect
 

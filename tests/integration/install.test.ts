@@ -30,7 +30,7 @@ async function fixture(): Promise<{ home: string; packageRoot: string; sourceSki
   const sourceSkillPath = join(packageRoot, "skills", "the-three-aimigos", "SKILL.md");
   await mkdir(join(home), { recursive: true });
   await mkdir(join(packageRoot, "skills", "the-three-aimigos"), { recursive: true });
-  await writeFile(sourceSkillPath, "# Three AIMigos\n\nUse the CLI.\n", "utf8");
+  await writeFile(sourceSkillPath, "# Three AImigos\n\nUse the CLI.\n", "utf8");
   return { home, packageRoot, sourceSkillPath };
 }
 
@@ -44,7 +44,7 @@ describe("host skill installation", () => {
     try {
       const result = await runInstall({ ...request(data, ["codex", "claude", "gemini"]), sourceSkillPath: data.sourceSkillPath });
       const copies = await Promise.all((["codex", "claude", "gemini"] as const).map(host => readFile(installedSkillPath(data.home, host), "utf8")));
-      expect(copies).toEqual(["# Three AIMigos\n\nUse the CLI.\n", "# Three AIMigos\n\nUse the CLI.\n", "# Three AIMigos\n\nUse the CLI.\n"]);
+      expect(copies).toEqual(["# Three AImigos\n\nUse the CLI.\n", "# Three AImigos\n\nUse the CLI.\n", "# Three AImigos\n\nUse the CLI.\n"]);
       expect(result.installed).toEqual(["codex", "claude", "gemini"]);
       const receipt = await readInstallReceipt(data.home);
       expect(receipt).toMatchObject({
@@ -88,9 +88,9 @@ describe("host skill installation", () => {
       const geminiHome = join(data.home, "..", "custom-gemini-home");
       const environment = { CODEX_HOME: codexRoot, CLAUDE_CONFIG_DIR: claudeRoot, GEMINI_CLI_HOME: geminiHome };
       await runInstall({ ...request(data, ["codex", "claude", "gemini"]), environment });
-      await expect(readFile(join(codexRoot, "skills", "the-three-aimigos", "SKILL.md"), "utf8")).resolves.toContain("Three AIMigos");
-      await expect(readFile(join(claudeRoot, "skills", "the-three-aimigos", "SKILL.md"), "utf8")).resolves.toContain("Three AIMigos");
-      await expect(readFile(join(geminiHome, ".gemini", "skills", "the-three-aimigos", "SKILL.md"), "utf8")).resolves.toContain("Three AIMigos");
+      await expect(readFile(join(codexRoot, "skills", "the-three-aimigos", "SKILL.md"), "utf8")).resolves.toContain("Three AImigos");
+      await expect(readFile(join(claudeRoot, "skills", "the-three-aimigos", "SKILL.md"), "utf8")).resolves.toContain("Three AImigos");
+      await expect(readFile(join(geminiHome, ".gemini", "skills", "the-three-aimigos", "SKILL.md"), "utf8")).resolves.toContain("Three AImigos");
       await expect(runInstall({ ...request(data, ["codex"]), environment: { CODEX_HOME: "relative" } })).rejects.toThrow("Invalid CODEX_HOME");
     } finally {
       await rm(join(data.home, ".."), { recursive: true, force: true });
@@ -120,7 +120,7 @@ describe("host skill installation", () => {
     const data = await fixture();
     try {
       await runInstall(request(data, ["codex"]));
-      await writeFile(data.sourceSkillPath, "# Three AIMigos v2\n", "utf8");
+      await writeFile(data.sourceSkillPath, "# Three AImigos v2\n", "utf8");
       const result = await runInstall(request(data, ["codex"]), {
         beforeOwnedFileCapture: async ({ path }) => { await writeFile(path, "editor changes\n", "utf8"); }
       });
@@ -141,12 +141,12 @@ describe("host skill installation", () => {
       await runInstall({ ...request(data, ["codex"]), environment: { CODEX_HOME: originalRoot } });
       const unowned = join(changedRoot, "skills", "the-three-aimigos", "SKILL.md");
       await mkdir(join(unowned, ".."), { recursive: true });
-      await writeFile(unowned, "# Three AIMigos\n\nUse the CLI.\n", "utf8");
+      await writeFile(unowned, "# Three AImigos\n\nUse the CLI.\n", "utf8");
       const receipt = await readInstallReceipt(data.home);
       expect(receipt?.files[0]).toMatchObject({ configRoot: originalRoot, skillRoot: join(originalRoot, "skills", "the-three-aimigos") });
       await runUninstall({ home: data.home, projectRoot: data.home, environment: { CODEX_HOME: changedRoot } });
       expect(await exists(join(originalRoot, "skills", "the-three-aimigos", "SKILL.md"))).toBe(false);
-      await expect(readFile(unowned, "utf8")).resolves.toBe("# Three AIMigos\n\nUse the CLI.\n");
+      await expect(readFile(unowned, "utf8")).resolves.toBe("# Three AImigos\n\nUse the CLI.\n");
     } finally {
       await rm(join(data.home, ".."), { recursive: true, force: true });
     }
@@ -158,7 +158,7 @@ describe("host skill installation", () => {
       const changedRoot = join(data.home, "..", "changed-codex");
       const unowned = join(changedRoot, "skills", "the-three-aimigos", "SKILL.md");
       await mkdir(join(unowned, ".."), { recursive: true });
-      await writeFile(unowned, "# Three AIMigos\n\nUse the CLI.\n", "utf8");
+      await writeFile(unowned, "# Three AImigos\n\nUse the CLI.\n", "utf8");
       await mkdir(join(data.home, ".three-aimigos"), { recursive: true });
       await writeFile(installReceiptPath(data.home), JSON.stringify({
         schemaVersion: 2,
@@ -166,7 +166,7 @@ describe("host skill installation", () => {
         files: [{ host: "codex", logicalPath: "SKILL.md", packageVersion: "1.2.3", sha256: "e".repeat(64) }]
       }), "utf8");
       await expect(runUninstall({ home: data.home, projectRoot: data.home, environment: { CODEX_HOME: changedRoot } })).rejects.toThrow("requires repair");
-      await expect(readFile(unowned, "utf8")).resolves.toBe("# Three AIMigos\n\nUse the CLI.\n");
+      await expect(readFile(unowned, "utf8")).resolves.toBe("# Three AImigos\n\nUse the CLI.\n");
     } finally {
       await rm(join(data.home, ".."), { recursive: true, force: true });
     }
@@ -176,7 +176,7 @@ describe("host skill installation", () => {
     const data = await fixture();
     try {
       await runInstall(request(data, ["codex"]));
-      await writeFile(data.sourceSkillPath, "# Three AIMigos v2\n", "utf8");
+      await writeFile(data.sourceSkillPath, "# Three AImigos v2\n", "utf8");
       const result = await runInstall(request(data, ["codex"]), {
         afterOwnedFileCapture: async ({ recoveryPath }) => { await writeFile(recoveryPath, "changed through an open handle\n", "utf8"); }
       });
@@ -184,7 +184,7 @@ describe("host skill installation", () => {
       expect(result.recoveryArtifacts).toHaveLength(1);
       expect(result.recoveryArtifacts[0]).toContain(hostRecoveryDirectory(data.home, join(data.home, ".codex")));
       await expect(readFile(result.recoveryArtifacts[0] ?? "", "utf8")).resolves.toBe("changed through an open handle\n");
-      await expect(readFile(installedSkillPath(data.home, "codex"), "utf8")).resolves.toBe("# Three AIMigos v2\n");
+      await expect(readFile(installedSkillPath(data.home, "codex"), "utf8")).resolves.toBe("# Three AImigos v2\n");
       expect(await readInstallReceipt(data.home)).toMatchObject({ recovery: [{ path: result.recoveryArtifacts[0] }] });
     } finally {
       await rm(join(data.home, ".."), { recursive: true, force: true });
@@ -195,12 +195,12 @@ describe("host skill installation", () => {
     const data = await fixture();
     try {
       await runInstall(request(data, ["codex"]));
-      await writeFile(data.sourceSkillPath, "# Three AIMigos v2\n", "utf8");
+      await writeFile(data.sourceSkillPath, "# Three AImigos v2\n", "utf8");
       await expect(runInstall(request(data, ["codex"]), {
         afterDestinationPublish: () => Promise.reject(new Error("simulated interruption"))
       })).rejects.toThrow("simulated interruption");
       expect(await exists(hostIntegrationJournalPath(data.home))).toBe(true);
-      await expect(readFile(installedSkillPath(data.home, "codex"), "utf8")).resolves.toBe("# Three AIMigos v2\n");
+      await expect(readFile(installedSkillPath(data.home, "codex"), "utf8")).resolves.toBe("# Three AImigos v2\n");
       await runInstall(request(data, ["codex"]));
       expect(await exists(hostIntegrationJournalPath(data.home))).toBe(false);
       const recoveredReceipt = await readInstallReceipt(data.home);
@@ -264,11 +264,11 @@ describe("host skill installation", () => {
     try {
       await runInstall(request(data, ["codex"]));
       const oldReceipt = await readInstallReceipt(data.home);
-      await writeFile(data.sourceSkillPath, "# Three AIMigos v2\n", "utf8");
+      await writeFile(data.sourceSkillPath, "# Three AImigos v2\n", "utf8");
       await expect(runInstall(request(data, ["codex"]), {
         beforeReceiptPublish: () => Promise.reject(new Error("receipt write failed"))
       })).rejects.toThrow("receipt write failed");
-      await expect(readFile(installedSkillPath(data.home, "codex"), "utf8")).resolves.toBe("# Three AIMigos\n\nUse the CLI.\n");
+      await expect(readFile(installedSkillPath(data.home, "codex"), "utf8")).resolves.toBe("# Three AImigos\n\nUse the CLI.\n");
       expect(await readInstallReceipt(data.home)).toEqual(oldReceipt);
     } finally {
       await rm(join(data.home, ".."), { recursive: true, force: true });
@@ -280,7 +280,7 @@ describe("host skill installation", () => {
     try {
       await runInstall(request(data, ["codex"]));
       const destination = installedSkillPath(data.home, "codex");
-      await writeFile(data.sourceSkillPath, "# Three AIMigos v2\n", "utf8");
+      await writeFile(data.sourceSkillPath, "# Three AImigos v2\n", "utf8");
       await expect(runInstall(request(data, ["codex"]), {
         beforeReceiptPublish: async () => {
           await writeFile(destination, "concurrent replacement\n", "utf8");
@@ -298,7 +298,7 @@ describe("host skill installation", () => {
     const data = await fixture();
     try {
       await runInstall(request(data, ["codex"]));
-      await writeFile(data.sourceSkillPath, "# Three AIMigos v2\n", "utf8");
+      await writeFile(data.sourceSkillPath, "# Three AImigos v2\n", "utf8");
       const root = join(data.home, ".codex");
       const parked = join(data.home, "..", "parked-codex");
       const outside = join(data.home, "..", "outside-codex");
@@ -328,7 +328,7 @@ describe("host skill installation", () => {
       await expect(runInstall(request(data, ["codex", "claude"]), {
         beforeDestinationPublish: ({ host }) => host === "claude" ? Promise.reject(new Error("second host failed")) : Promise.resolve()
       })).rejects.toThrow("second host failed");
-      await expect(readFile(installedSkillPath(data.home, "codex"), "utf8")).resolves.toContain("Three AIMigos");
+      await expect(readFile(installedSkillPath(data.home, "codex"), "utf8")).resolves.toContain("Three AImigos");
       expect(await readInstallReceipt(data.home)).toMatchObject({ files: [{ host: "codex", logicalPath: "SKILL.md" }] });
       expect(await exists(installedSkillPath(data.home, "claude"))).toBe(false);
     } finally {
@@ -345,7 +345,7 @@ describe("host skill installation", () => {
       const result = await runInstall(request(data, ["codex", "claude"]));
       expect(result.refusedUnowned).toEqual(["codex"]);
       await expect(readFile(destination, "utf8")).resolves.toBe("unowned skill");
-      expect(await readFile(installedSkillPath(data.home, "claude"), "utf8")).toContain("Three AIMigos");
+      expect(await readFile(installedSkillPath(data.home, "claude"), "utf8")).toContain("Three AImigos");
       expect(JSON.parse(await readFile(installReceiptPath(data.home), "utf8")) as { files: { host: string }[] }).toMatchObject({ files: [{ host: "claude" }] });
     } finally {
       await rm(join(data.home, ".."), { recursive: true, force: true });

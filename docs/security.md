@@ -2,6 +2,8 @@
 
 Three AImigos is a local orchestrator. It coordinates installed provider CLIs; it is not an identity provider, credential broker, telemetry service, or hosted execution environment.
 
+The local trust boundary is the signed-in operating-system account. The CLI rejects pre-existing linked paths, junctions, reparse-point redirects, and paths that resolve outside the physical project root. It cannot protect files from another process running as the same account that already has permission to rename or replace project directories while a workflow is writing them; such a process can directly read, move, alter, or delete the user's project data. Do not run The Three AImigos alongside untrusted same-account software.
+
 For a security vulnerability in the project itself, follow the private process in [SECURITY.md](../SECURITY.md).
 
 ## Provider authentication

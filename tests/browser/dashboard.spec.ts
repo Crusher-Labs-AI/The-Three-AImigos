@@ -32,17 +32,20 @@ let expectedProviderCalls = 3;
 let historyRunId = "release-dashboard";
 let openAiVersion = "0.87.0";
 let architectModel = "gpt-5.5";
+let snapshotBarrier: Promise<void> | undefined;
+let releaseSnapshotBarrier: (() => void) | undefined;
 const pageErrors = new WeakMap<Page, string[]>();
 
 function fixtureDataService(): DashboardDataService {
   return {
     ready: () => Promise.resolve(),
-    readSnapshot: () => {
+    readSnapshot: async () => {
       snapshotReads += 1;
+      await snapshotBarrier;
       if (emptySnapshot) {
-        return Promise.resolve({ schemaVersion: 1 as const, snapshot: null });
+        return { schemaVersion: 1 as const, snapshot: null };
       }
-      return Promise.resolve({
+      return {
         schemaVersion: 1,
         snapshot: {
           schemaVersion: 1,
@@ -102,7 +105,7 @@ function fixtureDataService(): DashboardDataService {
             { sequence: 6, at: "2026-08-15T12:00:12.000Z", type: "role-started", category: "role", text: "Auditor started review", role: "auditor", phase: "review" }
           ]
         }
-      });
+      };
     },
     readHistory: () => Promise.resolve({
       schemaVersion: 1,
@@ -293,6 +296,8 @@ test.beforeEach(async ({ page }) => {
   historyRunId = "release-dashboard";
   openAiVersion = "0.87.0";
   architectModel = "gpt-5.5";
+  snapshotBarrier = undefined;
+  releaseSnapshotBarrier = undefined;
   const errors: string[] = [];
   pageErrors.set(page, errors);
   page.on("console", message => {
@@ -305,6 +310,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(({ page }) => {
+  releaseSnapshotBarrier?.();
   expect(pageErrors.get(page) ?? []).toEqual([]);
 });
 
@@ -413,6 +419,21 @@ test("suspends polling while hidden and resumes when visible", async ({ page }) 
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect.poll(() => snapshotReads).toBeGreaterThan(readsWhileHidden);
+});
+
+test("deduplicates concurrent live snapshot refreshes", async ({ page }) => {
+  await selectView(page, "Run History");
+  snapshotBarrier = new Promise(resolve => { releaseSnapshotBarrier = resolve; });
+  const readsBeforeRefresh = snapshotReads;
+
+  await selectView(page, "Live Run");
+  await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await new Promise(resolve => setTimeout(resolve, 100));
+
+  expect(snapshotReads).toBe(readsBeforeRefresh + 1);
+  releaseSnapshotBarrier?.();
+  snapshotBarrier = undefined;
+  await expect(page.getByTestId("connection-state")).toHaveText("live");
 });
 
 test("refreshes history, provider health, and configuration when each tab is activated", async ({ page }) => {

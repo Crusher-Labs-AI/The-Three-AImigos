@@ -200,6 +200,8 @@ describe("public documentation", () => {
     expect(all).toMatch(/local-only/i);
     expect(all).toMatch(/read-only dashboard/i);
     expect(all).toMatch(/session key/i);
+    expect(all).toMatch(/trust boundary[^.]*operating-system account/i);
+    expect(all).toMatch(/same account[^.]*rename or replace project directories/i);
     for (const quality of ["exact", "partial estimate", "pending", "not reported"]) {
       expect(all).toContain(quality);
     }

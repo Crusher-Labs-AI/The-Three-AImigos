@@ -28,6 +28,7 @@
   let liveSnapshot = null;
   let pollTimer;
   let disposed = false;
+  let snapshotRefresh;
   let historyRefresh;
   let providerRefresh;
   let configRefresh;
@@ -344,14 +345,16 @@
     body.append(create("p", "empty-row error-row", message));
   }
 
-  async function refreshSnapshot() {
-    try {
-      const payload = await readApi("/api/snapshot");
-      if (disposed) return;
-      renderSnapshot(payload.snapshot ?? null);
-    } catch {
-      setConnection("disconnected");
-    }
+  function refreshSnapshot() {
+    snapshotRefresh ??= readApi("/api/snapshot")
+      .then(payload => {
+        if (!disposed) renderSnapshot(payload.snapshot ?? null);
+      })
+      .catch(() => {
+        if (!disposed) setConnection("disconnected");
+      })
+      .finally(() => { snapshotRefresh = undefined; });
+    return snapshotRefresh;
   }
 
   function schedulePoll() {

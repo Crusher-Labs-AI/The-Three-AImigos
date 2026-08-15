@@ -26,12 +26,17 @@ let root = "";
 let server: DashboardServer;
 let snapshotReads = 0;
 let terminalSnapshot = false;
+let emptySnapshot = false;
+const pageErrors = new WeakMap<Page, string[]>();
 
 function fixtureDataService(): DashboardDataService {
   return {
     ready: () => Promise.resolve(),
     readSnapshot: () => {
       snapshotReads += 1;
+      if (emptySnapshot) {
+        return Promise.resolve({ schemaVersion: 1 as const, snapshot: null });
+      }
       return Promise.resolve({
         schemaVersion: 1,
         snapshot: {
@@ -191,6 +196,68 @@ async function expectStablePage(page: Page): Promise<void> {
   await expectNoOverlap(page.locator("[data-metric]"));
 }
 
+function colorChannels(color: string): [number, number, number] {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/iu.exec(color);
+  if (hex !== null) {
+    const red = hex.at(1);
+    const green = hex.at(2);
+    const blue = hex.at(3);
+    if (red === undefined || green === undefined || blue === undefined) throw new Error(`Invalid color: ${color}`);
+    return [Number.parseInt(red, 16), Number.parseInt(green, 16), Number.parseInt(blue, 16)];
+  }
+  const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*[\d.]+)?\)$/u.exec(color);
+  if (rgb !== null) {
+    const red = rgb.at(1);
+    const green = rgb.at(2);
+    const blue = rgb.at(3);
+    if (red === undefined || green === undefined || blue === undefined) throw new Error(`Invalid color: ${color}`);
+    return [Number(red), Number(green), Number(blue)];
+  }
+  throw new Error(`Unsupported color: ${color}`);
+}
+
+function relativeLuminance(color: string): number {
+  const linearChannel = (channel: number): number => {
+    const normalized = channel / 255;
+    return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+  };
+  const [red, green, blue] = colorChannels(color);
+  return (0.2126 * linearChannel(red)) + (0.7152 * linearChannel(green)) + (0.0722 * linearChannel(blue));
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  const foregroundLuminance = relativeLuminance(foreground);
+  const backgroundLuminance = relativeLuminance(background);
+  return (Math.max(foregroundLuminance, backgroundLuminance) + 0.05)
+    / (Math.min(foregroundLuminance, backgroundLuminance) + 0.05);
+}
+
+async function expectEmptyLiveRun(page: Page): Promise<void> {
+  await expect(page.getByTestId("objective")).toHaveText("No retained run");
+  await expect(page.getByTestId("run-profile")).toHaveText("not reported");
+  await expect(page.getByTestId("run-state")).toHaveText("idle");
+  await expect(page.getByTestId("elapsed-time")).toHaveText("not reported");
+  await expect(page.locator("[data-role-status]")).toHaveText(["not reported", "not reported", "not reported"]);
+  await expect(page.locator("[data-role-provider]")).toHaveText(["not reported", "not reported", "not reported"]);
+  await expect(page.locator("[data-role-model]")).toHaveText(["not reported", "not reported", "not reported"]);
+  await expect(page.locator("[data-role-phase]")).toHaveText(["not reported", "not reported", "not reported"]);
+  await expect(page.locator("[data-role-calls]")).toHaveText(["not reported", "not reported", "not reported"]);
+  await expect(page.locator("[data-role-tokens]")).toHaveText(["not reported", "not reported", "not reported"]);
+  await expect(page.locator("[data-role-quality]")).toHaveText(["not reported", "not reported", "not reported"]);
+  await expect(page.getByTestId("verification-status")).toHaveText("not reported");
+  await expect(page.getByTestId("provider-calls")).toHaveText("not reported");
+  await expect(page.getByTestId("audit-rounds")).toHaveText("not reported");
+  await expect(page.getByTestId("changed-file-count")).toHaveText("not reported");
+  await expect(page.getByTestId("fallback-count")).toHaveText("not reported");
+  await expect(page.getByTestId("aggregate-token-total")).toHaveText("not reported");
+  await expect(page.getByTestId("aggregate-usage-quality")).toHaveText("not reported");
+  await expect(page.locator("[data-usage-input]")).toHaveText("not reported");
+  await expect(page.locator("[data-usage-cached]")).toHaveText("not reported");
+  await expect(page.locator("[data-usage-output]")).toHaveText("not reported");
+  await expect(page.locator("[data-usage-coverage]")).toHaveText("not reported");
+  await expect(page.locator("[data-activity-status]")).toHaveText("No activity reported");
+}
+
 async function selectView(page: Page, name: "Live Run" | "Run History" | "Provider Health" | "Configuration"): Promise<void> {
   await page.getByRole("tab", { name }).click();
   await expect(page.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
@@ -215,18 +282,23 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page }) => {
   snapshotReads = 0;
   terminalSnapshot = false;
+  emptySnapshot = false;
+  const errors: string[] = [];
+  pageErrors.set(page, errors);
+  page.on("console", message => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  page.on("pageerror", error => { errors.push(error.message); });
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
   await page.clock.install({ time: new Date(FIXTURE_NOW) });
   await page.goto(server.authorizedUrl);
 });
 
-test("renders and navigates all four operational views without layout failures", async ({ page }, testInfo) => {
-  const consoleErrors: string[] = [];
-  page.on("console", message => {
-    if (message.type() === "error") consoleErrors.push(message.text());
-  });
-  page.on("pageerror", error => { consoleErrors.push(error.message); });
+test.afterEach(({ page }) => {
+  expect(pageErrors.get(page) ?? []).toEqual([]);
+});
 
+test("renders and navigates all four operational views without layout failures", async ({ page }, testInfo) => {
   await expect(page).toHaveTitle("The Three AImigos | Dashboard");
   await expect(page.getByRole("banner")).toContainText("The Three AImigos");
   await expect(page.getByRole("main")).toContainText("Ship the package-ready dashboard");
@@ -281,7 +353,6 @@ test("renders and navigates all four operational views without layout failures",
   await selectView(page, "Live Run");
   await page.clock.fastForward(20_000);
   await expect(page.getByTestId("connection-state")).toHaveText("stale");
-  expect(consoleErrors).toEqual([]);
 });
 
 test("stops polling after the live run reaches a terminal state", async ({ page }) => {
@@ -293,4 +364,71 @@ test("stops polling after the live run reaches a terminal state", async ({ page 
   const readsAtCompletion = snapshotReads;
   await page.clock.fastForward(10_000);
   expect(snapshotReads).toBe(readsAtCompletion);
+});
+
+test("never presents missing live-run data as zero and clears stale populated values", async ({ page }) => {
+  await page.route(/\/dashboard\.js(?:\?|$)/u, route => route.fulfill({
+    body: "",
+    contentType: "application/javascript",
+    status: 200
+  }));
+  await page.reload();
+  await expect(page.locator("[data-role-calls]")).toHaveText(["not reported", "not reported", "not reported"]);
+  await page.unroute(/\/dashboard\.js(?:\?|$)/u);
+
+  emptySnapshot = true;
+  await page.reload();
+  await expectEmptyLiveRun(page);
+
+  emptySnapshot = false;
+  await page.reload();
+  await expect(page.getByTestId("aggregate-token-total")).toHaveText("1,248");
+  await expect(page.getByTestId("provider-calls")).toHaveText("2 / 3 complete");
+  await expect(page.locator('[data-role="architect"] [data-role-calls]')).toHaveText("1");
+
+  emptySnapshot = true;
+  await page.clock.fastForward(2_500);
+  await expectEmptyLiveRun(page);
+});
+
+test("keeps small operational labels at WCAG AA contrast on dashboard backgrounds", async ({ page }) => {
+  const colors = await page.evaluate(() => {
+    const rootStyles = getComputedStyle(document.documentElement);
+    const roleCard = document.querySelector<HTMLElement>("[data-role-card]");
+    const roleLabel = roleCard?.querySelector<HTMLElement>("dt");
+    const footer = document.querySelector<HTMLElement>(".app-footer");
+    if (roleCard === null || roleLabel == null || footer === null) throw new Error("Contrast fixtures unavailable");
+    return {
+      dim: rootStyles.getPropertyValue("--dim").trim(),
+      canvas: rootStyles.getPropertyValue("--canvas").trim(),
+      surface: rootStyles.getPropertyValue("--surface").trim(),
+      activeSurface: rootStyles.getPropertyValue("--surface-active").trim(),
+      roleLabel: getComputedStyle(roleLabel).color,
+      roleCard: getComputedStyle(roleCard).backgroundColor,
+      footerLabel: getComputedStyle(footer).color,
+      footerBackground: getComputedStyle(document.body).backgroundColor
+    };
+  });
+
+  expect(colorChannels(colors.roleLabel)).toEqual(colorChannels(colors.dim));
+  expect(colorChannels(colors.roleCard)).toEqual(colorChannels(colors.surface));
+  expect(colorChannels(colors.footerLabel)).toEqual(colorChannels(colors.dim));
+  expect(colorChannels(colors.footerBackground)).toEqual(colorChannels(colors.canvas));
+  expect(contrastRatio(colors.dim, colors.canvas)).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(colors.dim, colors.surface)).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(colors.dim, colors.activeSurface)).toBeGreaterThanOrEqual(4.5);
+});
+
+test("announces concise activity status without making the rebuilt list live", async ({ page }) => {
+  const activityList = page.locator("[data-activity-list]");
+  const activityStatus = page.locator("[data-activity-status]");
+  await expect(activityList).not.toHaveAttribute("aria-live", /.+/u);
+  await expect(activityStatus).toHaveAttribute("role", "status");
+  await expect(activityStatus).toHaveAttribute("aria-live", "polite");
+  await expect(activityStatus).toHaveAttribute("aria-atomic", "true");
+  await expect(activityStatus).toHaveText("6 activity events");
+
+  emptySnapshot = true;
+  await page.clock.fastForward(2_500);
+  await expect(activityStatus).toHaveText("No activity reported");
 });

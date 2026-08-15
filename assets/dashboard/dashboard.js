@@ -136,6 +136,19 @@
     setText("[data-role-quality]", quality(role.usage, isPending && role.usage === undefined), card);
   }
 
+  function resetRole(roleId) {
+    const card = document.querySelector(`[data-role="${roleId}"]`);
+    if (!(card instanceof HTMLElement)) return;
+    card.dataset.status = "pending";
+    setText("[data-role-status]", "not reported", card);
+    setText("[data-role-provider]", "not reported", card);
+    setText("[data-role-model]", "not reported", card);
+    setText("[data-role-phase]", "not reported", card);
+    setText("[data-role-calls]", "not reported", card);
+    setText("[data-role-tokens]", "not reported", card);
+    setText("[data-role-quality]", "not reported", card);
+  }
+
   function verification(snapshot) {
     if (snapshot.auditorVerdict === "APPROVED") return "approved";
     if (snapshot.auditorVerdict === "CHANGES_REQUIRED") return "changes required";
@@ -153,11 +166,25 @@
     setText('[data-testid="fallback-count"]', count(snapshot.fallbackCount));
   }
 
+  function resetMetrics() {
+    setText('[data-testid="verification-status"]', "not reported");
+    setText('[data-testid="provider-calls"]', "not reported");
+    setText('[data-testid="audit-rounds"]', "not reported");
+    setText('[data-testid="changed-file-count"]', "not reported");
+    setText('[data-testid="fallback-count"]', "not reported");
+  }
+
+  function setActivityStatus(message) {
+    const status = query("[data-activity-status]");
+    if (status.textContent !== message) status.textContent = message;
+  }
+
   function renderActivity(activity) {
     const list = query("[data-activity-list]");
     clear(list);
     if (!Array.isArray(activity) || activity.length === 0) {
       list.append(create("li", "empty-row", "No activity reported"));
+      setActivityStatus("No activity reported");
       return;
     }
     const ordered = [...activity].sort((first, second) => first.sequence - second.sequence);
@@ -171,6 +198,7 @@
       );
       list.append(row);
     }
+    setActivityStatus(`${count(ordered.length)} activity ${ordered.length === 1 ? "event" : "events"}`);
   }
 
   function renderUsage(usage) {
@@ -188,10 +216,14 @@
     if (snapshot === null) {
       setText('[data-testid="objective"]', "No retained run");
       setText('[data-testid="run-profile"]', "not reported");
-      setText('[data-testid="run-state"]', "idle");
+      const stateElement = query('[data-testid="run-state"]');
+      stateElement.dataset.state = "idle";
+      stateElement.textContent = "idle";
       setText('[data-testid="elapsed-time"]', "not reported");
+      for (const roleId of Object.keys(roleNames)) resetRole(roleId);
+      resetMetrics();
       renderActivity([]);
-      renderUsage({ reporting: "not-reported" });
+      renderUsage(undefined);
       refreshConnection();
       return;
     }

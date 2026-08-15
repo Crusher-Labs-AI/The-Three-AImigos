@@ -7,7 +7,7 @@
   --border-strong: #337057;
   --text: #e7fff1;
   --muted: #8eaa9a;
-  --dim: #587063;
+  --dim: #789283;
   --cyan: #54d6ff;
   --green: #55f28a;
   --orange: #ff792f;
@@ -23,6 +23,7 @@ body { min-height: 100vh; margin: 0; background: var(--canvas); color: var(--tex
 button { font: inherit; letter-spacing: 0; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 [hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 .skip-link { position: fixed; z-index: 20; top: 12px; left: 12px; padding: 8px 12px; border: 1px solid var(--cyan); background: var(--canvas); color: var(--cyan); transform: translateY(-160%); }
 .skip-link:focus { transform: translateY(0); }

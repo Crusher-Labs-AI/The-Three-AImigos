@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { CommanderError, Command } from "commander";
+import { CommanderError, Command, InvalidArgumentError } from "commander";
 import { isProxy } from "node:util/types";
 import { z } from "zod";
 import packageJson from "../package.json" with { type: "json" };
@@ -18,6 +18,7 @@ import { statePath } from "./config/paths.js";
 import { MachineStateSchema } from "./config/schema.js";
 import { loadProjectConfig } from "./config/store.js";
 import { createDashboardObserver } from "./dashboard/snapshot-store.js";
+import { runDashboardCommand } from "./dashboard/server.js";
 import { createDefaultProviderRegistry, type ProviderRegistry } from "./providers/registry.js";
 import type { ProviderAdapter, ProviderContext } from "./providers/types.js";
 import { runProcess } from "./runtime/process-runner.js";
@@ -46,6 +47,7 @@ export interface CliServices {
   refreshModels(options: { allowProbe: boolean }): Promise<ModelsRefreshResult>;
   init?(): Promise<void>;
   configure?(): Promise<void>;
+  dashboard?(request: { port: number | undefined; openBrowser: boolean }): Promise<void>;
   start?(request: StartRequest): Promise<WorkflowResult>;
   install?(request: { hosts: HostId[]; dryRun: boolean }): Promise<InstallResult>;
   uninstall?(request: { dryRun: boolean; removeProjectConfig: boolean }): Promise<UninstallResult>;
@@ -238,6 +240,15 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       const result = await withIsolatedProbeContext(context, isolatedContext => adapter.validateModel(model.id, { allowBillableProbe: true, context: isolatedContext }));
       return result.availability === "verified";
     } }); },
+    dashboard: request => runDashboardCommand({
+      root,
+      assetRoot: join(packageRoot, "assets", "dashboard"),
+      ...(request.port === undefined ? {} : { port: request.port }),
+      openBrowser: request.openBrowser,
+      registry,
+      context,
+      writeOut
+    }),
     install: request => runInstall({ ...request, home: homedir(), packageRoot, packageVersion: packageJson.version }),
     uninstall: request => runUninstall({ ...request, home: homedir(), projectRoot: root }),
     start: request => runStart(root, request, {
@@ -293,6 +304,13 @@ function safeInstallError(error: unknown): string | undefined {
   return error.message === "Canonical skill is unavailable" ? error.message : undefined;
 }
 
+function parseDashboardPort(value: string): number {
+  if (!/^[1-9][0-9]{0,4}$/u.test(value)) throw new InvalidArgumentError("Port must be an integer from 1 through 65535");
+  const port = Number(value);
+  if (port > 65_535) throw new InvalidArgumentError("Port must be an integer from 1 through 65535");
+  return port;
+}
+
 export function createProgram(options: CliOptions, state: { exitCode: number; actionStarted: boolean } = { exitCode: 0, actionStarted: false }): Command {
   const program = new Command().name("three-aimigos").description("Configure and run The Three AImigos").version(packageJson.version).helpCommand(true).exitOverride();
   program.configureOutput({ writeOut: value => { options.writeOut(value); }, writeErr: () => {} });
@@ -329,6 +347,18 @@ export function createProgram(options: CliOptions, state: { exitCode: number; ac
     if (options.services.configure === undefined) throw new Error("Configuration unavailable");
     await options.services.configure();
   });
+  program.command("dashboard")
+    .option("--port <port>", "Loopback port", parseDashboardPort)
+    .option("--no-open", "Do not open the browser")
+    .action(async (_commandOptions, command: Command) => {
+      state.actionStarted = true;
+      if (options.services.dashboard === undefined) throw new Error("Dashboard unavailable");
+      const parsed = command.opts<{ port?: unknown; open?: unknown }>();
+      await options.services.dashboard({
+        port: typeof parsed.port === "number" ? parsed.port : undefined,
+        openBrowser: parsed.open !== false
+      });
+    });
   program.command("install")
     .option("--host <host>", "codex, claude, gemini, or all", "all")
     .option("--dry-run")

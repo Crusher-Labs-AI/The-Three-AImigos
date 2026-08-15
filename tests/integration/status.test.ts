@@ -51,6 +51,59 @@ describe("status and CLI", () => {
     expect(output.join("")).toContain("1.1.0-beta.1");
   });
 
+  it("routes dashboard options without starting providers", async () => {
+    const dashboard = vi.fn(() => Promise.resolve());
+    const services = {
+      doctor: () => Promise.resolve(report),
+      status: () => Promise.resolve(report),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 }),
+      dashboard
+    };
+
+    expect(await runCli(["dashboard", "--port", "43125", "--no-open"], { services, writeOut: vi.fn() })).toBe(0);
+    expect(await runCli(["dashboard"], { services, writeOut: vi.fn() })).toBe(0);
+    expect(dashboard.mock.calls).toEqual([
+      [{ port: 43125, openBrowser: false }],
+      [{ port: undefined, openBrowser: true }]
+    ]);
+  });
+
+  it("rejects invalid dashboard ports before starting the service", async () => {
+    const dashboard = vi.fn(() => Promise.resolve());
+    const services = {
+      doctor: () => Promise.resolve(report),
+      status: () => Promise.resolve(report),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 }),
+      dashboard
+    };
+
+    for (const port of ["0", "65536", "1.5", "not-a-port", "+3000", " 3000"]) {
+      expect(await runCli(["dashboard", "--port", port], { services, writeOut: vi.fn(), writeErr: vi.fn() })).toBe(2);
+    }
+    expect(dashboard).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dashboard CLI action pending until its service stops", async () => {
+    let stop: (() => void) | undefined;
+    const dashboard = vi.fn(() => new Promise<void>(resolve => { stop = resolve; }));
+    const services = {
+      doctor: () => Promise.resolve(report),
+      status: () => Promise.resolve(report),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 }),
+      dashboard
+    };
+    let settled = false;
+
+    const pending = runCli(["dashboard", "--no-open"], { services, writeOut: vi.fn() }).then(code => {
+      settled = true;
+      return code;
+    });
+    await vi.waitFor(() => { expect(dashboard).toHaveBeenCalledOnce(); });
+    expect(settled).toBe(false);
+    stop?.();
+    await expect(pending).resolves.toBe(0);
+  });
+
   it("runs the prerequisite check without a model probe", async () => {
     const output: string[] = [];
     const prerequisiteReport = await runPrerequisites({

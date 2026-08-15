@@ -103,7 +103,7 @@ function redactPortableAbsolutePaths(value: string): string {
   return redacted;
 }
 
-function safeDisplayText(value: string, maximum: number): string {
+export function sanitizeDashboardDisplayText(value: string, maximum: number = 512): string {
   const withoutLineBreaks = value.replace(/[\r\n\u2028\u2029]/gu, "");
   const withoutControls = Array.from(withoutLineBreaks, character => {
     const codePoint = character.codePointAt(0);
@@ -116,6 +116,8 @@ function safeDisplayText(value: string, maximum: number): string {
     .trim();
   return (redacted || "Unavailable").slice(0, maximum);
 }
+
+const safeDisplayText = sanitizeDashboardDisplayText;
 
 function activityFor(event: DashboardEvent, sequence: number, at: string): DashboardActivity {
   switch (event.type) {

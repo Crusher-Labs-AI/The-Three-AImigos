@@ -30,13 +30,13 @@ function isPathTokenCharacter(character: string): boolean {
   return /[\p{L}\p{N}_.~+\-/\\]/u.test(character);
 }
 
-function isPathBoundary(value: string, index: number): boolean {
+function isPathStartBoundary(value: string, index: number): boolean {
   if (index === 0) return true;
-  return !isPathTokenCharacter(value[index - 1] ?? "");
+  return !/[\p{L}\p{N}_]/u.test(value[index - 1] ?? "");
 }
 
 function isPortableAbsolutePathStart(value: string, index: number): boolean {
-  if (!isPathBoundary(value, index)) return false;
+  if (!isPathStartBoundary(value, index)) return false;
   const current = value[index];
   const next = value[index + 1];
   const afterNext = value[index + 2];

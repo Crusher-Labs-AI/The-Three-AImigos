@@ -15,6 +15,32 @@ import { WorkflowRequestSchema, type WorkflowRequest } from "../../src/orchestra
 
 const roots: string[] = [];
 
+const asciiPunctuationDelimiters = Array.from(
+  { length: 94 },
+  (_, index) => String.fromCharCode(index + 33)
+).filter(character => !/[A-Za-z0-9_]/u.test(character));
+
+const punctuationDelimitedPathCases = asciiPunctuationDelimiters.flatMap(delimiter => [
+  {
+    label: `drive path after ${JSON.stringify(delimiter)}`,
+    delimiter,
+    path: "C:\\Users\\Alice\\private-file+notes.txt",
+    privatePortion: "Users\\Alice"
+  },
+  {
+    label: `UNC path after ${JSON.stringify(delimiter)}`,
+    delimiter,
+    path: "\\\\fileserver\\Alice\\private-file+notes.txt",
+    privatePortion: "fileserver\\Alice"
+  },
+  {
+    label: `POSIX path after ${JSON.stringify(delimiter)}`,
+    delimiter,
+    path: "/home/Alice/private-file+notes.txt",
+    privatePortion: "/home/Alice"
+  }
+]);
+
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
@@ -361,6 +387,53 @@ describe("atomic dashboard snapshots", () => {
       await readFile(dashboardCurrentPath(root), "utf8")
     ) as unknown);
     expect(snapshot.objective).toBe(expected);
+  });
+
+  it.each(punctuationDelimitedPathCases)(
+    "redacts a $label while preserving its delimiter and surrounding prose",
+    async ({ delimiter, path, privatePortion }) => {
+      const root = await temporaryRoot();
+      const request = workflowRequest(root);
+      request.objective = `Before${delimiter}${path}; after approval.`;
+      const observe = createDashboardObserver(root, request);
+
+      await observe(event({
+        type: "workflow-started",
+        runId: request.runId,
+        expectedProviderCalls: 1,
+        maxAuditRounds: 2
+      }));
+
+      const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+        await readFile(dashboardCurrentPath(root), "utf8")
+      ) as unknown);
+      expect(snapshot.objective).toBe(`Before${delimiter}[PATH]; after approval.`);
+      expect(snapshot.objective).not.toContain(path);
+      expect(snapshot.objective).not.toContain(privatePortion);
+    }
+  );
+
+  it.each([
+    "C:\\Users\\Alice\\private-file+notes.txt",
+    "\\\\fileserver\\Alice\\private-file+notes.txt",
+    "/home/Alice/private-file+notes.txt"
+  ])("does not treat alphanumeric or underscore adjacency as a path boundary for %s", async path => {
+    const root = await temporaryRoot();
+    const request = workflowRequest(root);
+    request.objective = `Alpha${path} Under_${path}`;
+    const observe = createDashboardObserver(root, request);
+
+    await observe(event({
+      type: "workflow-started",
+      runId: request.runId,
+      expectedProviderCalls: 1,
+      maxAuditRounds: 2
+    }));
+
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(root), "utf8")
+    ) as unknown);
+    expect(snapshot.objective).toBe(`Alpha${path} Under_${path}`);
   });
 
   it("counts dispatched provider calls separately from successful and failed outcomes", async () => {

@@ -152,6 +152,12 @@ Authorized collaborators use an authenticated GitHub CLI session to download the
 
 ```powershell
 winget install GitHub.cli
+```
+
+Close VS Code and every PowerShell window, then reopen VS Code and start a new PowerShell terminal. Verify that the refreshed PATH can find GitHub CLI before authentication or download:
+
+```powershell
+gh --version
 gh auth login
 gh auth status
 gh release download v1.1.0-beta.1 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.1.tgz" --pattern "SHA256SUMS.txt"

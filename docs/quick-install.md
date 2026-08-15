@@ -102,6 +102,12 @@ This step is required only while the repository and release are private:
 
 ```powershell
 winget install GitHub.cli
+```
+
+Close VS Code and every PowerShell window so the newly installed GitHub CLI is added to the next terminal's PATH. Reopen VS Code, start a new PowerShell terminal, and verify the command before signing in:
+
+```powershell
+gh --version
 gh auth login
 gh auth status
 ```

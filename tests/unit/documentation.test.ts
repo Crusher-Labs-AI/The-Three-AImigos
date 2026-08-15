@@ -122,6 +122,31 @@ describe("public documentation", () => {
     expect(quickInstall).not.toMatch(/Set-Location[^\r\n]*your-project[\s\S]{0,240}(?:npm ci|npm run build|npm link)/i);
   });
 
+  it("keeps release links stable and restarts the terminal before GitHub authentication", async () => {
+    const releaseNotes = await readFile("docs/release-notes-v1.1.0-beta.1.md", "utf8");
+    const releaseLinks = [...releaseNotes.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)]
+      .map(match => match[1]);
+
+    expect(releaseLinks).toEqual([
+      "https://github.com/iambigd60/The-Three-AImigos/blob/v1.1.0-beta.1/docs/quick-install.md"
+    ]);
+
+    for (const path of ["docs/quick-install.md", "docs/installation.md"] as const) {
+      const content = await readFile(path, "utf8");
+      const installIndex = content.indexOf("winget install GitHub.cli");
+      const restartIndex = content.indexOf("Close VS Code and every PowerShell window", installIndex);
+      const versionIndex = content.indexOf("gh --version", restartIndex);
+      const authIndex = content.indexOf("gh auth login", versionIndex);
+      const downloadIndex = content.indexOf("gh release download", authIndex);
+
+      expect(installIndex, `${path}: GitHub CLI install`).toBeGreaterThanOrEqual(0);
+      expect(restartIndex, `${path}: terminal restart`).toBeGreaterThan(installIndex);
+      expect(versionIndex, `${path}: GitHub CLI verification`).toBeGreaterThan(restartIndex);
+      expect(authIndex, `${path}: GitHub authentication`).toBeGreaterThan(versionIndex);
+      expect(downloadIndex, `${path}: release download`).toBeGreaterThan(authIndex);
+    }
+  });
+
   it("documents provider prerequisites and the real local host destinations", async () => {
     const { all } = await readPublicDocs();
     for (const value of [

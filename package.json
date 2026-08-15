@@ -38,6 +38,7 @@
   },
   "scripts": {
     "build": "tsup",
+    "prepack": "npm run build",
     "prerequisites": "npm run build && node dist/cli.js prerequisites",
     "setup:path": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-path.ps1",
     "typecheck": "tsc --noEmit",

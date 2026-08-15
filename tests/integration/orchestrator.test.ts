@@ -254,6 +254,103 @@ describe("workflow orchestration", () => {
     });
   });
 
+  it("accounts for every dispatched provider call when a later call times out", async () => {
+    const invocations: ProviderInvocation[] = [];
+    const summaries: unknown[] = [];
+    const registry = registryFor((provider, invocation) => {
+      invocations.push(invocation);
+      if (invocation.role === "architect") {
+        return Promise.resolve({
+          ...completed(provider, invocation),
+          usage: {
+            inputTokens: 10,
+            outputTokens: 4,
+            totalTokens: 14,
+            reporting: "exact"
+          }
+        });
+      }
+      return Promise.resolve({
+        provider,
+        role: invocation.role,
+        modelId: invocation.modelId,
+        observedModelId: invocation.modelId,
+        state: "timed-out",
+        recovery: ["retry"]
+      });
+    });
+
+    const result = await runWorkflow(request(config()), {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      }
+    });
+
+    expect(result.state).toBe("timed-out");
+    expect(invocations.map(invocation => invocation.role)).toEqual(["architect", "auditor"]);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      usage: {
+        reporting: "not-reported",
+        coverage: {
+          completeInvocations: 1,
+          totalInvocations: 2
+        }
+      }
+    });
+  });
+
+  it("retains valid usage reported by a dispatched provider failure", async () => {
+    const invocations: ProviderInvocation[] = [];
+    const summaries: unknown[] = [];
+    const registry = registryFor((provider, invocation) => {
+      invocations.push(invocation);
+      return Promise.resolve({
+        provider,
+        role: invocation.role,
+        modelId: invocation.modelId,
+        observedModelId: invocation.modelId,
+        state: "timed-out",
+        recovery: ["retry"],
+        usage: {
+          inputTokens: 6,
+          outputTokens: 2,
+          totalTokens: 8,
+          reporting: "exact"
+        }
+      });
+    });
+
+    const result = await runWorkflow(request(config("focused"), {
+      focusedRole: "architect"
+    }), {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      }
+    });
+
+    expect(result.state).toBe("timed-out");
+    expect(invocations).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      usage: {
+        inputTokens: 6,
+        outputTokens: 2,
+        totalTokens: 8,
+        reporting: "exact",
+        coverage: {
+          completeInvocations: 1,
+          totalInvocations: 1
+        }
+      }
+    });
+  });
+
   it("emits ordered workflow, role, handoff, audit, correction, and completion events", async () => {
     const events: DashboardEvent[] = [];
     let auditorCalls = 0;
@@ -337,8 +434,36 @@ describe("workflow orchestration", () => {
     expect(observerCalls).toBeGreaterThan(0);
   });
 
+  it("delivers later and terminal events when an observer takes longer than 50 ms", async () => {
+    const events: DashboardEvent["type"][] = [];
+    const registry = registryFor((provider, invocation) => Promise.resolve(completed(provider, invocation)));
+
+    const result = await runWorkflow(request(config("focused"), {
+      focusedRole: "architect"
+    }), {
+      registry,
+      disclose: vi.fn(),
+      onEvent: async event => {
+        await new Promise(resolveDelay => { setTimeout(resolveDelay, 75); });
+        events.push(event.type);
+      }
+    });
+    await new Promise(resolveDelay => { setTimeout(resolveDelay, 100); });
+
+    expect(result.state).toBe("completed");
+    expect(events).toEqual([
+      "workflow-started",
+      "role-started",
+      "provider-call-started",
+      "provider-call-completed",
+      "role-completed",
+      "workflow-completed"
+    ]);
+  });
+
   it("abandons a never-settling observer without blocking or repeating provider execution", async () => {
     let providerCalls = 0;
+    let observerCalls = 0;
     const registry = registryFor((provider, invocation) => {
       providerCalls += 1;
       return Promise.resolve(completed(provider, invocation));
@@ -348,7 +473,10 @@ describe("workflow orchestration", () => {
     }), {
       registry,
       disclose: vi.fn(),
-      onEvent: () => new Promise<void>(() => undefined)
+      onEvent: () => {
+        observerCalls += 1;
+        return new Promise<void>(() => undefined);
+      }
     });
 
     const outcome = await Promise.race([
@@ -366,6 +494,7 @@ describe("workflow orchestration", () => {
       }
     });
     expect(providerCalls).toBe(1);
+    expect(observerCalls).toBeLessThanOrEqual(4);
   });
 
   it("keeps Focused bounded to the selected role", async () => {

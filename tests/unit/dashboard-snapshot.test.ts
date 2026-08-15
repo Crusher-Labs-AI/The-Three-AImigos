@@ -258,7 +258,7 @@ describe("atomic dashboard snapshots", () => {
   it("removes portable absolute paths from every persisted objective and model display", async () => {
     const root = await temporaryRoot();
     const request = workflowRequest(root);
-    request.objective = "Review C:\\Users\\Alice Smith\\private.txt, \\\\fileserver\\private share\\private.txt, and /home/alice smith/private.txt safely";
+    request.objective = "Review \"C:\\Users\\Alice Smith\\private.txt\", '\\\\fileserver\\private share\\private.txt', and [/home/alice smith/private.txt] safely";
     request.config.roles.architect.model = "C:\\Private Models\\private-architect.bin";
     request.config.roles.auditor.model = "\\\\models\\private share\\auditor.bin";
     request.config.roles.visionary.model = "/opt/private models/visionary.bin";
@@ -274,7 +274,7 @@ describe("atomic dashboard snapshots", () => {
     let snapshot = DashboardSnapshotSchema.parse(JSON.parse(
       await readFile(dashboardCurrentPath(root), "utf8")
     ) as unknown);
-    expect(snapshot.objective).toBe("[PATH]");
+    expect(snapshot.objective).toBe("Review \"[PATH]\", '[PATH]', and [[PATH]] safely");
     expect(snapshot.roles.map(role => role.model)).toEqual(["[PATH]", "[PATH]", "[PATH]"]);
 
     const eventModels = {
@@ -301,6 +301,51 @@ describe("atomic dashboard snapshots", () => {
     for (const leaked of ["Alice Smith", "fileserver", "Private Models", "private-architect", "runtime-server", "/srv/private"]) {
       expect(serialized).not.toContain(leaked);
     }
+  });
+
+  it.each([
+    {
+      label: "a bracket-delimited POSIX path",
+      objective: "Inspect [/home/alice/private.txt], then summarize findings.",
+      expected: "Inspect [[PATH]], then summarize findings."
+    },
+    {
+      label: "a quoted Windows path containing spaces",
+      objective: "Inspect \"C:\\Users\\Alice Smith\\private.txt\"; then summarize findings.",
+      expected: "Inspect \"[PATH]\"; then summarize findings."
+    },
+    {
+      label: "a quoted UNC path containing spaces",
+      objective: "Inspect '\\\\fileserver\\private share\\private.txt', then summarize findings.",
+      expected: "Inspect '[PATH]', then summarize findings."
+    },
+    {
+      label: "a parenthesized POSIX path next to punctuation",
+      objective: "Inspect (/srv/private/release.json); then summarize findings.",
+      expected: "Inspect ([PATH]); then summarize findings."
+    },
+    {
+      label: "an ambiguous slash token without consuming following prose",
+      objective: "Review /auth flow",
+      expected: "Review [PATH] flow"
+    }
+  ])("redacts only $label", async ({ objective, expected }) => {
+    const root = await temporaryRoot();
+    const request = workflowRequest(root);
+    request.objective = objective;
+    const observe = createDashboardObserver(root, request);
+
+    await observe(event({
+      type: "workflow-started",
+      runId: request.runId,
+      expectedProviderCalls: 1,
+      maxAuditRounds: 2
+    }));
+
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(root), "utf8")
+    ) as unknown);
+    expect(snapshot.objective).toBe(expected);
   });
 
   it("counts dispatched provider calls separately from successful and failed outcomes", async () => {

@@ -26,11 +26,89 @@ const roleNames: Record<RoleId, string> = {
   visionary: "Visionary"
 };
 
-function containsPortableAbsolutePath(value: string): boolean {
-  return /[A-Za-z]:[\\/]/u.test(value)
-    || /\\\\[^\\\s]+[\\/]/u.test(value)
-    || /(?:^|[\s("'`,;=])\/\/[^/\s]+\//u.test(value)
-    || /(?:^|[\s("'`,;=])\/(?!\/)/u.test(value);
+function isPathBoundary(value: string, index: number): boolean {
+  if (index === 0) return true;
+  return /[\s("'`[\]{},;=]/u.test(value[index - 1] ?? "");
+}
+
+function isPortableAbsolutePathStart(value: string, index: number): boolean {
+  if (!isPathBoundary(value, index)) return false;
+  const current = value[index];
+  const next = value[index + 1];
+  const afterNext = value[index + 2];
+  if (current !== undefined && /[A-Za-z]/u.test(current) && next === ":") {
+    return afterNext === "\\" || afterNext === "/";
+  }
+  if (current === "\\" && next === "\\") {
+    return afterNext !== undefined && !/[\s\\]/u.test(afterNext);
+  }
+  return current === "/" && next !== undefined && !/[\s,;!?\])}'"`]/u.test(next);
+}
+
+function closingDelimiter(value: string, pathStart: number): string | undefined {
+  switch (value[pathStart - 1]) {
+    case "\"": return "\"";
+    case "'": return "'";
+    case "[": return "]";
+    case "(": return ")";
+    case "{": return "}";
+    default: return undefined;
+  }
+}
+
+function isPathTerminator(character: string): boolean {
+  return /[,;!?\])}'"`}>|]/u.test(character);
+}
+
+function pathTokenEnd(value: string, start: number): number {
+  const delimiter = closingDelimiter(value, start);
+  if (delimiter !== undefined) {
+    const end = value.indexOf(delimiter, start);
+    if (end !== -1) return end;
+  }
+
+  let cursor = start;
+  while (cursor < value.length) {
+    const character = value[cursor] ?? "";
+    if (isPathTerminator(character)) return cursor;
+    if (!/\s/u.test(character)) {
+      cursor += 1;
+      continue;
+    }
+
+    const whitespaceStart = cursor;
+    while (cursor < value.length && /\s/u.test(value[cursor] ?? "")) cursor += 1;
+    if (cursor >= value.length || isPathTerminator(value[cursor] ?? "")) return whitespaceStart;
+    let segmentEnd = cursor;
+    while (
+      segmentEnd < value.length
+      && !/\s/u.test(value[segmentEnd] ?? "")
+      && !isPathTerminator(value[segmentEnd] ?? "")
+    ) {
+      segmentEnd += 1;
+    }
+    const nextSegment = value.slice(cursor, segmentEnd);
+    if (!/[\\/]/u.test(nextSegment) && !/\.[A-Za-z0-9][A-Za-z0-9._-]{0,15}$/u.test(nextSegment)) {
+      return whitespaceStart;
+    }
+    cursor = segmentEnd;
+  }
+  return cursor;
+}
+
+function redactPortableAbsolutePaths(value: string): string {
+  let redacted = "";
+  let cursor = 0;
+  while (cursor < value.length) {
+    if (!isPortableAbsolutePathStart(value, cursor)) {
+      redacted += value[cursor] ?? "";
+      cursor += 1;
+      continue;
+    }
+    redacted += "[PATH]";
+    cursor = pathTokenEnd(value, cursor);
+  }
+  return redacted;
 }
 
 function safeDisplayText(value: string, maximum: number): string {
@@ -41,9 +119,9 @@ function safeDisplayText(value: string, maximum: number): string {
       ? ""
       : character;
   }).join("").replace(/\p{Cf}/gu, "");
-  const redacted = containsPortableAbsolutePath(withoutControls)
-    ? "[PATH]"
-    : redactSensitiveText(withoutControls).replace(/\s+/gu, " ").trim();
+  const redacted = redactSensitiveText(redactPortableAbsolutePaths(withoutControls))
+    .replace(/\s+/gu, " ")
+    .trim();
   return (redacted || "Unavailable").slice(0, maximum);
 }
 

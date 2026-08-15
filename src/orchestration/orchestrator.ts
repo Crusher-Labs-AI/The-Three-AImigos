@@ -95,7 +95,8 @@ interface WorkflowDependencies {
 
 type DashboardEventEmitter = (event: DashboardEvent) => Promise<void>;
 
-const dashboardObserverTimeoutMs = 50;
+const dashboardObserverTimeoutMs = 125;
+const maximumPendingDashboardOperations = 2;
 
 interface InvocationSuccess {
   ok: true;
@@ -239,7 +240,9 @@ function summaryFor(
   usages: readonly ProviderTokenUsage[]
 ): RunSummaryRecord & { retention: WorkflowRequest["config"]["retention"] } {
   const aggregateUsage = usages.length === 0 ? undefined : aggregateProviderTokenUsage(usages);
-  const usage = aggregateUsage?.reporting === "not-reported" ? undefined : aggregateUsage;
+  const usage = aggregateUsage?.reporting === "not-reported" && aggregateUsage.coverage === undefined
+    ? undefined
+    : aggregateUsage;
   return deepFreeze({
     retention: request.config.retention,
     runId: result.runId,
@@ -264,31 +267,36 @@ function createDashboardEventEmitter(
   observer: WorkflowDependencies["onEvent"]
 ): DashboardEventEmitter | undefined {
   if (observer === undefined) return undefined;
-  let disabled = false;
   let tail = Promise.resolve();
+  let pendingOperations = 0;
 
   return event => {
     const operation = tail.then(async () => {
-      if (disabled) return;
       try {
-        const observed = Promise.resolve().then(() => observer(
-          deepFreeze(DashboardEventSchema.parse(event))
-        ));
+        const parsed = deepFreeze(DashboardEventSchema.parse(event));
+        const isTerminal = parsed.type === "workflow-completed" || parsed.type === "workflow-failed";
+        const pendingLimit = maximumPendingDashboardOperations + (isTerminal ? 1 : 0);
+        if (pendingOperations >= pendingLimit) return;
+        pendingOperations += 1;
+        const observed = Promise.resolve()
+          .then(() => observer(parsed))
+          .then(() => undefined, () => undefined)
+          .finally(() => { pendingOperations -= 1; });
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const completed = await Promise.race([
-          observed.then(() => true, () => false),
-          new Promise<false>(resolveTimeout => {
-            timer = setTimeout(() => { resolveTimeout(false); }, dashboardObserverTimeoutMs);
+        await Promise.race([
+          observed,
+          new Promise<void>(resolveTimeout => {
+            timer = setTimeout(resolveTimeout, dashboardObserverTimeoutMs);
           })
         ]);
         if (timer !== undefined) clearTimeout(timer);
-        if (!completed) disabled = true;
       } catch {
-        disabled = true;
+        // Dashboard observation is best-effort and cannot change workflow execution.
       }
     });
-    tail = operation;
-    return operation;
+    const isolated = operation.catch(() => undefined);
+    tail = isolated;
+    return isolated;
   };
 }
 
@@ -528,6 +536,12 @@ async function executeWorkflow(
     if (projectRoot === undefined) return { ok: false, state: "permission-denied", recovery: ["stop"] };
     const assignment = request.config.roles[role];
     let providerCallDispatched = false;
+    let providerUsageRecorded = false;
+    const recordProviderUsage = (usage?: ProviderTokenUsage): void => {
+      if (!providerCallDispatched || providerUsageRecorded) return;
+      usages.push(usage ?? { reporting: "not-reported" });
+      providerUsageRecorded = true;
+    };
     if (observer !== undefined) {
       await emitDashboardEvent(observer, {
         type: "role-started",
@@ -540,8 +554,10 @@ async function executeWorkflow(
     }
     const failRole = async (
       state: InvocationFailureState,
-      recovery: RecoveryState[]
+      recovery: RecoveryState[],
+      usage?: ProviderTokenUsage
     ): Promise<InvocationFailure> => {
+      recordProviderUsage(usage);
       if (observer !== undefined) {
         if (providerCallDispatched) {
           await emitDashboardEvent(observer, {
@@ -642,16 +658,16 @@ async function executeWorkflow(
       || invocationResult.modelId !== assignment.model
       || (invocationResult.observedModelId !== undefined && invocationResult.observedModelId !== assignment.model)
     ) {
-      return failRole("malformed-response", ["retry", "reconfigure-role"]);
+      return failRole("malformed-response", ["retry", "reconfigure-role"], invocationResult.usage);
     }
     if (invocationResult.state !== "completed") {
       const recovery = invocationResult.state === "malformed-response"
         ? uniqueRecovery(invocationResult.recovery, ["retry", "reconfigure-role"])
         : uniqueRecovery(invocationResult.recovery);
-      return failRole(invocationResult.state, recovery);
+      return failRole(invocationResult.state, recovery, invocationResult.usage);
     }
     if (invocationResult.output === undefined || invocationResult.recovery.length !== 0) {
-      return failRole("malformed-response", ["retry", "reconfigure-role"]);
+      return failRole("malformed-response", ["retry", "reconfigure-role"], invocationResult.usage);
     }
 
     let response: RoleResponse;
@@ -671,10 +687,10 @@ async function executeWorkflow(
         })
       });
     } catch {
-      return failRole("malformed-response", ["retry", "reconfigure-role"]);
+      return failRole("malformed-response", ["retry", "reconfigure-role"], invocationResult.usage);
     }
     for (const file of response.files) observedFiles.add(file);
-    usages.push(invocationResult.usage ?? { reporting: "not-reported" });
+    recordProviderUsage(invocationResult.usage);
     if (observer !== undefined) {
       await emitDashboardEvent(observer, {
         type: "provider-call-completed",

@@ -553,6 +553,66 @@ describe("workflow run recording", () => {
       .not.toContain("workflow-secret");
   });
 
+  it("persists incomplete token coverage for a timed-out dispatched call", async () => {
+    const root = await workflowRoot();
+    const input = workflowRequest(root, "run-incomplete-coverage") as Record<string, unknown>;
+    input.config = { ...(input.config as Record<string, unknown>), profile: "standard" };
+    input.materialDeliverable = true;
+    delete input.focusedRole;
+    const dispatchedRoles: ProviderInvocation["role"][] = [];
+    const registry = {
+      get(provider: ProviderId) {
+        return {
+          id: provider,
+          displayName: `${provider} fixture`,
+          detect: vi.fn(),
+          discoverModels: vi.fn(),
+          validateModel: vi.fn(),
+          invoke: (invocation: ProviderInvocation): Promise<ProviderInvocationResult> => {
+            dispatchedRoles.push(invocation.role);
+            if (invocation.role === "architect") {
+              return Promise.resolve({
+                ...completedInvocation(invocation),
+                usage: {
+                  inputTokens: 10,
+                  outputTokens: 4,
+                  totalTokens: 14,
+                  reporting: "exact"
+                }
+              });
+            }
+            return Promise.resolve({
+              provider,
+              role: invocation.role,
+              modelId: invocation.modelId,
+              observedModelId: invocation.modelId,
+              state: "timed-out",
+              recovery: ["retry"]
+            });
+          }
+        };
+      }
+    };
+
+    const result = await runWorkflow(input, {
+      registry,
+      disclose: vi.fn(),
+      now: () => new Date("2026-08-13T13:30:00.000Z")
+    });
+
+    expect(result.state).toBe("timed-out");
+    expect(dispatchedRoles).toEqual(["architect", "auditor"]);
+    expect(await readJson(join(runsPath(root), "run-incomplete-coverage.summary.json"))).toMatchObject({
+      usage: {
+        reporting: "not-reported",
+        coverage: {
+          completeInvocations: 1,
+          totalInvocations: 2
+        }
+      }
+    });
+  });
+
   it("retains only validated normalized usage fields in summaries", async () => {
     const root = await temporaryRoot();
     const summary = sensitiveSummary() as Record<string, unknown>;

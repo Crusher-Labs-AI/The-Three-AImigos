@@ -27,7 +27,7 @@ All notable project changes will be recorded here.
 - The GitHub repository remains private.
 - No provider live smoke, public release, or general-availability claim is part of this documentation milestone.
 
-## [0.2.0-alpha.0] - Planned
+## [1.1.0-beta.1] - Planned
 
 The planned first prerelease contains the TypeScript CLI, shared Agent Skill, multi-host manifests, provider adapters, catalog and configuration layers, bounded orchestration, redacted records, receipt-backed installation, and fixture-backed verification. This version is not a published release until the later release gates complete.
 

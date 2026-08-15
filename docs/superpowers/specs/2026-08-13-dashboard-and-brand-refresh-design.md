@@ -4,7 +4,7 @@
 
 **Status:** Proposed for implementation
 
-**Release target:** `0.2.0-alpha.0` test package
+**Release target:** `1.1.0-beta.1` test package
 
 ## Objective
 
@@ -125,10 +125,10 @@ The dashboard reads existing project configuration through the same validated st
 
 ## Packaging and Installation
 
-The test release version becomes `0.2.0-alpha.0`. The package includes compiled CLI code plus dashboard HTML, CSS, and JavaScript assets. `npm pack` must produce a `.tgz` archive that can be installed on a clean test machine with:
+The test release version becomes `1.1.0-beta.1`. The package includes compiled CLI code plus dashboard HTML, CSS, and JavaScript assets. `npm pack` must produce a `.tgz` archive that can be installed on a clean test machine with:
 
 ```powershell
-npm install -g .\the-three-aimigos-0.2.0-alpha.0.tgz
+npm install -g .\the-three-aimigos-1.1.0-beta.1.tgz
 three-aimigos prerequisites
 three-aimigos install --host all
 three-aimigos dashboard

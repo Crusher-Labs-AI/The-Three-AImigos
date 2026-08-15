@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Ship The Three Aimigos `0.2.0-alpha.0` as an installable local test package with consistent display branding, safe Windows PATH setup, live collaboration events, normalized token usage, and a secured Crusher Labs-themed dashboard.
+**Goal:** Ship The Three Aimigos `1.1.0-beta.1` as an installable local test package with consistent display branding, safe Windows PATH setup, live collaboration events, normalized token usage, and a secured Crusher Labs-themed dashboard.
 
 **Architecture:** The existing orchestrator emits optional sanitized lifecycle events to an atomic project-local dashboard snapshot. A loopback-only keyed HTTP server exposes validated snapshot, history, provider-health, and configuration data to package-owned static dashboard assets; it has no mutation endpoints and cannot change workflow outcomes.
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - The public display name is exactly `The Three Aimigos`; lowercase machine identifiers and `iambigd60/The-Three-AImigos` remain unchanged.
-- The test release version is exactly `0.2.0-alpha.0`.
+- The test release version is exactly `1.1.0-beta.1`.
 - The dashboard is local-only, read-only, loopback-bound, session-key protected, and adds no hosted infrastructure or telemetry.
 - Dashboard recording is best-effort and must never change a valid workflow result, provider result, or Auditor verdict.
 - Snapshots never store raw prompts, complete model responses, provider stderr, credentials, account identifiers, or absolute file paths.
@@ -42,7 +42,7 @@
 
 **Interfaces:**
 - Consumes: existing package, plugin, skill, and documentation identifiers.
-- Produces: `npm run setup:path`; version `0.2.0-alpha.0`; consistent `The Three Aimigos` display copy.
+- Produces: `npm run setup:path`; version `1.1.0-beta.1`; consistent `The Three Aimigos` display copy.
 
 - [ ] **Step 1: Write failing branding and PATH tests**
 
@@ -60,7 +60,7 @@ for (const stable of ["the-three-aimigos", "three-aimigos", ".three-aimigos", "i
 
 Run: `npm run test:run -- tests/unit/path-setup.test.ts tests/unit/documentation.test.ts tests/unit/skill-package.test.ts`
 
-Expected: FAIL because `setup-path.ps1`, `setup:path`, version `0.2.0-alpha.0`, and normalized display copy do not exist yet.
+Expected: FAIL because `setup-path.ps1`, `setup:path`, version `1.1.0-beta.1`, and normalized display copy do not exist yet.
 
 - [ ] **Step 3: Implement the minimal safe PATH helper and brand update**
 
@@ -74,7 +74,7 @@ $candidateDirectories = [System.Collections.Generic.List[string]]::new()
 # Compare with OrdinalIgnoreCase and never delete or reorder unrelated entries.
 ```
 
-Set `package.json` and lockfile version to `0.2.0-alpha.0`, add:
+Set `package.json` and lockfile version to `1.1.0-beta.1`, add:
 
 ```json
 "setup:path": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-path.ps1"
@@ -90,7 +90,7 @@ Expected: PASS.
 
 Run: `npm run verify`
 
-Expected: all checks pass with version `0.2.0-alpha.0`.
+Expected: all checks pass with version `1.1.0-beta.1`.
 
 - [ ] **Step 5: Commit**
 
@@ -371,7 +371,7 @@ git commit -m "feat: add Crusher Labs dashboard interface"
 
 **Interfaces:**
 - Consumes: all commands and assets from Tasks 1-5.
-- Produces: complete testing instructions and a verified `the-three-aimigos-0.2.0-alpha.0.tgz` artifact outside Git tracking.
+- Produces: complete testing instructions and a verified `the-three-aimigos-1.1.0-beta.1.tgz` artifact outside Git tracking.
 
 - [ ] **Step 1: Write failing documentation and package tests**
 
@@ -388,7 +388,7 @@ Expected: FAIL because final documentation and tarball checks are incomplete.
 Document this exact Windows test flow:
 
 ```powershell
-npm install -g .\the-three-aimigos-0.2.0-alpha.0.tgz
+npm install -g .\the-three-aimigos-1.1.0-beta.1.tgz
 three-aimigos prerequisites
 three-aimigos install --host all
 three-aimigos dashboard
@@ -410,12 +410,12 @@ Expected: all checks pass and the expected files appear in the package list.
 npm pack
 $testPrefix = Join-Path $env:TEMP ("three-aimigos-package-test-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $testPrefix | Out-Null
-npm install --prefix $testPrefix --global .\the-three-aimigos-0.2.0-alpha.0.tgz
+npm install --prefix $testPrefix --global .\the-three-aimigos-1.1.0-beta.1.tgz
 & (Join-Path $testPrefix "three-aimigos.cmd") --version
 & (Join-Path $testPrefix "three-aimigos.cmd") prerequisites --json
 ```
 
-Expected: version `0.2.0-alpha.0`; prerequisite output is valid JSON with exit `0`, `1`, or `2` according to the isolated machine state, without provider model calls.
+Expected: version `1.1.0-beta.1`; prerequisite output is valid JSON with exit `0`, `1`, or `2` according to the isolated machine state, without provider model calls.
 
 - [ ] **Step 6: Verify dashboard startup from the installed archive**
 
@@ -424,7 +424,7 @@ Start `three-aimigos dashboard --no-open` from an initialized fixture project, r
 - [ ] **Step 7: Record artifact integrity and commit source**
 
 ```powershell
-Get-FileHash .\the-three-aimigos-0.2.0-alpha.0.tgz -Algorithm SHA256
+Get-FileHash .\the-three-aimigos-1.1.0-beta.1.tgz -Algorithm SHA256
 git status --short
 git add README.md docs CHANGELOG.md package.json .gitignore tests
 git commit -m "docs: prepare Aimigos alpha test package"

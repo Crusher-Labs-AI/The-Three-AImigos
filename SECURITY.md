@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The project is in unreleased `0.2.0-alpha.0` development. No npm version is currently published or supported for general use. Security fixes are made on the active development branch until a public prerelease policy is announced.
+The project is in unreleased `1.1.0-beta.1` development. No npm version is currently published or supported for general use. Security fixes are made on the active development branch until a public prerelease policy is announced.
 
 ## Report a vulnerability privately
 

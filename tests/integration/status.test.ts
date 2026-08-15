@@ -48,7 +48,7 @@ describe("status and CLI", () => {
     expect(await runCli(["models", "refresh", "--allow-probe"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(refresh.mock.calls).toEqual([[{ allowProbe: false }], [{ allowProbe: true }]]);
     expect(await runCli(["--version"], { services, writeOut: value => output.push(value) })).toBe(0);
-    expect(output.join("")).toContain("0.2.0-alpha.0");
+    expect(output.join("")).toContain("1.1.0-beta.1");
   });
 
   it("runs the prerequisite check without a model probe", async () => {

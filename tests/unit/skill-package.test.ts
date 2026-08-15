@@ -50,7 +50,7 @@ function documentedStartCommands(markdown: string): string[] {
   });
 }
 
-describe("Three Aimigos skill package", () => {
+describe("Three AImigos skill package", () => {
   it("publishes the PATH helper in the canonical prerelease package", async () => {
     const { manifest } = await readPackage();
 

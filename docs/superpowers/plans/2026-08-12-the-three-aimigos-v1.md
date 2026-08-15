@@ -1,8 +1,8 @@
-# The Three AIMigos v1 Implementation Plan
+# The Three AImigos v1 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build and publish The Three AIMigos as a tested multi-host plugin containing one shared Agent Skill and a TypeScript orchestration CLI.
+**Goal:** Build and publish The Three AImigos as a tested multi-host plugin containing one shared Agent Skill and a TypeScript orchestration CLI.
 
 **Architecture:** A single Node.js package owns deterministic configuration, provider discovery, subprocess invocation, model selection, workflow orchestration, and privacy-preserving records. Codex, Claude Code, and Gemini-compatible manifests package one shared skill that delegates to the CLI; provider differences stay behind adapter interfaces.
 
@@ -196,7 +196,7 @@ import packageJson from "../package.json" with { type: "json" };
 
 const program = new Command()
   .name("three-aimigos")
-  .description("Configure and run The Three AIMigos")
+  .description("Configure and run The Three AImigos")
   .version(packageJson.version);
 
 await program.parseAsync(process.argv);
@@ -224,7 +224,7 @@ Expected: `origin` points to `https://github.com/iambigd60/The-Three-AImigos.git
 
 ```powershell
 git add package.json package-lock.json tsconfig.json tsup.config.ts vitest.config.ts eslint.config.js .gitignore src/cli.ts tests/integration/cli-version.test.ts docs
-git commit -m "chore: initialize Three AIMigos package"
+git commit -m "chore: initialize Three AImigos package"
 git push -u origin main
 ```
 
@@ -724,7 +724,7 @@ Standard routes the Architect first, adds the Visionary only for declared capabi
 
 Run: `npm run test:run -- tests/unit/context.test.ts tests/integration/orchestrator.test.ts`
 
-Commit: `git commit -m "feat: orchestrate Three AIMigos workflows"`.
+Commit: `git commit -m "feat: orchestrate Three AImigos workflows"`.
 
 ## Task 11: Privacy-Preserving Run Records
 
@@ -850,7 +850,7 @@ Then run the same six fresh-context scenarios with the skill. Add only rules jus
 
 - [ ] **Step 5: Commit**
 
-Commit: `git commit -m "feat: add Three AIMigos agent skill"`.
+Commit: `git commit -m "feat: add Three AImigos agent skill"`.
 
 ## Task 14: Codex, Claude, and Gemini Plugin Packaging
 
@@ -985,7 +985,7 @@ The release workflow checks that the Git tag equals the package and manifest ver
 
 Run: `npm run verify && npm pack --dry-run`
 
-Commit: `git commit -m "ci: verify and release Three AIMigos"`.
+Commit: `git commit -m "ci: verify and release Three AImigos"`.
 
 ## Task 17: Live Smoke, Public Repository, and Prerelease
 

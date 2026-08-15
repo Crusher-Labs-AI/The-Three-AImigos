@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Ship The Three Aimigos `1.1.0-beta.1` as an installable local test package with consistent display branding, safe Windows PATH setup, live collaboration events, normalized token usage, and a secured Crusher Labs-themed dashboard.
+**Goal:** Ship The Three AImigos `1.1.0-beta.1` as an installable local test package with consistent display branding, safe Windows PATH setup, live collaboration events, normalized token usage, and a secured Crusher Labs-themed dashboard.
 
 **Architecture:** The existing orchestrator emits optional sanitized lifecycle events to an atomic project-local dashboard snapshot. A loopback-only keyed HTTP server exposes validated snapshot, history, provider-health, and configuration data to package-owned static dashboard assets; it has no mutation endpoints and cannot change workflow outcomes.
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- The public display name is exactly `The Three Aimigos`; lowercase machine identifiers and `iambigd60/The-Three-AImigos` remain unchanged.
+- The public display name is exactly `The Three AImigos`; lowercase machine identifiers and `iambigd60/The-Three-AImigos` remain unchanged.
 - The test release version is exactly `1.1.0-beta.1`.
 - The dashboard is local-only, read-only, loopback-bound, session-key protected, and adds no hosted infrastructure or telemetry.
 - Dashboard recording is best-effort and must never change a valid workflow result, provider result, or Auditor verdict.
@@ -42,15 +42,15 @@
 
 **Interfaces:**
 - Consumes: existing package, plugin, skill, and documentation identifiers.
-- Produces: `npm run setup:path`; version `1.1.0-beta.1`; consistent `The Three Aimigos` display copy.
+- Produces: `npm run setup:path`; version `1.1.0-beta.1`; consistent `The Three AImigos` display copy.
 
 - [ ] **Step 1: Write failing branding and PATH tests**
 
-Add documentation assertions that public prose contains `The Three Aimigos`, rejects `/Three AIMigos|Three AImigos/`, and still contains every stable identifier. Add a PowerShell source contract test that requires existing-directory checks, current-session PATH updates, user PATH persistence, case-insensitive deduplication, and command verification for `node`, `npm`, `git`, `claude`, `codex`, `gemini`, and `three-aimigos`.
+Add documentation assertions that public prose contains `The Three AImigos`, rejects both legacy display-case variants, and still contains every stable identifier. Add a PowerShell source contract test that requires existing-directory checks, current-session PATH updates, user PATH persistence, case-insensitive deduplication, and command verification for `node`, `npm`, `git`, `claude`, `codex`, `gemini`, and `three-aimigos`.
 
 ```ts
-expect(all).toContain("The Three Aimigos");
-expect(all).not.toMatch(/Three AIMigos|Three AImigos/);
+expect(all).toContain("The Three AImigos");
+expect(all).not.toMatch(/Three AI\u004Digos|Three A\u0069migos/);
 for (const stable of ["the-three-aimigos", "three-aimigos", ".three-aimigos", "iambigd60/The-Three-AImigos"]) {
   expect(all).toContain(stable);
 }
@@ -80,7 +80,7 @@ Set `package.json` and lockfile version to `1.1.0-beta.1`, add:
 "setup:path": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-path.ps1"
 ```
 
-Include `scripts/setup-path.ps1` in the package files list. Mechanically change presentation-only `AIMigos` and `AImigos` spellings to `Aimigos`, then restore stable GitHub repository casing where necessary.
+Include `scripts/setup-path.ps1` in the package files list. Normalize presentation-only legacy display spellings to `AImigos`, then preserve stable machine identifiers and GitHub repository casing.
 
 - [ ] **Step 4: Run focused tests and full verification**
 
@@ -96,7 +96,7 @@ Expected: all checks pass with version `1.1.0-beta.1`.
 
 ```powershell
 git add package.json package-lock.json scripts/setup-path.ps1 README.md docs skills .claude-plugin .codex-plugin gemini-extension.json src tests
-git commit -m "feat: refresh Aimigos brand and setup path"
+git commit -m "feat: refresh AImigos brand and setup path"
 ```
 
 ---
@@ -229,7 +229,7 @@ Expected: PASS; fixture workflows produce observable transitions without changin
 
 ```powershell
 git add src/dashboard src/config/paths.ts src/orchestration src/application/start.ts src/cli.ts src/runtime/run-recorder.ts tests
-git commit -m "feat: record live Aimigos workflow activity"
+git commit -m "feat: record live AImigos workflow activity"
 ```
 
 ---
@@ -427,7 +427,7 @@ Start `three-aimigos dashboard --no-open` from an initialized fixture project, r
 Get-FileHash .\the-three-aimigos-1.1.0-beta.1.tgz -Algorithm SHA256
 git status --short
 git add README.md docs CHANGELOG.md package.json .gitignore tests
-git commit -m "docs: prepare Aimigos alpha test package"
+git commit -m "docs: prepare AImigos alpha test package"
 ```
 
 Expected: the `.tgz` is ignored and not staged; all source and documentation changes are committed.

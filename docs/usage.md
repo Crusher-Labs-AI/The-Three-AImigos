@@ -1,6 +1,6 @@
 # Usage
 
-Run Three Aimigos from the project root. Initialize once with `three-aimigos init`, inspect the effective state with `three-aimigos status`, and then start an executable provider workflow with explicit repository scope.
+Run Three AImigos from the project root. Initialize once with `three-aimigos init`, inspect the effective state with `three-aimigos status`, and then start an executable provider workflow with explicit repository scope.
 
 ## CLI reference
 
@@ -58,11 +58,11 @@ Whole-repository example:
 three-aimigos start "Implement the approved release fix" --whole-repository --acceptance "npm run verify passes" --material
 ```
 
-`--acceptance`, `--path`, and `--capability` are repeatable in the CLI interface. Valid capability needs are `research`, `multimodal`, `long-context`, and `alternatives`. A media path must be accessible and included in permitted context; Three Aimigos does not claim to watch inaccessible media.
+`--acceptance`, `--path`, and `--capability` are repeatable in the CLI interface. Valid capability needs are `research`, `multimodal`, `long-context`, and `alternatives`. A media path must be accessible and included in permitted context; Three AImigos does not claim to watch inaccessible media.
 
 Use `--role architect`, `--role auditor`, or `--role visionary` only when the configured profile is Focused. Standard and Full Council own their role selection, so do not pass `--role` with those profiles.
 
-## Invoke The Three Aimigos
+## Invoke The Three AImigos
 
 Run these commands from the target project's root after `three-aimigos init` has completed successfully.
 

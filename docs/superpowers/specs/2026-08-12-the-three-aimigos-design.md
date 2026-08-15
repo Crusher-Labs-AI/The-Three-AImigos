@@ -1,15 +1,15 @@
-# The Three AIMigos Design Specification
+# The Three AImigos Design Specification
 
 **Date:** 2026-08-12
 **Status:** Approved design
-**Product:** The Three AIMigos
+**Product:** The Three AImigos
 **Distribution:** Public GitHub repository at `https://github.com/iambigd60/The-Three-AImigos` and npm package `the-three-aimigos`
 **CLI command:** `three-aimigos`
 **Skill name:** `the-three-aimigos`
 
 ## Executive Summary
 
-The Three AIMigos is an IDE-terminal orchestration tool that lets a user assign models from Anthropic, OpenAI, and Google to three distinct roles: the Architect, the Auditor, and the Visionary. xAI/Grok is an optional fourth provider. A terminal wizard validates the local environment, presents models the current user can reasonably access, records project-level role assignments, and coordinates bounded handoffs between provider-owned command-line tools.
+The Three AImigos is an IDE-terminal orchestration tool that lets a user assign models from Anthropic, OpenAI, and Google to three distinct roles: the Architect, the Auditor, and the Visionary. xAI/Grok is an optional fourth provider. A terminal wizard validates the local environment, presents models the current user can reasonably access, records project-level role assignments, and coordinates bounded handoffs between provider-owned command-line tools.
 
 The product is distributed as a multi-host plugin containing a shared Agent Skill and a TypeScript CLI. Host manifests let Codex, Claude Code, and Gemini-compatible runtimes discover the same skill. The CLI owns configuration, model discovery, subprocess execution, safety limits, and durable run summaries; the skill recognizes appropriate user requests and calls the CLI. Credentials remain with provider-owned authentication, no hosted service is required, and version 1 collects no telemetry.
 
@@ -29,7 +29,7 @@ This is a clean implementation. No prior skill text, fixed model assumptions, au
 The public product is called a plugin because it is a versioned, installable package intended for community distribution. Its behavioral component is an Agent Skill, and its execution component is the CLI.
 
 - **Plugin manifests** provide installation, metadata, namespacing, and updates for supported hosts.
-- **The shared Agent Skill** teaches each host when to initialize or invoke Three AIMigos.
+- **The shared Agent Skill** teaches each host when to initialize or invoke Three AImigos.
 - **The CLI** performs deterministic setup, validation, model discovery, orchestration, and recording.
 
 A skill alone would be adequate for a personal prompt workflow, but not for this product's wizard, subprocess control, cross-platform tests, versioned distribution, or public installation experience. The shared skill remains independently installable as a compatibility fallback when a host does not support the repository's plugin manifest.
@@ -107,7 +107,7 @@ From an IDE terminal in the project root, the user runs:
 three-aimigos init
 ```
 
-Invoking the Three AIMigos skill in an unconfigured project has the same result: the skill detects the missing project configuration and launches `three-aimigos init`.
+Invoking the Three AImigos skill in an unconfigured project has the same result: the skill detects the missing project configuration and launches `three-aimigos init`.
 
 The wizard:
 
@@ -141,8 +141,8 @@ If access can only be confirmed by making a model request, the wizard asks permi
 
 ```mermaid
 flowchart TD
-    IDE["IDE terminal"] --> Skill["Cross-runtime Three AIMigos skill"]
-    Skill --> CLI["Three AIMigos CLI"]
+    IDE["IDE terminal"] --> Skill["Cross-runtime Three AImigos skill"]
+    Skill --> CLI["Three AImigos CLI"]
     CLI --> Wizard["Setup wizard and doctor"]
     CLI --> Config["Project configuration"]
     CLI --> Catalog["Model catalog"]
@@ -350,7 +350,7 @@ The Auditor response additionally contains exactly one verdict: `APPROVED`, `CHA
 
 ## Failure Handling
 
-Three AIMigos never silently changes providers or models. A missing CLI, expired login, unsupported model, malformed response, timeout, quota limit, process crash, or denied permission results in a clear state and one or more valid recovery actions:
+Three AImigos never silently changes providers or models. A missing CLI, expired login, unsupported model, malformed response, timeout, quota limit, process crash, or denied permission results in a clear state and one or more valid recovery actions:
 
 - Retry the same model within the configured retry budget.
 - Select another `Verified` model.
@@ -363,7 +363,7 @@ Partial work is preserved and identified. Provider stderr is sanitized before di
 ## Privacy, Security, and Cost
 
 - Credentials remain in provider-owned stores and processes.
-- Three AIMigos never copies secrets into project configuration.
+- Three AImigos never copies secrets into project configuration.
 - Version 1 sends no telemetry.
 - Context is minimized per role and shown to the user before unusually broad transfers.
 - Whole-repository transfer requires an explicit task need and user-visible notice.
@@ -372,7 +372,7 @@ Partial work is preserved and identified. Provider stderr is sanitized before di
 - Default run records contain model names, timestamps, decisions, verdicts, and file paths, not full prompts or file contents.
 - Full record retention is opt-in and clearly identifies its privacy impact.
 - Diagnostics redact common token, key, cookie, authorization, and connection-string forms.
-- Provider usage may consume subscriptions, credits, or API charges; Three AIMigos does not describe provider calls as free.
+- Provider usage may consume subscriptions, credits, or API charges; Three AImigos does not describe provider calls as free.
 - Version 1 has no hosted infrastructure, so the project itself has no recurring service cost.
 
 ## Platform Requirements

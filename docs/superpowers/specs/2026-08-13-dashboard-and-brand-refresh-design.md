@@ -1,4 +1,4 @@
-# The Three Aimigos Dashboard and Brand Refresh Design
+# The Three AImigos Dashboard and Brand Refresh Design
 
 **Date:** 2026-08-13
 
@@ -8,11 +8,11 @@
 
 ## Objective
 
-Prepare The Three Aimigos for external testing by standardizing the display name, adding a local operations dashboard that shows the Architect, Auditor, and Visionary working together, and producing an installable npm package archive. The dashboard must preserve the product's local-first privacy boundary and must not add hosted infrastructure, accounts, telemetry, or recurring service cost.
+Prepare The Three AImigos for external testing by standardizing the display name, adding a local operations dashboard that shows the Architect, Auditor, and Visionary working together, and producing an installable npm package archive. The dashboard must preserve the product's local-first privacy boundary and must not add hosted infrastructure, accounts, telemetry, or recurring service cost.
 
 ## Naming Contract
 
-The public display name becomes **The Three Aimigos**. Display copy using `The Three AIMigos`, `Three AIMigos`, or `The Three AImigos` changes to `The Three Aimigos` or `Three Aimigos` as grammatically appropriate.
+The public display name becomes **The Three AImigos**. All presentation copy uses `AImigos` capitalization consistently, while stable machine identifiers remain unchanged.
 
 Stable machine identifiers do not change:
 
@@ -102,7 +102,7 @@ interface ProviderTokenUsage {
 
 Adapters parse exact non-negative integer counts only from documented structured output fields already returned by the invoked CLI. Unknown fields, malformed values, and contradictory totals are rejected rather than guessed.
 
-When exact usage is unavailable, the coordinator may calculate a conservative visible-text estimate from the prompt sent by Three Aimigos and the final response it received. That value is labeled **partial estimate** because provider-side repository context, tool calls, reasoning, caching, and hidden instructions may not be represented. Missing data is displayed as **not reported**, never as zero. The dashboard does not estimate currency cost.
+When exact usage is unavailable, the coordinator may calculate a conservative visible-text estimate from the prompt sent by Three AImigos and the final response it received. That value is labeled **partial estimate** because provider-side repository context, tool calls, reasoning, caching, and hidden instructions may not be represented. Missing data is displayed as **not reported**, never as zero. The dashboard does not estimate currency cost.
 
 Token metadata is included in the live dashboard snapshot and optional sanitized run summary. It is operational usage data, not authentication-token data, and remains subject to schema validation and size limits.
 
@@ -136,13 +136,13 @@ three-aimigos dashboard
 
 The package archive is a local test artifact and is not committed to Git. Publication to npm or a public marketplace remains a separate, explicit release action.
 
-The Windows PATH helper approved in the prior installation discussion is included in this release. It adds only existing, verified executable directories for Node/npm, Git, Claude, Codex, Gemini, and the linked or globally installed Three Aimigos CLI. It updates the current PowerShell session and the persistent user PATH without deleting or reordering unrelated entries.
+The Windows PATH helper approved in the prior installation discussion is included in this release. It adds only existing, verified executable directories for Node/npm, Git, Claude, Codex, Gemini, and the linked or globally installed Three AImigos CLI. It updates the current PowerShell session and the persistent user PATH without deleting or reordering unrelated entries.
 
 ## Testing and Verification
 
 - Unit tests cover display-name normalization, event schemas, bounded/redacted snapshots, exact and estimated token parsing, and server request authorization.
 - Integration tests cover live workflow transitions, dashboard history/config/provider-health endpoints, loopback binding, CLI options, and clean shutdown.
-- Documentation tests enforce `The Three Aimigos` display capitalization while allowing stable lowercase identifiers and the existing GitHub repository spelling.
+- Documentation tests enforce `The Three AImigos` display capitalization while allowing stable lowercase identifiers and the existing GitHub repository spelling.
 - Packaging tests inspect the tarball for compiled dashboard assets, skill files, manifests, and documentation.
 - Browser verification uses Playwright at desktop and mobile sizes to confirm the dashboard renders, updates, remains nonblank, and has no overlapping controls or text.
 - Release verification runs `npm run verify`, `npm pack --dry-run`, installs the generated tarball into an isolated temporary npm prefix, exercises non-billable commands, and records the archive path plus SHA-256 hash.
@@ -151,7 +151,7 @@ No provider model call is made solely to test the dashboard. Fixture providers d
 
 ## Delivery Estimate
 
-The display-name update alone is small: approximately 24 tracked files and 79 current `AIMigos` display occurrences, plus tests that protect stable identifiers.
+The display-name update alone is small: approximately 24 tracked files and 79 presentation references, plus tests that protect stable identifiers.
 
 The dashboard is a medium feature because the current runtime records only completed summaries and does not expose live orchestration events or normalized token usage. Expected implementation scope is four substantial delivery tasks:
 
@@ -175,7 +175,7 @@ For one senior engineer this is roughly four to seven focused working days. With
 
 ## Success Criteria
 
-- Every public display reference uses **The Three Aimigos**.
+- Every public display reference uses **The Three AImigos**.
 - Existing `three-aimigos` commands, package name, skill ID, state paths, and GitHub links continue to work unchanged.
 - A user can run the dashboard locally and see each role transition and handoff during a fixture-driven Full Council workflow.
 - Token values are visibly identified as exact, partial estimates, pending, or not reported.

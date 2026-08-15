@@ -124,13 +124,13 @@ describe("plugin manifests", () => {
       "version"
     ]);
     expect(codex.interface).toEqual({
-      displayName: "The Three Aimigos",
+      displayName: "The Three AImigos",
       shortDescription: "A multi-provider AI orchestration plugin for IDE terminals.",
       longDescription: "A multi-provider AI orchestration plugin for IDE terminals.",
       developerName: "iambigd60",
       category: "productivity",
       capabilities: ["Interactive capability only"],
-      defaultPrompt: "Use the Three Aimigos skill for the requested work."
+      defaultPrompt: "Use the Three AImigos skill for the requested work."
     });
   });
 

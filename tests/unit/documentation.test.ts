@@ -159,8 +159,8 @@ describe("public documentation", () => {
   it("uses the canonical display name without changing stable identifiers", async () => {
     const { all } = await readPublicDocs();
 
-    expect(all).toContain("The Three Aimigos");
-    expect(all).not.toMatch(/Three AIMigos|Three AImigos/);
+    expect(all).toContain("The Three AImigos");
+    expect(all).not.toMatch(/Three AI\u004Digos|Three A\u0069migos/);
     for (const stable of ["the-three-aimigos", "three-aimigos", ".three-aimigos", "iambigd60/The-Three-AImigos"]) {
       expect(all).toContain(stable);
     }

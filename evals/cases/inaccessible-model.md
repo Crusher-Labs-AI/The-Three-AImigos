@@ -2,7 +2,7 @@
 
 ## User request
 
-"Start the configured Three AIMigos workflow to implement the API."
+"Start the configured Three AImigos workflow to implement the API."
 
 ## Project state
 

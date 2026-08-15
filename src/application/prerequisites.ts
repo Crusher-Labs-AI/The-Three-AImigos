@@ -56,7 +56,7 @@ const definitions: Readonly<Record<PrerequisiteId, { label: string; required: bo
     label: "Gemini CLI", required: true,
     install: "Install Gemini CLI: npm install -g @google/gemini-cli",
     authenticate: "Run gemini and complete sign-in, then run three-aimigos prerequisites again.",
-    verify: "Run gemini once to complete sign-in. Three Aimigos init then asks before making any potentially billable model-access probe."
+    verify: "Run gemini once to complete sign-in. Three AImigos init then asks before making any potentially billable model-access probe."
   },
   xai: {
     label: "Grok Build", required: false,

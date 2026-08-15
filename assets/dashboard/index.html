@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="three-aimigos-session-key" content="__THREE_AIMIGOS_DASHBOARD_KEY__">
+    <title>The Three AImigos | Dashboard</title>
+    <link rel="stylesheet" href="/dashboard.css?key=__THREE_AIMIGOS_DASHBOARD_KEY__">
+    <script src="/dashboard.js?key=__THREE_AIMIGOS_DASHBOARD_KEY__" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to dashboard</a>
+    <header class="app-header">
+      <div class="header-bar">
+        <div class="brand" aria-label="The Three AImigos">
+          <span class="brand-mark" aria-hidden="true">#&gt;</span>
+          <span class="brand-name">The Three AImigos</span>
+          <span class="brand-suffix">.local</span>
+        </div>
+        <div class="connection" data-testid="connection-state" data-connection-state="connecting" aria-live="polite">connecting</div>
+      </div>
+      <nav aria-label="Dashboard views">
+        <div class="view-tabs" role="tablist" aria-label="Dashboard views">
+          <button id="tab-live" class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="panel-live" tabindex="0" data-view-target="live">Live Run</button>
+          <button id="tab-history" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-history" tabindex="-1" data-view-target="history">Run History</button>
+          <button id="tab-providers" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-providers" tabindex="-1" data-view-target="providers">Provider Health</button>
+          <button id="tab-config" class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-config" tabindex="-1" data-view-target="config">Configuration</button>
+        </div>
+      </nav>
+    </header>
+
+    <main id="main-content" class="app-main" tabindex="-1">
+      <section id="panel-live" class="view-panel" role="tabpanel" aria-labelledby="tab-live" data-view-panel="live">
+        <header class="view-header">
+          <div>
+            <p class="terminal-path">~/ thethreeaimigos / live-run</p>
+            <h1 data-testid="objective">Waiting for run data</h1>
+          </div>
+          <dl class="run-identity">
+            <div><dt>profile</dt><dd data-testid="run-profile">pending</dd></div>
+            <div><dt>state</dt><dd data-testid="run-state" data-state="pending">pending</dd></div>
+            <div><dt>elapsed</dt><dd data-testid="elapsed-time">--:--</dd></div>
+          </dl>
+        </header>
+
+        <section class="roles-section" aria-labelledby="roles-heading">
+          <div class="section-heading">
+            <div><p class="section-index">01 / lineup</p><h2 id="roles-heading">Role activity</h2></div>
+            <span class="section-rule" aria-hidden="true"></span>
+          </div>
+          <div class="role-grid" data-overflow-check>
+            <article class="role-card" data-role-card data-role="architect" data-status="pending">
+              <header class="role-header">
+                <span class="role-code" aria-hidden="true">A</span>
+                <div><h3>Architect</h3><p>builds</p></div>
+                <span class="status-label" data-role-status>pending</span>
+              </header>
+              <dl class="role-details">
+                <div><dt>provider</dt><dd data-role-provider>not reported</dd></div>
+                <div><dt>model</dt><dd data-role-model>not reported</dd></div>
+                <div><dt>phase</dt><dd data-role-phase>pending</dd></div>
+                <div><dt>calls</dt><dd data-role-calls>0</dd></div>
+                <div><dt>tokens</dt><dd data-role-tokens>not reported</dd></div>
+                <div><dt>quality</dt><dd data-role-quality data-usage-quality>pending</dd></div>
+              </dl>
+            </article>
+
+            <article class="role-card" data-role-card data-role="auditor" data-status="pending">
+              <header class="role-header">
+                <span class="role-code" aria-hidden="true">U</span>
+                <div><h3>Auditor</h3><p>judges</p></div>
+                <span class="status-label" data-role-status>pending</span>
+              </header>
+              <dl class="role-details">
+                <div><dt>provider</dt><dd data-role-provider>not reported</dd></div>
+                <div><dt>model</dt><dd data-role-model>not reported</dd></div>
+                <div><dt>phase</dt><dd data-role-phase>pending</dd></div>
+                <div><dt>calls</dt><dd data-role-calls>0</dd></div>
+                <div><dt>tokens</dt><dd data-role-tokens>not reported</dd></div>
+                <div><dt>quality</dt><dd data-role-quality data-usage-quality>pending</dd></div>
+              </dl>
+            </article>
+
+            <article class="role-card" data-role-card data-role="visionary" data-status="pending">
+              <header class="role-header">
+                <span class="role-code" aria-hidden="true">V</span>
+                <div><h3>Visionary</h3><p>dreams</p></div>
+                <span class="status-label" data-role-status>pending</span>
+              </header>
+              <dl class="role-details">
+                <div><dt>provider</dt><dd data-role-provider>not reported</dd></div>
+                <div><dt>model</dt><dd data-role-model>not reported</dd></div>
+                <div><dt>phase</dt><dd data-role-phase>pending</dd></div>
+                <div><dt>calls</dt><dd data-role-calls>0</dd></div>
+                <div><dt>tokens</dt><dd data-role-tokens>not reported</dd></div>
+                <div><dt>quality</dt><dd data-role-quality data-usage-quality>pending</dd></div>
+              </dl>
+            </article>
+          </div>
+        </section>
+
+        <section class="metrics-band" aria-label="Run counters" data-overflow-check>
+          <dl class="metrics-grid">
+            <div data-metric><dt>verification</dt><dd data-testid="verification-status">pending</dd></div>
+            <div data-metric><dt>provider calls</dt><dd data-testid="provider-calls">pending</dd></div>
+            <div data-metric><dt>audit rounds</dt><dd data-testid="audit-rounds">pending</dd></div>
+            <div data-metric><dt>changed files</dt><dd data-testid="changed-file-count">pending</dd></div>
+            <div data-metric><dt>fallbacks</dt><dd data-testid="fallback-count">pending</dd></div>
+          </dl>
+        </section>
+
+        <div class="live-columns">
+          <section class="activity-section" aria-labelledby="activity-heading">
+            <div class="section-heading compact"><div><p class="section-index">02 / relay</p><h2 id="activity-heading">Ordered handoffs</h2></div></div>
+            <ol class="activity-list" data-activity-list aria-live="polite"><li class="empty-row">Waiting for activity</li></ol>
+          </section>
+
+          <section class="usage-section" aria-labelledby="usage-heading">
+            <div class="section-heading compact"><div><p class="section-index">03 / meter</p><h2 id="usage-heading">Token usage</h2></div></div>
+            <div class="usage-total">
+              <span class="usage-number" data-testid="aggregate-token-total">not reported</span>
+              <span class="quality-label" data-testid="aggregate-usage-quality" data-usage-quality>pending</span>
+            </div>
+            <dl class="usage-breakdown">
+              <div><dt>input</dt><dd data-usage-input>not reported</dd></div>
+              <div><dt>cached</dt><dd data-usage-cached>not reported</dd></div>
+              <div><dt>output</dt><dd data-usage-output>not reported</dd></div>
+              <div><dt>coverage</dt><dd data-usage-coverage>not reported</dd></div>
+            </dl>
+          </section>
+        </div>
+      </section>
+
+      <section id="panel-history" class="view-panel" role="tabpanel" aria-labelledby="tab-history" data-view-panel="history" hidden>
+        <header class="view-header simple">
+          <div><p class="terminal-path">~/ thethreeaimigos / run-history</p><h1>Run history</h1></div>
+          <p class="view-status" data-history-status aria-live="polite">loading</p>
+        </header>
+        <div class="table-wrap" data-overflow-check>
+          <table class="data-table history-table">
+            <thead><tr><th scope="col">Run</th><th scope="col">Completed</th><th scope="col">Profile</th><th scope="col">State</th><th scope="col">Verdict</th><th scope="col">Files</th><th scope="col">Tokens</th><th scope="col">Quality</th></tr></thead>
+            <tbody data-history-body><tr><td colspan="8">Loading retained summaries</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="panel-providers" class="view-panel" role="tabpanel" aria-labelledby="tab-providers" data-view-panel="providers" hidden>
+        <header class="view-header simple">
+          <div><p class="terminal-path">~/ thethreeaimigos / provider-health</p><h1>Provider health</h1></div>
+          <p class="view-status" data-provider-status aria-live="polite">loading</p>
+        </header>
+        <div class="provider-list" role="list" data-provider-list data-overflow-check><p class="empty-row">Loading provider state</p></div>
+      </section>
+
+      <section id="panel-config" class="view-panel" role="tabpanel" aria-labelledby="tab-config" data-view-panel="config" hidden>
+        <header class="view-header simple">
+          <div><p class="terminal-path">~/ thethreeaimigos / configuration</p><h1>Configuration</h1></div>
+          <p class="view-status" data-config-status aria-live="polite">loading</p>
+        </header>
+        <dl class="config-summary" data-config-summary data-overflow-check>
+          <div><dt>profile</dt><dd>pending</dd></div><div><dt>audit rounds</dt><dd>pending</dd></div><div><dt>cross-provider audit</dt><dd>pending</dd></div><div><dt>retention</dt><dd>pending</dd></div><div><dt>full council</dt><dd>pending</dd></div>
+        </dl>
+        <div class="table-wrap" data-overflow-check>
+          <table class="data-table config-table">
+            <thead><tr><th scope="col">Role</th><th scope="col">Provider</th><th scope="col">Model</th><th scope="col">Availability</th></tr></thead>
+            <tbody data-config-roles><tr><td colspan="4">Loading role assignments</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer"><span>Crusher Labs AI</span><span>local / read-only</span></footer>
+  </body>
+</html>

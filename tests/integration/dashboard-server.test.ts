@@ -151,6 +151,54 @@ describe("secured local dashboard server", () => {
     expect((await fetch(authorizedUrl(server, "/%2e%2e/package.json"))).status).toBe(404);
   });
 
+  it("serves the package dashboard shell and propagates authorization only to local assets and APIs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "three-aimigos-package-dashboard-"));
+    roots.push(root);
+    const server = await startDashboardServer({
+      root,
+      assetRoot: join(process.cwd(), "assets", "dashboard"),
+      dataService: dataService(),
+      openBrowser: false
+    });
+    servers.push(server);
+
+    const response = await fetch(server.authorizedUrl);
+    const html = await response.text();
+    const key = sessionKey(server);
+    const stylesheetPath = html.match(/<link[^>]+href="([^"]+)"/u)?.[1];
+    const scriptPath = html.match(/<script[^>]+src="([^"]+)"/u)?.[1];
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-security-policy")).toBe(DASHBOARD_CONTENT_SECURITY_POLICY);
+    expect(html).toContain("<header");
+    expect(html).toContain("<nav aria-label=\"Dashboard views\"");
+    expect(html).toContain("role=\"tablist\"");
+    expect(html).toContain("<main");
+    expect(html).toContain("<footer");
+    expect(html).toContain("data-role=\"architect\"");
+    expect(html).toContain("data-role=\"auditor\"");
+    expect(html).toContain("data-role=\"visionary\"");
+    expect(html).toContain("data-usage-quality");
+    expect(html).not.toMatch(/<style\b|\sstyle=/iu);
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/iu);
+    expect(html).not.toContain("__THREE_AIMIGOS_DASHBOARD_KEY__");
+    expect(html).toContain(`content="${key}"`);
+    expect(stylesheetPath).toBe(`/dashboard.css?key=${key}`);
+    expect(scriptPath).toBe(`/dashboard.js?key=${key}`);
+
+    const stylesheet = await fetch(new URL(stylesheetPath as string, server.url));
+    const script = await fetch(new URL(scriptPath as string, server.url));
+    const css = await stylesheet.text();
+    const javascript = await script.text();
+    expect(stylesheet.status).toBe(200);
+    expect(stylesheet.headers.get("content-type")).toBe("text/css; charset=utf-8");
+    expect(script.status).toBe(200);
+    expect(script.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect(javascript).toContain("textContent");
+    expect(javascript).not.toContain("innerHTML");
+    expect(`${html}\n${css}\n${javascript}`).not.toMatch(/https?:\/\/(?!127\.0\.0\.1)/iu);
+  });
+
   it("allows GET only and applies the complete security header set to every response", async () => {
     const server = await startFixtureServer();
     const authorized = authorizedUrl(server, "/api/snapshot");

@@ -5,7 +5,7 @@ import tseslint from "typescript-eslint";
 // eslint-disable-next-line @typescript-eslint/no-deprecated
 export default tseslint.config(
   {
-    ignores: ["dist/", "coverage/"]
+    ignores: ["dist/", "coverage/", "test-results/", "playwright-report/"]
   },
   eslint.configs.recommended,
   tseslint.configs.strictTypeChecked,
@@ -15,6 +15,21 @@ export default tseslint.config(
         allowDefaultProject: ["eslint.config.js"],
         projectService: true,
         tsconfigRootDir: import.meta.dirname
+      }
+    }
+  },
+  {
+    files: ["assets/dashboard/**/*.js"],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {
+      globals: {
+        document: "readonly",
+        fetch: "readonly",
+        HTMLButtonElement: "readonly",
+        HTMLElement: "readonly",
+        HTMLMetaElement: "readonly",
+        URL: "readonly",
+        window: "readonly"
       }
     }
   }

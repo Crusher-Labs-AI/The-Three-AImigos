@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
+import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { CommanderError, Command } from "commander";
 import { isProxy } from "node:util/types";
@@ -432,7 +433,16 @@ export async function runCli(arguments_: readonly string[], options: CliOptions)
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function isDirectExecution(): boolean {
+  if (process.argv[1] === undefined) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectExecution()) {
   const writeOut = (value: string): void => { process.stdout.write(value); };
   void runCli(process.argv.slice(2), { services: createDefaultCliServices(process.cwd(), {}, writeOut), writeOut, writeErr: value => process.stderr.write(value) })
     .then(code => { process.exitCode = code; }, () => { process.exitCode = 2; });

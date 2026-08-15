@@ -47,6 +47,8 @@ Starts the local operational dashboard for the current project. The server binds
 
 The dashboard stays attached to the terminal until `Ctrl+C`. Use a second terminal in the same project for workflows. It shows Live Run, Run History, Provider Health, and Configuration without editing project or provider state. It does not add telemetry, does not host workflow content, and does not invoke providers.
 
+Live Run and Run History require `summary` or `full` retention. When retention is `none`, workflows still complete normally, but no live snapshot or run history is written; Provider Health and Configuration remain available.
+
 Token reporting is deliberately conservative:
 
 - **exact:** all covered invocations supplied exact structured token counts.

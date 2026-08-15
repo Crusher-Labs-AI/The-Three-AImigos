@@ -31,6 +31,10 @@ The npm package is not published. `npm install -g the-three-aimigos@next` remain
 - Receipt-backed installation for Codex, Claude Code, and Gemini CLI host skills.
 - Redacted project configuration, run summaries, workflow activity, and provider health reporting.
 - A local-only, session-key protected, read-only dashboard with Live Run, Run History, Provider Health, and Configuration views.
+- Snapshot publication rejects linked or replaced project paths and verifies atomic writes remain inside the physical project root.
+- Live snapshots respect retention policy: `none` writes no dashboard or run records, while `summary` and `full` enable Live Run and Run History data.
+- Visible dashboards discover future runs after empty or terminal states, and refresh history, provider health, and configuration when their tabs are activated.
+- Provider-call status reports dispatched, completed, and failed calls without treating conditional planned calls as unfinished work.
 - Dashboard token usage labeled as exact, partial estimate, pending, or not reported without inventing missing values.
 - Complete Windows installation, PATH recovery, update, uninstall, usage, security, and troubleshooting documentation.
 

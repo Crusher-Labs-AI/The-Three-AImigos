@@ -1,7 +1,8 @@
 (() => {
   "use strict";
 
-  const POLL_INTERVAL_MS = 2_000;
+  const RUNNING_POLL_INTERVAL_MS = 2_000;
+  const IDLE_POLL_INTERVAL_MS = 5_000;
   const STALE_AFTER_MS = 12_000;
   const terminalStates = new Set([
     "completed", "user-decision-required", "blocked", "malformed-response", "failed", "timed-out",
@@ -26,6 +27,10 @@
   const sessionKey = keyElement instanceof HTMLMetaElement ? keyElement.content : "";
   let liveSnapshot = null;
   let pollTimer;
+  let disposed = false;
+  let historyRefresh;
+  let providerRefresh;
+  let configRefresh;
 
   function query(selector, root = document) {
     const element = root.querySelector(selector);
@@ -160,7 +165,9 @@
 
   function renderMetrics(snapshot) {
     setText('[data-testid="verification-status"]', verification(snapshot));
-    setText('[data-testid="provider-calls"]', `${count(snapshot.providerCalls.completed)} / ${count(snapshot.providerCalls.expected)} complete`);
+    const calls = snapshot.providerCalls;
+    const planned = calls.expected > calls.dispatched ? ` · up to ${count(calls.expected)} planned` : "";
+    setText('[data-testid="provider-calls"]', `${count(calls.dispatched)} dispatched · ${count(calls.completed)} completed · ${count(calls.failed)} failed${planned}`);
     setText('[data-testid="audit-rounds"]', `${count(snapshot.auditRounds.current)} / ${count(snapshot.auditRounds.maximum)}`);
     setText('[data-testid="changed-file-count"]', count(snapshot.changedFileCount));
     setText('[data-testid="fallback-count"]', count(snapshot.fallbackCount));
@@ -340,6 +347,7 @@
   async function refreshSnapshot() {
     try {
       const payload = await readApi("/api/snapshot");
+      if (disposed) return;
       renderSnapshot(payload.snapshot ?? null);
     } catch {
       setConnection("disconnected");
@@ -348,25 +356,48 @@
 
   function schedulePoll() {
     window.clearTimeout(pollTimer);
-    if (liveSnapshot?.state !== "running" || document.visibilityState !== "visible") return;
+    if (disposed || document.visibilityState !== "visible") return;
+    const interval = liveSnapshot?.state === "running" ? RUNNING_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
     pollTimer = window.setTimeout(async () => {
       await refreshSnapshot();
       schedulePoll();
-    }, POLL_INTERVAL_MS);
+    }, interval);
+  }
+
+  function refreshHistory() {
+    historyRefresh ??= readApi("/api/history")
+      .then(payload => { if (!disposed) renderHistory(payload.runs); })
+      .catch(() => {
+        if (!disposed) showLoadFailure("[data-history-status]", "[data-history-body]", "Run history unavailable");
+      })
+      .finally(() => { historyRefresh = undefined; });
+    return historyRefresh;
+  }
+
+  function refreshProviders() {
+    providerRefresh ??= readApi("/api/providers")
+      .then(payload => { if (!disposed) renderProviders(payload.providers); })
+      .catch(() => {
+        if (!disposed) showLoadFailure("[data-provider-status]", "[data-provider-list]", "Provider health unavailable");
+      })
+      .finally(() => { providerRefresh = undefined; });
+    return providerRefresh;
+  }
+
+  function refreshConfig() {
+    configRefresh ??= readApi("/api/config")
+      .then(payload => { if (!disposed) renderConfig(payload.config); })
+      .catch(() => { if (!disposed) setText("[data-config-status]", "disconnected"); })
+      .finally(() => { configRefresh = undefined; });
+    return configRefresh;
   }
 
   async function loadInitialData() {
     await Promise.all([
       refreshSnapshot(),
-      readApi("/api/history").then(payload => { renderHistory(payload.runs); }).catch(() => {
-        showLoadFailure("[data-history-status]", "[data-history-body]", "Run history unavailable");
-      }),
-      readApi("/api/providers").then(payload => { renderProviders(payload.providers); }).catch(() => {
-        showLoadFailure("[data-provider-status]", "[data-provider-list]", "Provider health unavailable");
-      }),
-      readApi("/api/config").then(payload => { renderConfig(payload.config); }).catch(() => {
-        setText("[data-config-status]", "disconnected");
-      })
+      refreshHistory(),
+      refreshProviders(),
+      refreshConfig()
     ]);
     schedulePoll();
   }
@@ -382,6 +413,10 @@
     for (const panel of document.querySelectorAll("[data-view-panel]")) {
       if (panel instanceof HTMLElement) panel.hidden = panel.dataset.viewPanel !== target;
     }
+    if (target === "live") void refreshSnapshot().then(schedulePoll);
+    if (target === "history") void refreshHistory();
+    if (target === "providers") void refreshProviders();
+    if (target === "config") void refreshConfig();
   }
 
   function configureTabs() {
@@ -404,8 +439,13 @@
 
   document.addEventListener("visibilitychange", () => {
     window.clearTimeout(pollTimer);
-    if (document.visibilityState === "visible" && liveSnapshot?.state === "running") void refreshSnapshot().then(schedulePoll);
+    if (!disposed && document.visibilityState === "visible") void refreshSnapshot().then(schedulePoll);
   });
+
+  window.addEventListener("pagehide", () => {
+    disposed = true;
+    window.clearTimeout(pollTimer);
+  }, { once: true });
 
   configureTabs();
   void loadInitialData();

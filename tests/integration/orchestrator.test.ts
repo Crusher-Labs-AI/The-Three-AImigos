@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1053,6 +1053,32 @@ describe("workflow orchestration", () => {
 });
 
 describe("start command", () => {
+  it("completes a full workflow without dashboard snapshots when retention is none", async () => {
+    const projectConfig = config("focused", { retention: "none" });
+    const workflowRequest = request(projectConfig, { focusedRole: "architect" });
+    const registry = registryFor((provider, invocation) => Promise.resolve(completed(provider, invocation)));
+
+    const result = await runStart(workflowRequest.projectRoot, {
+      objective: workflowRequest.objective,
+      acceptanceCriteria: workflowRequest.acceptanceCriteria,
+      paths: [],
+      capabilityNeeds: [],
+      materialDeliverable: true,
+      wholeRepository: true,
+      focusedRole: "architect"
+    }, {
+      loadConfig: () => Promise.resolve(projectConfig),
+      createRunId: () => workflowRequest.runId,
+      registry,
+      disclose: vi.fn()
+    });
+
+    expect(result.state).toBe("completed");
+    expect(result.responses).toHaveLength(1);
+    await new Promise(resolveDelay => { setTimeout(resolveDelay, 100); });
+    await expect(access(dashboardCurrentPath(workflowRequest.projectRoot))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("parses each documented whole-repository start route into its intended request", async () => {
     const cases: ReadonlyArray<{
       name: string;

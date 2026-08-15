@@ -301,10 +301,12 @@ export async function runStart(
     retryBudget: 0
   }));
   let onEvent: DashboardObserver | undefined;
-  try {
-    onEvent = createObserver(root, request);
-  } catch {
-    // Dashboard setup is optional and must not block a workflow.
+  if (config.retention !== "none") {
+    try {
+      onEvent = createObserver(root, request);
+    } catch {
+      // Dashboard setup is optional and must not block a workflow.
+    }
   }
   return WorkflowResultSchema.parse(await executeWorkflow(request, {
     registry: dependencies.registry,

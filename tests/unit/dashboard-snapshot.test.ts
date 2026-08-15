@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -49,6 +49,10 @@ async function temporaryRoot(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "three-aimigos-dashboard-"));
   roots.push(root);
   return root;
+}
+
+async function linkDirectory(target: string, path: string): Promise<void> {
+  await symlink(target, path, process.platform === "win32" ? "junction" : "dir");
 }
 
 function workflowRequest(root: string): WorkflowRequest {
@@ -125,6 +129,100 @@ describe("dashboard event contracts", () => {
 });
 
 describe("atomic dashboard snapshots", () => {
+  it("refuses a linked .three-aimigos directory without writing outside the project", async () => {
+    const root = await temporaryRoot();
+    const outside = await temporaryRoot();
+    await linkDirectory(outside, join(root, ".three-aimigos"));
+    const observe = createDashboardObserver(root, workflowRequest(root));
+
+    await expect(observe(event({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 1,
+      maxAuditRounds: 2
+    }))).rejects.toThrow(/dashboard snapshot write rejected|link|reparse|outside/iu);
+
+    await expect(access(join(outside, "dashboard", "current.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("refuses a linked dashboard directory without writing outside the project", async () => {
+    const root = await temporaryRoot();
+    const outside = await temporaryRoot();
+    await mkdir(join(root, ".three-aimigos"));
+    await linkDirectory(outside, dashboardPath(root));
+    const observe = createDashboardObserver(root, workflowRequest(root));
+
+    await expect(observe(event({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 1,
+      maxAuditRounds: 2
+    }))).rejects.toThrow(/dashboard snapshot write rejected|link|reparse|outside/iu);
+
+    await expect(access(join(outside, "current.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("refuses a linked final snapshot file and preserves its outside target", async () => {
+    const root = await temporaryRoot();
+    const outside = await temporaryRoot();
+    await mkdir(dashboardPath(root), { recursive: true });
+    const outsideFile = join(outside, "outside-current.json");
+    await writeFile(outsideFile, "outside sentinel", "utf8");
+    await symlink(outsideFile, dashboardCurrentPath(root), "file");
+    const observe = createDashboardObserver(root, workflowRequest(root));
+
+    await expect(observe(event({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 1,
+      maxAuditRounds: 2
+    }))).rejects.toThrow(/dashboard snapshot write rejected|link|reparse|outside/iu);
+
+    await expect(readFile(outsideFile, "utf8")).resolves.toBe("outside sentinel");
+  });
+
+  it("refuses a pre-existing linked temporary target and preserves its outside target", async () => {
+    const root = await temporaryRoot();
+    const outside = await temporaryRoot();
+    await mkdir(dashboardPath(root), { recursive: true });
+    const outsideFile = join(outside, "outside-temp.json");
+    await writeFile(outsideFile, "outside sentinel", "utf8");
+    await symlink(outsideFile, join(dashboardPath(root), ".current.json.linked-temp.tmp"), "file");
+    const observe = createDashboardObserver(root, workflowRequest(root), {
+      createTemporaryId: () => "linked-temp"
+    });
+
+    await expect(observe(event({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 1,
+      maxAuditRounds: 2
+    }))).rejects.toThrow(/dashboard snapshot write rejected|link|reparse|exist/iu);
+
+    await expect(readFile(outsideFile, "utf8")).resolves.toBe("outside sentinel");
+  });
+
+  it("refuses publication when the dashboard directory identity changes before rename", async () => {
+    const root = await temporaryRoot();
+    const outside = await temporaryRoot();
+    const displaced = join(root, "original-dashboard");
+    const observe = createDashboardObserver(root, workflowRequest(root), {
+      beforeAtomicReplace: async () => {
+        await rename(dashboardPath(root), displaced);
+        await linkDirectory(outside, dashboardPath(root));
+      }
+    });
+
+    await expect(observe(event({
+      type: "workflow-started",
+      runId: "run-dashboard-1",
+      expectedProviderCalls: 1,
+      maxAuditRounds: 2
+    }))).rejects.toThrow(/dashboard snapshot write rejected|changed|link|reparse|outside/iu);
+
+    expect(await readdir(outside)).toEqual([]);
+  });
+
   it("stores bounded redacted activity with count-only files and normalized usage", async () => {
     const root = await temporaryRoot();
     const observe = createDashboardObserver(root, workflowRequest(root));

@@ -27,6 +27,11 @@ let server: DashboardServer;
 let snapshotReads = 0;
 let terminalSnapshot = false;
 let emptySnapshot = false;
+let snapshotRunId = "dashboard-fixture-run";
+let expectedProviderCalls = 3;
+let historyRunId = "release-dashboard";
+let openAiVersion = "0.87.0";
+let architectModel = "gpt-5.5";
 const pageErrors = new WeakMap<Page, string[]>();
 
 function fixtureDataService(): DashboardDataService {
@@ -41,7 +46,7 @@ function fixtureDataService(): DashboardDataService {
         schemaVersion: 1,
         snapshot: {
           schemaVersion: 1,
-          runId: "dashboard-fixture-run",
+          runId: snapshotRunId,
           objective: "Ship the package-ready dashboard",
           profile: "full-council",
           state: terminalSnapshot ? "completed" : "running",
@@ -77,7 +82,7 @@ function fixtureDataService(): DashboardDataService {
             }
           ],
           providerCalls: {
-            expected: 3,
+            expected: expectedProviderCalls,
             dispatched: 3,
             completed: terminalSnapshot ? 3 : 2,
             failed: 0
@@ -103,7 +108,7 @@ function fixtureDataService(): DashboardDataService {
       schemaVersion: 1,
       runs: [
         {
-          runId: "release-dashboard",
+          runId: historyRunId,
           startedAt: "2026-08-14T18:00:00.000Z",
           completedAt: "2026-08-14T18:04:12.000Z",
           profile: "full-council",
@@ -131,7 +136,7 @@ function fixtureDataService(): DashboardDataService {
       schemaVersion: 1,
       providers: [
         { provider: "anthropic", status: "authenticated", version: "1.0.93" },
-        { provider: "openai", status: "installed", version: "0.87.0" },
+        { provider: "openai", status: "installed", version: openAiVersion },
         { provider: "google-gemini", status: "verification-required", version: "0.27.3" },
         { provider: "xai", status: "unavailable" }
       ]
@@ -142,7 +147,7 @@ function fixtureDataService(): DashboardDataService {
         schemaVersion: 1,
         profile: "full-council",
         roles: {
-          architect: architectAssignment,
+          architect: { ...architectAssignment, model: architectModel },
           auditor: auditorAssignment,
           visionary: visionaryAssignment
         },
@@ -283,6 +288,11 @@ test.beforeEach(async ({ page }) => {
   snapshotReads = 0;
   terminalSnapshot = false;
   emptySnapshot = false;
+  snapshotRunId = "dashboard-fixture-run";
+  expectedProviderCalls = 3;
+  historyRunId = "release-dashboard";
+  openAiVersion = "0.87.0";
+  architectModel = "gpt-5.5";
   const errors: string[] = [];
   pageErrors.set(page, errors);
   page.on("console", message => {
@@ -312,7 +322,7 @@ test("renders and navigates all four operational views without layout failures",
   await expect(page.getByTestId("aggregate-usage-quality")).toHaveText("partial estimate");
   await expect(page.getByTestId("aggregate-token-total")).toHaveText("1,248");
   await expect(page.getByTestId("verification-status")).toHaveText("audit in progress");
-  await expect(page.getByTestId("provider-calls")).toHaveText("2 / 3 complete");
+  await expect(page.getByTestId("provider-calls")).toHaveText("3 dispatched · 2 completed · 0 failed");
   await expect(page.getByTestId("audit-rounds")).toHaveText("1 / 2");
   await expect(page.getByTestId("changed-file-count")).toHaveText("7");
   await expect(page.getByTestId("fallback-count")).toHaveText("0");
@@ -355,15 +365,68 @@ test("renders and navigates all four operational views without layout failures",
   await expect(page.getByTestId("connection-state")).toHaveText("stale");
 });
 
-test("stops polling after the live run reaches a terminal state", async ({ page }) => {
+test("discovers a first run and a later run after terminal state without reloading", async ({ page }) => {
+  emptySnapshot = true;
+  await page.reload();
+  await expectEmptyLiveRun(page);
+
+  emptySnapshot = false;
+  snapshotRunId = "future-run-1";
+  await page.clock.fastForward(5_500);
+  await expect(page.getByTestId("run-state")).toHaveText("running");
   await expect(page.getByTestId("connection-state")).toHaveText("live");
+
+  expectedProviderCalls = 5;
   terminalSnapshot = true;
   await page.clock.fastForward(2_500);
   await expect(page.getByTestId("run-state")).toHaveText("completed");
-  await expect(page.getByTestId("verification-status")).toHaveText("approved");
-  const readsAtCompletion = snapshotReads;
-  await page.clock.fastForward(10_000);
-  expect(snapshotReads).toBe(readsAtCompletion);
+  await expect(page.getByTestId("provider-calls")).toHaveText("3 dispatched · 3 completed · 0 failed · up to 5 planned");
+
+  terminalSnapshot = false;
+  expectedProviderCalls = 3;
+  snapshotRunId = "future-run-2";
+  await page.clock.fastForward(5_500);
+  await expect(page.getByTestId("run-state")).toHaveText("running");
+  await expect(page.getByTestId("objective")).toHaveText("Ship the package-ready dashboard");
+});
+
+test("stops dashboard polling after page teardown", async ({ page }) => {
+  await expect(page.getByTestId("connection-state")).toHaveText("live");
+  await page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent("pagehide")); });
+  const readsAtTeardown = snapshotReads;
+  await page.clock.fastForward(20_000);
+  expect(snapshotReads).toBe(readsAtTeardown);
+});
+
+test("suspends polling while hidden and resumes when visible", async ({ page }) => {
+  await expect(page.getByTestId("connection-state")).toHaveText("live");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const readsWhileHidden = snapshotReads;
+  await page.clock.fastForward(20_000);
+  expect(snapshotReads).toBe(readsWhileHidden);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(() => snapshotReads).toBeGreaterThan(readsWhileHidden);
+});
+
+test("refreshes history, provider health, and configuration when each tab is activated", async ({ page }) => {
+  historyRunId = "later-history-run";
+  await selectView(page, "Run History");
+  await expect(page.getByRole("row", { name: /later-history-run/u })).toBeVisible();
+
+  openAiVersion = "0.88.0";
+  await selectView(page, "Provider Health");
+  await expect(page.getByText("version 0.88.0", { exact: true })).toBeVisible();
+
+  architectModel = "gpt-5.5-refresh";
+  await selectView(page, "Configuration");
+  await expect(page.getByRole("tabpanel", { name: "Configuration" })).toContainText("gpt-5.5-refresh");
 });
 
 test("never presents missing live-run data as zero and clears stale populated values", async ({ page }) => {
@@ -383,7 +446,7 @@ test("never presents missing live-run data as zero and clears stale populated va
   emptySnapshot = false;
   await page.reload();
   await expect(page.getByTestId("aggregate-token-total")).toHaveText("1,248");
-  await expect(page.getByTestId("provider-calls")).toHaveText("2 / 3 complete");
+  await expect(page.getByTestId("provider-calls")).toHaveText("3 dispatched · 2 completed · 0 failed");
   await expect(page.locator('[data-role="architect"] [data-role-calls]')).toHaveText("1");
 
   emptySnapshot = true;

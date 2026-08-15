@@ -249,6 +249,8 @@ The dashboard stays attached to that terminal until you press `Ctrl+C`. Keep it 
 
 The dashboard is local-only, session-key protected, and read-only. It binds to loopback, does not add telemetry, does not host your work, and does not call providers. Token labels mean:
 
+Live Run and Run History data require `summary` or `full` retention. Choosing `none` disables both dashboard snapshots and run records while leaving workflows, Provider Health, and Configuration available.
+
 - **exact:** every counted invocation supplied exact structured usage.
 - **partial estimate:** all invocation totals are covered, but at least one total was estimated from visible text.
 - **pending:** the active workflow has not finished reporting usage.

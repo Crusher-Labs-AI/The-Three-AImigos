@@ -32,7 +32,7 @@ The Auditor is always read-only. The Visionary is limited to read, research, and
 - `.three-aimigos/config.json` stores project role assignments and policies, not credentials.
 - `.three-aimigos/state.json` stores machine-local provider status and is ignored by Git.
 - `.three-aimigos/runs/` stores run summaries and is ignored by Git.
-- Summary retention is the default; `none` disables run records.
+- Summary retention is the default; `none` disables run records and live dashboard snapshots.
 
 Summary records contain timestamps, relative file paths, provider/model labels, availability, state, error category, and an optional Auditor verdict. Although the schema and record layer define a `full` mode, full content requires explicit per-run confirmation and the current CLI does not expose that path. A normal `three-aimigos start` therefore writes only a summary for any non-`none` retention setting.
 
@@ -55,6 +55,8 @@ The server validates and re-redacts snapshots, history, provider health, and con
 Dashboard token labels are evidence labels, not billing statements: **exact** means all covered invocations supplied exact structured usage; **partial estimate** means complete invocation coverage includes at least one estimate; **pending** means the run is still accounting; and **not reported** means trustworthy totals are unavailable for one or more invocations. Missing values are not displayed as zero.
 
 The dashboard does not add telemetry, does not host your work, and does not call providers. It reads local redacted records. Provider workflows launched separately still use the provider CLIs and may incur their normal charges.
+
+Live Run and Run History data require `summary` or `full` retention. With retention set to `none`, workflows still run normally, but the coordinator does not publish `.three-aimigos/dashboard/current.json` or retained run records; Provider Health and Configuration remain available.
 
 ## Network services and cost
 

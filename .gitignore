@@ -6,6 +6,7 @@ dist/
 coverage/
 test-results/
 playwright-report/
+*.tgz
 .three-aimigos/state.json
 .three-aimigos/runs/
 *.tmp

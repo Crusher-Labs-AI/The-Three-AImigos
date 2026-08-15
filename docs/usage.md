@@ -11,6 +11,7 @@ three-aimigos configure
 three-aimigos doctor [--json]
 three-aimigos prerequisites [--json]
 three-aimigos models refresh [--allow-probe]
+three-aimigos dashboard [--port <port>] [--no-open]
 three-aimigos start <objective> [--acceptance <criterion>] [--path <path>] [--capability <need>] [--role <role>] [--material] [--whole-repository]
 three-aimigos status [--json]
 three-aimigos uninstall [--dry-run] [--remove-project-config]
@@ -39,6 +40,19 @@ Checks the machine before project initialization: Node.js 22+, Git, Claude Code,
 ### `models refresh`
 
 Without `--allow-probe`, refreshes documentation and local discovery data without invoking models; newly documented entries remain `known`. With `--allow-probe`, the CLI may make a bounded provider call to verify exact account access. Probes may consume subscriptions, credits, or API charges.
+
+### `dashboard`
+
+Starts the local operational dashboard for the current project. The server binds only to loopback, generates a new 256-bit session key for the process, accepts keyed read-only GET requests, and serves packaged local assets. `--port <port>` requests a specific loopback port and `--no-open` prevents automatic browser launch.
+
+The dashboard stays attached to the terminal until `Ctrl+C`. Use a second terminal in the same project for workflows. It shows Live Run, Run History, Provider Health, and Configuration without editing project or provider state. It does not add telemetry, does not host workflow content, and does not invoke providers.
+
+Token reporting is deliberately conservative:
+
+- **exact:** all covered invocations supplied exact structured token counts.
+- **partial estimate:** every invocation is covered, but at least one count was estimated.
+- **pending:** the current run has not completed token accounting.
+- **not reported:** one or more invocations did not supply trustworthy totals; any coverage ratio remains visible.
 
 ### `status`
 

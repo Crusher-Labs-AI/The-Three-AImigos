@@ -2,7 +2,9 @@
 
 ## Current release status
 
-The source repository is currently a private repository and the `next` npm prerelease is not yet published. Commands in this guide are labeled as either usable by authorized repository collaborators now or available only after publication. Do not treat a host marketplace manifest as proof that the CLI package is public.
+`v1.1.0-beta.1` is prepared as a GitHub prerelease for authorized users. The source repository is currently a private repository, so anonymous downloads and general-public installation are unavailable. The npm package is not published. Do not treat a release manifest, host marketplace manifest, or direct URL as proof that a private asset is public.
+
+For a start-to-finish Windows path, use the [Quick Install](quick-install.md).
 
 ## Requirements
 
@@ -14,13 +16,26 @@ npm --version
 git --version
 ```
 
+On Windows 11, install missing prerequisites with:
+
+```powershell
+winget install OpenJS.NodeJS.LTS
+winget install Git.Git
+```
+
 The orchestrator calls provider-owned command-line tools and relies on their local sign-in state. The current runtime requires all three core provider CLIs: Claude Code, Codex (ChatGPT), and Gemini CLI. Grok Build is optional and cannot replace a core provider yet. This means the minimum is three required CLIs, specifically the three core CLIs, rather than any interchangeable three of four.
 
 Each provider must be installed, available on `PATH`, and authenticated in the same operating-system environment where you run `three-aimigos`. The commands below may open a browser or interactive sign-in flow. Do not put API keys in `.three-aimigos/config.json`.
 
 ## Run the prerequisite check
 
-After cloning the repository, change to the Three AImigos source checkout and run this diagnostic before linking the CLI. Do not run these source-build commands from the target project.
+After installing the release tarball, run:
+
+```powershell
+three-aimigos prerequisites
+```
+
+Contributors working from an authorized source checkout can change to that checkout and run the equivalent repository diagnostic. Do not run these source-build commands from the target project.
 
 ```powershell
 Set-Location "C:\path\to\The-Three-AImigos"
@@ -28,7 +43,7 @@ npm ci
 npm run prerequisites
 ```
 
-After the CLI is installed or linked, the equivalent command is:
+The public CLI signature is:
 
 ```text
 three-aimigos prerequisites [--json]
@@ -58,12 +73,21 @@ Source: [OpenAI Codex CLI documentation](https://learn.chatgpt.com/docs/codex/cl
 
 ### Step 2: Install Claude Code
 
-On native Windows PowerShell:
+The recommended native Windows route is:
+
+```powershell
+winget install Anthropic.ClaudeCode
+claude
+```
+
+If `winget` is unavailable, first close every running Claude Code session. Then use the official PowerShell fallback:
 
 ```powershell
 irm https://claude.ai/install.ps1 | iex
 claude
 ```
+
+After the fallback, close and reopen PowerShell, then verify `Get-Command claude`, `where.exe claude`, `claude --version`, and `claude auth status`. Installing over an active Claude Code process can leave command resolution pointing at the wrong copy.
 
 On macOS, Linux, or WSL:
 
@@ -122,7 +146,33 @@ xAI/Grok support is optional in this release. Install it only when a compatible 
 
 ## Install the Three AImigos CLI
 
-### Future public prerelease
+### Private GitHub prerelease
+
+Authorized collaborators use an authenticated GitHub CLI session to download the tarball and checksum:
+
+```powershell
+winget install GitHub.cli
+gh auth login
+gh auth status
+gh release download v1.1.0-beta.1 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.1.tgz" --pattern "SHA256SUMS.txt"
+```
+
+Verify the tarball with `Get-FileHash -Algorithm SHA256` against its entry in `SHA256SUMS.txt`, then install the local file:
+
+```powershell
+npm install -g .\the-three-aimigos-1.1.0-beta.1.tgz
+three-aimigos --version
+```
+
+The expected version is `1.1.0-beta.1`. The complete copy-and-run checksum block is in [Quick Install](quick-install.md#6-verify-the-sha-256-checksum).
+
+### Future public routes
+
+The direct public GitHub command works only after the repository is public:
+
+```powershell
+npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.1/the-three-aimigos-1.1.0-beta.1.tgz
+```
 
 After the npm prerelease is published, install or update the `next` channel with:
 
@@ -130,7 +180,7 @@ After the npm prerelease is published, install or update the `next` channel with
 npm install -g the-three-aimigos@next
 ```
 
-This does not work until the package is published.
+The npm command does not work until the package is published.
 
 ### Work from this repository now
 
@@ -148,6 +198,18 @@ three-aimigos --version
 `npm link` is a development link to this checkout. Rebuild after source changes. It is not the future end-user installation route.
 
 ## Windows PATH setup
+
+For a GitHub Release or future npm installation, locate the installed package and dot-source the packaged helper to update both the current PowerShell session and the persistent user PATH:
+
+```powershell
+$PackageRoot = Join-Path (npm root -g) "the-three-aimigos"
+. (Join-Path $PackageRoot "scripts\setup-path.ps1")
+Get-Command three-aimigos
+where.exe three-aimigos
+three-aimigos --version
+```
+
+Running the installed helper with `&` instead of dot-sourcing updates only the persistent user PATH. It does not update the calling PowerShell session, so open a new PowerShell session afterward.
 
 From a repository checkout, run the persistent user-PATH setup command:
 
@@ -300,6 +362,15 @@ Use `three-aimigos doctor --json` for automation. Exit code `0` is healthy, `1` 
 
 ## Updates
 
+For the private GitHub beta, download the replacement tarball and `SHA256SUMS.txt` with `gh release download ... --clobber`, verify the new hash, then run:
+
+```powershell
+npm install -g .\the-three-aimigos-1.1.0-beta.1.tgz
+three-aimigos install --host all
+three-aimigos --version
+three-aimigos doctor
+```
+
 For a repository checkout, pull through your normal reviewed Git workflow, change to the Three AImigos source checkout, then run:
 
 ```powershell
@@ -309,7 +380,7 @@ npm run build
 three-aimigos install --host all
 ```
 
-After npm publication, rerun `npm install -g the-three-aimigos@next`, then rerun the host installer so receipt-backed skill files match the CLI package. Host-native installations follow their host's own update command and release channel.
+After npm publication, rerun `npm install -g the-three-aimigos@next`, then rerun the host installer so receipt-backed skill files match the CLI package. The npm package is not published for this private beta. Host-native installations follow their host's own update command and release channel.
 
 ## Uninstall
 

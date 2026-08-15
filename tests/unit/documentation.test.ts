@@ -4,12 +4,14 @@ import { describe, expect, it } from "vitest";
 
 const publicDocPaths = [
   "README.md",
+  "docs/quick-install.md",
   "docs/installation.md",
   "docs/usage.md",
   "docs/roles.md",
   "docs/model-catalog.md",
   "docs/security.md",
   "docs/troubleshooting.md",
+  "docs/release-notes-v1.1.0-beta.1.md",
   "CONTRIBUTING.md",
   "SECURITY.md",
   "CHANGELOG.md",
@@ -39,6 +41,7 @@ describe("public documentation", () => {
       "three-aimigos doctor [--json]",
       "three-aimigos prerequisites [--json]",
       "three-aimigos models refresh [--allow-probe]",
+      "three-aimigos dashboard [--port <port>] [--no-open]",
       "three-aimigos start <objective> [--acceptance <criterion>] [--path <path>] [--capability <need>] [--role <role>] [--material] [--whole-repository]",
       "three-aimigos status [--json]",
       "three-aimigos uninstall [--dry-run] [--remove-project-config]"
@@ -65,14 +68,14 @@ describe("public documentation", () => {
     }
   });
 
-  it("distinguishes future npm, repository, CLI-host, and host-native installation routes", async () => {
+  it("distinguishes private GitHub, future public GitHub, unpublished npm, CLI-host, and host-native routes", async () => {
     const { all } = await readPublicDocs();
     for (const value of [
       "npm install -g the-three-aimigos@next",
-      "npm ci",
-      "npm run build",
-      "npm run prerequisites",
-      "npm link",
+      "gh release download v1.1.0-beta.1",
+      "the-three-aimigos-1.1.0-beta.1.tgz",
+      "SHA256SUMS.txt",
+      "https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.1/the-three-aimigos-1.1.0-beta.1.tgz",
       "three-aimigos install --host codex",
       "three-aimigos install --host claude",
       "three-aimigos install --host gemini",
@@ -81,7 +84,42 @@ describe("public documentation", () => {
       "gemini extensions install <source>"
     ]) expect(all).toContain(value);
     expect(all).toMatch(/private repository/i);
-    expect(all).toMatch(/not yet published/i);
+    expect(all).toMatch(/authorized (?:repository )?(?:users|collaborators)/i);
+    expect(all).toMatch(/npm[^.]*not published/i);
+    expect(all).toMatch(/direct public GitHub[^.]*only after the repository is public/i);
+  });
+
+  it("provides a Windows start-to-finish release install and lifecycle guide", async () => {
+    const quickInstall = await readFile("docs/quick-install.md", "utf8");
+
+    for (const value of [
+      "winget install OpenJS.NodeJS.LTS",
+      "winget install Git.Git",
+      "npm install -g @openai/codex",
+      "winget install Anthropic.ClaudeCode",
+      "npm install -g @google/gemini-cli",
+      "npm root -g",
+      "Get-FileHash -Algorithm SHA256",
+      "Get-Command three-aimigos",
+      "where.exe three-aimigos",
+      "three-aimigos --version",
+      "three-aimigos prerequisites",
+      "three-aimigos install --host all",
+      "three-aimigos init",
+      "three-aimigos doctor",
+      "three-aimigos status",
+      "three-aimigos dashboard",
+      "npm uninstall -g the-three-aimigos"
+    ]) expect(quickInstall).toContain(value);
+
+    expect(quickInstall).toMatch(/VS Code Terminal/i);
+    expect(quickInstall).toMatch(/close every running Claude Code session/i);
+    expect(quickInstall).toMatch(/fallback[\s\S]{0,300}irm https:\/\/claude\.ai\/install\.ps1 \| iex/i);
+    expect(quickInstall).toMatch(/dot-source[^.]*current PowerShell session/i);
+    expect(quickInstall).toMatch(/persistent user PATH/i);
+    expect(quickInstall).toMatch(/Open a new PowerShell session/i);
+    expect(quickInstall).toMatch(/second terminal/i);
+    expect(quickInstall).not.toMatch(/Set-Location[^\r\n]*your-project[\s\S]{0,240}(?:npm ci|npm run build|npm link)/i);
   });
 
   it("documents provider prerequisites and the real local host destinations", async () => {
@@ -134,6 +172,12 @@ describe("public documentation", () => {
     expect(all).toContain(".three-aimigos/runs/");
     expect(all).toMatch(/does not add telemetry/i);
     expect(all).toMatch(/does not host/i);
+    expect(all).toMatch(/local-only/i);
+    expect(all).toMatch(/read-only dashboard/i);
+    expect(all).toMatch(/session key/i);
+    for (const quality of ["exact", "partial estimate", "pending", "not reported"]) {
+      expect(all).toContain(quality);
+    }
     expect(all).toMatch(/subscriptions, credits, or API charges/i);
     expect(all).toMatch(/not affiliated with Anthropic, OpenAI, Google, or xAI/i);
     expect(all).toMatch(/security vulnerabilit/i);
@@ -171,6 +215,8 @@ describe("public documentation", () => {
 
     expect(all).toContain(". .\\scripts\\setup-path.ps1");
     expect(all).toContain("npm run setup:path");
+    expect(all).toContain('$PackageRoot = Join-Path (npm root -g) "the-three-aimigos"');
+    expect(all).toContain('. (Join-Path $PackageRoot "scripts\\setup-path.ps1")');
     expect(all).toContain("does not update the calling PowerShell session");
     expect(all).toContain("Open a new PowerShell session");
   });

@@ -46,6 +46,16 @@ Redaction is best effort, not a guarantee that arbitrary confidential prose will
 
 The host installer tracks package-owned files with hashes in a receipt. It refuses to overwrite an unowned same-name skill and retains locally modified owned files. Updates and removals use recovery artifacts and bounded host directories. The installer does not edit provider authentication or unrelated marketplace entries.
 
+## Local dashboard boundary
+
+`three-aimigos dashboard [--port <port>] [--no-open]` starts a local-only, read-only dashboard. It binds to loopback rather than a network interface and generates a new 256-bit session key for each process. The key is required for the page, packaged assets, and fixed read-only API routes. Do not share the keyed URL.
+
+The server validates and re-redacts snapshots, history, provider health, and configuration at the presentation boundary. It rejects linked roots, path escapes, oversized JSON files, unknown routes, non-GET requests, and malformed records. The dashboard never writes configuration, run records, provider credentials, or workflow commands.
+
+Dashboard token labels are evidence labels, not billing statements: **exact** means all covered invocations supplied exact structured usage; **partial estimate** means complete invocation coverage includes at least one estimate; **pending** means the run is still accounting; and **not reported** means trustworthy totals are unavailable for one or more invocations. Missing values are not displayed as zero.
+
+The dashboard does not add telemetry, does not host your work, and does not call providers. It reads local redacted records. Provider workflows launched separately still use the provider CLIs and may incur their normal charges.
+
 ## Network services and cost
 
 Three AImigos does not add telemetry and does not host workflow content. Network behavior comes from provider-owned CLIs or an explicit research capability. Provider usage may consume subscriptions, credits, or API charges.

@@ -17,17 +17,19 @@ Both commands sanitize their output. Do not attach run records or provider outpu
 
 ## `three-aimigos` is not found
 
-The npm prerelease is not yet published and the source repository is private. Authorized repository collaborators should run the repository workflow from the Three AImigos source checkout, not from the target project:
+The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.1.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.1`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
+
+If installation succeeded but command discovery fails, use the helper packaged with the installed release:
 
 ```powershell
-Set-Location "C:\path\to\The-Three-AImigos"
-npm ci
-npm run build
-npm link
+$PackageRoot = Join-Path (npm root -g) "the-three-aimigos"
+. (Join-Path $PackageRoot "scripts\setup-path.ps1")
+Get-Command three-aimigos
+where.exe three-aimigos
 three-aimigos --version
 ```
 
-After the public prerelease exists, the canonical command will be `npm install -g the-three-aimigos@next`.
+Dot-sourcing updates the current PowerShell session and the persistent user PATH. Running the helper with `&` does not update the calling PowerShell session; open a new PowerShell session afterward. The direct public GitHub asset URL works only after the repository is public, and `npm install -g the-three-aimigos@next` remains unavailable until npm publication.
 
 ## Configuration is unavailable
 
@@ -71,6 +73,20 @@ Antigravity detection is informational in the current runtime. It cannot be sele
 ## An installed host cannot find the skill
 
 First confirm `three-aimigos --version` works and that `SKILL.md` exists at the destination reported by `three-aimigos install`. Then use the host-specific refresh path: start a new Codex session, use `/the-three-aimigos` or `/help` in Claude Code, or run `/skills reload` followed by `/skills list` in Gemini CLI. Marketplace-installed Claude plugins use `/the-three-aimigos:the-three-aimigos`; Gemini extensions require a CLI restart and can be checked with `gemini extensions list`.
+
+## The dashboard does not open
+
+Start it without automatic browser launch:
+
+```powershell
+three-aimigos dashboard --no-open
+```
+
+Open the complete keyed loopback URL printed by the command. The session key is required; a copied URL without its query string is rejected. If the selected port is busy, omit `--port` to let the operating system choose an available loopback port.
+
+The read-only dashboard stays attached to its terminal. Keep it running and use a second terminal for `three-aimigos start`. Stop the server with `Ctrl+C`. The dashboard is local-only, does not add telemetry, does not host your work, and does not invoke providers.
+
+If tokens show **pending**, the workflow is still running. **not reported** means one or more provider calls did not return trustworthy totals. **partial estimate** includes an estimated count. **exact** applies only when all covered invocations reported exact structured usage. These labels are intentionally not converted to zero.
 
 ## Start reports a path scope limitation or permission denied
 

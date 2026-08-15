@@ -4,6 +4,10 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
+No changes recorded after the `1.1.0-beta.1` release preparation.
+
+## [1.1.0-beta.1] - 2026-08-15
+
 ### Added
 
 - A non-billable prerequisite diagnostic available as `npm run prerequisites` or `three-aimigos prerequisites`, with actionable checks for Node.js, Git, the three core provider CLIs, and optional Grok Build.
@@ -13,6 +17,12 @@ All notable project changes will be recorded here.
 - Offline documentation contract tests covering commands, installation routes, model IDs, safety wording, source links, and legacy-brand exclusions.
 - Host activation and verification steps for local skills, Claude marketplace plugins, and Gemini extensions.
 - Npm package contents for every guide linked from the packaged README.
+- Typed, redacted workflow activity snapshots and bounded token-coverage reporting.
+- A secured local-only, session-key protected, read-only dashboard service.
+- Responsive Live Run, Run History, Provider Health, and Configuration views using packaged assets only.
+- Conservative token labels for exact, partial estimate, pending, and not reported usage.
+- A complete Windows Quick Install covering provider prerequisites, authenticated private-release download, SHA-256 verification, PATH recovery, host installation, project setup, workflows, updates, and uninstall.
+- GitHub prerelease notes and an npm package contract test that inspects the real `npm pack --json --dry-run` file list.
 
 ### Corrected
 
@@ -23,12 +33,12 @@ All notable project changes will be recorded here.
 
 ### Release status
 
-- `the-three-aimigos@next` is not yet published.
-- The GitHub repository remains private.
-- No provider live smoke, public release, or general-availability claim is part of this documentation milestone.
-
-## [1.1.0-beta.1] - Planned
-
-The planned first prerelease contains the TypeScript CLI, shared Agent Skill, multi-host manifests, provider adapters, catalog and configuration layers, bounded orchestration, redacted records, receipt-backed installation, and fixture-backed verification. This version is not a published release until the later release gates complete.
+- `v1.1.0-beta.1` is prepared as a GitHub prerelease and is available only to authorized repository users.
+- The GitHub repository remains private; no anonymous or general-public access is claimed.
+- The release assets are `the-three-aimigos-1.1.0-beta.1.tgz` and `SHA256SUMS.txt`.
+- The npm package is not published; `npm install -g the-three-aimigos@next` remains a future route.
+- No live provider calls were used to prepare the documentation or package contract.
+- See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.1]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.1

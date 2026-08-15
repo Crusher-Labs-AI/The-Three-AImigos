@@ -4,7 +4,9 @@
 
 The Three AImigos coordinates several provider-owned AI command-line tools through three deliberately different roles: the Architect, the Auditor, and the Visionary. One shared Agent Skill teaches Codex, Claude Code, or Gemini CLI when to use the workflow; the `three-aimigos` CLI owns project configuration, model selection, context boundaries, provider invocation, handoffs, and recovery reporting.
 
-> **Release status:** This repository is still private and `the-three-aimigos@next` is not yet published. The public npm command shown below is the future prerelease route, not an installation that works today. Repository collaborators can build and link the CLI from an authorized checkout.
+> **Release status:** `v1.1.0-beta.1` is prepared as a GitHub prerelease for authorized collaborators. This repository is still private, so the release is not available to the general public. The npm package is not published.
+
+**[Install the beta from start to finish on Windows](docs/quick-install.md)**
 
 ## Why three roles?
 
@@ -16,22 +18,20 @@ The profiles scale that separation from one selected role to all three. Provider
 
 ## Installation routes
 
-After the prerelease is published, the canonical npm route will be:
+Authorized collaborators install the private GitHub prerelease with an authenticated GitHub CLI session:
 
 ```powershell
-npm install -g the-three-aimigos@next
+gh release download v1.1.0-beta.1 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.1.tgz" --pattern "SHA256SUMS.txt"
+npm install -g .\the-three-aimigos-1.1.0-beta.1.tgz
 ```
 
-To work from this repository today, open a terminal in an authorized Three AImigos source checkout. Do not run these commands from the project where you intend to use the skill.
+Verify the tarball against `SHA256SUMS.txt` before installation. The complete [Quick Install](docs/quick-install.md) provides the exact checksum and PATH steps. The direct public GitHub command works only after the repository is public:
 
 ```powershell
-Set-Location "C:\path\to\The-Three-AImigos"
-npm ci
-npm run build
-npm link
+npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.1/the-three-aimigos-1.1.0-beta.1.tgz
 ```
 
-Host-native plugin and extension routes are separate distribution mechanisms. They do not replace the CLI executable. See [Installation](docs/installation.md) for provider prerequisites, current repository steps, future marketplace commands, exact integration destinations, and host-specific activation checks.
+`npm install -g the-three-aimigos@next` is not yet published. Host-native plugin and extension routes are separate distribution mechanisms and do not replace the CLI executable. See [Installation](docs/installation.md) for provider prerequisites, contributor source steps, marketplace commands, exact integration destinations, and host activation checks.
 
 ## Quick install
 
@@ -42,13 +42,10 @@ Host-native plugin and extension routes are separate distribution mechanisms. Th
 - **Grok Build** is optional. Its CLI can be installed for future xAI use, but it does not replace one of the three core providers in the current release.
 - Provider CLI access and model probes can consume a subscription, credits, or API charges.
 
-Install and authenticate the provider CLIs using the [step-by-step installation guide](docs/installation.md#install-the-provider-clis). Build and link the CLI from the Three AImigos source checkout:
+Install and authenticate the provider CLIs, then follow the private-release download and checksum steps in the [Quick Install](docs/quick-install.md). After the verified tarball is installed:
 
 ```powershell
-Set-Location "C:\path\to\The-Three-AImigos"
-npm ci
-npm run build
-npm link
+three-aimigos --version
 three-aimigos prerequisites
 three-aimigos install --host all
 ```
@@ -64,6 +61,16 @@ three-aimigos start "Review the current change and implement the accepted fixes"
 ```
 
 Run `three-aimigos prerequisites` before `init` to check Node.js, Git, all three core provider CLIs, and optional Grok Build. From an unlinked repository checkout, use `npm run prerequisites` instead. The diagnostic only runs local version and sign-in checks; it does not invoke models or make billable probes. Before `init`, `doctor` can correctly report that configuration is unavailable; follow its recovery instruction, initialize the project, and run it again. During `init`, select the **Standard** profile for the example above. See [how to invoke a workflow](docs/usage.md#invoke-the-three-aimigos) for Focused, Standard, and Full Council commands.
+
+## Local dashboard
+
+From an initialized target project, run:
+
+```powershell
+three-aimigos dashboard
+```
+
+The local-only, session-key protected, read-only dashboard stays attached to that terminal. Keep it open and run workflows from a second terminal. It does not add telemetry, does not host your work, and does not call providers. Token usage is labeled **exact**, **partial estimate**, **pending**, or **not reported** so missing provider data is never presented as zero.
 
 `--whole-repository` is currently required for executable provider workflows. Although the CLI signature retains `--path <path>` as a future-compatible interface, path-only starts fail closed before provider calls because the configured provider command surfaces cannot enforce a narrow manifest. Do not broaden a request merely to bypass that limitation. Executable starts visibly disclose whole-repository context, expected provider calls, and coordination handoffs before they occur.
 
@@ -81,12 +88,14 @@ The Three AImigos project is independent and is not affiliated with Anthropic, O
 
 ## Documentation
 
+- [Quick Install for Windows](docs/quick-install.md)
 - [Installation](docs/installation.md)
 - [Usage and CLI reference](docs/usage.md)
 - [Roles and profiles](docs/roles.md)
 - [Model catalog](docs/model-catalog.md)
 - [Security and privacy](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [Release notes for 1.1.0-beta.1](docs/release-notes-v1.1.0-beta.1.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)

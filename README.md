@@ -1,3 +1,5 @@
+![The Three Aimigos collaboration workflow](docs/assets/three-aimigos-social-1280x640.png)
+
 # The Three Aimigos
 
 The Three Aimigos coordinates several provider-owned AI command-line tools through three deliberately different roles: the Architect, the Auditor, and the Visionary. One shared Agent Skill teaches Codex, Claude Code, or Gemini CLI when to use the workflow; the `three-aimigos` CLI owns project configuration, model selection, context boundaries, provider invocation, handoffs, and recovery reporting.

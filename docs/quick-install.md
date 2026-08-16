@@ -17,6 +17,29 @@ Provider commands may use subscriptions, credits, or API charges. Installation a
 
 In VS Code, select **Terminal > New Terminal** and confirm the profile is PowerShell. Run each command in this guide in that terminal unless a step tells you to open a second terminal.
 
+### Know which directory to use
+
+Do not run this installation from `C:\WINDOWS\System32`, another Windows system directory, or an unrelated source repository. Provider CLIs treat the current directory as their workspace, so starting one from a system directory can make it search or operate in the wrong place.
+
+Use these locations as you move through the guide:
+
+| Steps | Required directory | Purpose |
+| --- | --- | --- |
+| Steps 2 through 4 | A clean setup directory under your Windows user profile | Install and authenticate Node.js, Git, provider CLIs, and GitHub CLI without treating a real project as the workspace. |
+| Steps 5 through 9 | The release directory created in step 5 | Download, verify, and install the release, then install its host integrations. |
+| Steps 10 through 12 | The target project where you want to use The Three AImigos | Create project configuration, run health checks, open the dashboard, and start workflows. |
+
+Create and enter the setup directory now:
+
+```powershell
+$SetupDirectory = Join-Path $HOME "ThreeAImigos-Setup"
+New-Item -ItemType Directory -Force -Path $SetupDirectory | Out-Null
+Set-Location $SetupDirectory
+Get-Location
+```
+
+`Get-Location` should show a path under your user profile, such as `C:\Users\YourName\ThreeAImigos-Setup`. Stop and correct the location if it shows `C:\WINDOWS\System32`.
+
 ## 2. Install Node.js and Git
 
 Install the current Node.js long-term support release and Git:
@@ -29,6 +52,8 @@ winget install Git.Git
 Close and reopen VS Code so its terminal receives the updated PATH, then verify:
 
 ```powershell
+$SetupDirectory = Join-Path $HOME "ThreeAImigos-Setup"
+Set-Location $SetupDirectory
 node --version
 npm --version
 git --version
@@ -43,11 +68,11 @@ Node must report version 22 or later.
 ```powershell
 npm install -g @openai/codex
 codex --version
-codex
+codex login
 codex login status
 ```
 
-Complete the browser or interactive sign-in opened by `codex`. Official instructions: [OpenAI Codex CLI](https://learn.chatgpt.com/docs/codex/cli).
+Complete the browser sign-in opened by `codex login`. Run `codex login status` only after the login command returns to the PowerShell prompt. Do not launch the interactive `codex` workspace until you reach your target project in step 10. Official instructions: [OpenAI Codex CLI](https://learn.chatgpt.com/docs/codex/cli).
 
 ### Claude Code
 
@@ -56,9 +81,11 @@ The recommended Windows installation is:
 ```powershell
 winget install Anthropic.ClaudeCode
 claude --version
-claude
+claude auth login
 claude auth status
 ```
+
+Complete the browser sign-in opened by `claude auth login`. Run `claude auth status` only after you are back at the PowerShell prompt.
 
 Fallback only: if the supported `winget` route is unavailable, close every running Claude Code session before using `irm https://claude.ai/install.ps1 | iex`:
 
@@ -82,7 +109,7 @@ gemini --version
 gemini
 ```
 
-Complete Gemini's interactive sign-in. Gemini CLI does not expose a separate non-billable authentication status command. Official instructions: [Gemini CLI installation](https://geminicli.com/docs/get-started/installation/).
+Complete Gemini's interactive sign-in, then press `Ctrl+C` to return to PowerShell before continuing this guide. Gemini CLI does not expose a separate non-billable authentication status command. Official instructions: [Gemini CLI installation](https://geminicli.com/docs/get-started/installation/).
 
 ### Optional Grok Build
 
@@ -107,6 +134,8 @@ winget install GitHub.cli
 Close VS Code and every PowerShell window so the newly installed GitHub CLI is added to the next terminal's PATH. Reopen VS Code, start a new PowerShell terminal, and verify the command before signing in:
 
 ```powershell
+$SetupDirectory = Join-Path $HOME "ThreeAImigos-Setup"
+Set-Location $SetupDirectory
 gh --version
 gh auth login
 gh auth status
@@ -122,6 +151,8 @@ Create a clean download directory and fetch both release assets:
 $ReleaseVersion = "v1.1.0-beta.1"
 $ReleaseDirectory = Join-Path $env:TEMP "the-three-aimigos-$ReleaseVersion"
 New-Item -ItemType Directory -Force -Path $ReleaseDirectory | Out-Null
+Set-Location $ReleaseDirectory
+Get-Location
 
 gh release download v1.1.0-beta.1 `
   --repo iambigd60/The-Three-AImigos `
@@ -132,6 +163,8 @@ gh release download v1.1.0-beta.1 `
 ```
 
 If GitHub reports that the release cannot be found, confirm `gh auth status` and ask the repository owner to grant access. A private release cannot be downloaded anonymously.
+
+Remain in `$ReleaseDirectory` through step 9. The commands use full paths where needed, but keeping this location makes the install state obvious and avoids accidentally treating another repository as the workspace.
 
 ## 6. Verify the SHA-256 checksum
 
@@ -208,7 +241,7 @@ three-aimigos --version
 
 ## 9. Check prerequisites and install host integrations
 
-These checks do not invoke provider models:
+Run these commands from the release directory. These checks do not invoke provider models, and host integration installation does not modify the project you will select in step 10:
 
 ```powershell
 three-aimigos prerequisites
@@ -229,23 +262,26 @@ Restart or reload each host after installation:
 Change to the project where you want to use The Three AImigos. These commands belong in the target project; do not run `npm ci`, `npm run build`, or `npm link` there for The Three AImigos.
 
 ```powershell
-Set-Location "C:\path\to\your-project"
+$ProjectDirectory = "C:\path\to\your-project"
+Set-Location $ProjectDirectory
+Get-Location
 three-aimigos init
 three-aimigos doctor
 three-aimigos status
 ```
 
-The `init` wizard lets you choose Focused, Standard, or Full Council and assign available providers/models. It writes `.three-aimigos/config.json` only after the selected assignments verify. There is no silent fallback.
+Replace `C:\path\to\your-project` with the real folder containing the project you want the AImigos to work on. `Get-Location` must show that project before you continue. The `init` wizard lets you choose Focused, Standard, or Full Council and assign available providers/models. It writes `.three-aimigos/config.json` only after the selected assignments verify. There is no silent fallback.
 
 ## 11. Open the local dashboard
 
 From the target project, start the dashboard in the first terminal:
 
 ```powershell
+Set-Location "C:\path\to\your-project"
 three-aimigos dashboard
 ```
 
-The dashboard stays attached to that terminal until you press `Ctrl+C`. Keep it running and use a second terminal in the same target project for workflows. `--no-open` suppresses automatic browser opening, and `--port <port>` requests a specific loopback port.
+The dashboard stays attached to that terminal until you press `Ctrl+C`. Keep it running. Open a second terminal and use `Set-Location "C:\path\to\your-project"` there too, so both terminals are in the same target project. `--no-open` suppresses automatic browser opening, and `--port <port>` requests a specific loopback port.
 
 The dashboard is local-only, session-key protected, and read-only. It binds to loopback, does not add telemetry, does not host your work, and does not call providers. Token labels mean:
 
@@ -257,6 +293,13 @@ Live Run and Run History data require `summary` or `full` retention. Choosing `n
 - **not reported:** one or more invocations did not provide trustworthy token totals; coverage shows how many calls were counted.
 
 ## 12. Start a workflow from the second terminal
+
+In the second terminal, enter the same target project before starting a workflow:
+
+```powershell
+Set-Location "C:\path\to\your-project"
+Get-Location
+```
 
 Executable workflows currently require `--whole-repository`. Path-only starts fail closed before provider calls. Use explicit acceptance criteria for work whose outcome must be judged.
 
@@ -286,11 +329,12 @@ three-aimigos start "Plan, implement, and independently review the release harde
 
 ## Update this beta
 
-Download the replacement release assets with `gh release download ... --clobber`, verify the new checksum, and install the new tarball with `npm install -g $Tarball`. Then refresh the receipt-backed host copies:
+Repeat steps 5 through 9 from the release directory: download replacement assets with `gh release download ... --clobber`, verify the new checksum, install the new tarball with `npm install -g $Tarball`, and refresh the receipt-backed host copies. Return to the target project before running `doctor`:
 
 ```powershell
 three-aimigos install --host all
 three-aimigos --version
+Set-Location "C:\path\to\your-project"
 three-aimigos doctor
 ```
 
@@ -311,6 +355,7 @@ Project configuration is preserved by default. Use `three-aimigos uninstall --dr
 ## Troubleshooting
 
 - `gh release download` fails: run `gh auth status` and confirm the signed-in account is an authorized collaborator.
+- The prompt shows `PS C:\WINDOWS\System32>`: stop, create the setup directory from step 1, and run `Set-Location $SetupDirectory` before continuing.
 - `three-aimigos` is not found: repeat the packaged PATH helper in step 8, then open a new terminal.
 - A provider is missing or signed out: run `three-aimigos prerequisites`, repair the named provider, and rerun it.
 - A host cannot see the skill: rerun `three-aimigos install --host all`, then restart or reload the host.

@@ -96,7 +96,11 @@ describe("public documentation", () => {
       "winget install OpenJS.NodeJS.LTS",
       "winget install Git.Git",
       "npm install -g @openai/codex",
+      "codex login",
+      "codex login status",
       "winget install Anthropic.ClaudeCode",
+      "claude auth login",
+      "claude auth status",
       "npm install -g @google/gemini-cli",
       "npm root -g",
       "Get-FileHash -Algorithm SHA256",
@@ -113,12 +117,20 @@ describe("public documentation", () => {
     ]) expect(quickInstall).toContain(value);
 
     expect(quickInstall).toMatch(/VS Code Terminal/i);
+    expect(quickInstall).toContain('$SetupDirectory = Join-Path $HOME "ThreeAImigos-Setup"');
+    expect(quickInstall).toContain("Set-Location $SetupDirectory");
+    expect(quickInstall).toContain("Set-Location $ReleaseDirectory");
+    expect(quickInstall).toMatch(/do not run[^.]*C:\\WINDOWS\\System32/i);
+    expect(quickInstall).toMatch(/steps 2 through 4[^.]*setup directory/i);
+    expect(quickInstall).toMatch(/steps 5 through 9[^.]*release directory/i);
+    expect(quickInstall).toMatch(/steps 10 through 12[^.]*target project/i);
     expect(quickInstall).toMatch(/close every running Claude Code session/i);
     expect(quickInstall).toMatch(/fallback[\s\S]{0,300}irm https:\/\/claude\.ai\/install\.ps1 \| iex/i);
     expect(quickInstall).toMatch(/dot-source[^.]*current PowerShell session/i);
     expect(quickInstall).toMatch(/persistent user PATH/i);
     expect(quickInstall).toMatch(/Open a new PowerShell session/i);
     expect(quickInstall).toMatch(/second terminal/i);
+    expect(quickInstall).toMatch(/second terminal[^.]*same target project/i);
     expect(quickInstall).not.toMatch(/Set-Location[^\r\n]*your-project[\s\S]{0,240}(?:npm ci|npm run build|npm link)/i);
   });
 

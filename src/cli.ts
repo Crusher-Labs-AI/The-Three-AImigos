@@ -162,7 +162,13 @@ async function withIsolatedProbeContext<T>(context: ProviderContext, action: (is
   try {
     return await action(Object.freeze({ ...context, cwd }));
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    // Cleanup is best-effort and must never discard a completed probe result. On Windows a
+    // provider CLI descendant that still holds the isolated directory as its working directory
+    // makes removal fail with EBUSY, and `force` only suppresses ENOENT. Throwing here would
+    // replace a verified probe with an unattributable command failure.
+    try {
+      await rm(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch { /* the operating system reclaims the temporary directory */ }
   }
 }
 

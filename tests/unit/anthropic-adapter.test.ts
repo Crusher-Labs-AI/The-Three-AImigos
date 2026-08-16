@@ -53,7 +53,7 @@ describe("Anthropic adapter", () => {
     const h = harness([ok("1.0.0"), ok('{"loggedIn":true}'), ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-opus-4-8","result":"OK"}')]);
     await expect(h.adapter.validateModel("claude-opus-4-8", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-opus-4-8", availability: "verified", recovery: [] });
-    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["auth", "status"], ["--print", "--model", "claude-opus-4-8", "--output-format", "json", "--permission-mode", "plan"]]);
+    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["auth", "status"], ["--print", "--model", "claude-opus-4-8", "--output-format", "json", "--strict-mcp-config", "--permission-mode", "plan"]]);
     expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
   });
 
@@ -61,7 +61,7 @@ describe("Anthropic adapter", () => {
     const h = harness([ok("1.0.0"), ok('{"loggedIn":true}'), ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-sonnet-5","result":"OK"}')]);
     await expect(h.adapter.validateModel("claude-sonnet-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-sonnet-5", availability: "verified", recovery: [] });
-    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-sonnet-5", "--output-format", "json", "--permission-mode", "plan"]);
+    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-sonnet-5", "--output-format", "json", "--strict-mcp-config", "--permission-mode", "plan"]);
     expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
   });
 
@@ -69,7 +69,14 @@ describe("Anthropic adapter", () => {
     const h = harness([ok("2.1.232"), ok('{"loggedIn":true,"authMethod":"claude.ai"}'), ok(claudeCodeResult("OK"))]);
     await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-fable-5", availability: "verified", recovery: [] });
-    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-fable-5", "--output-format", "json", "--permission-mode", "plan"]);
+    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-fable-5", "--output-format", "json", "--strict-mcp-config", "--permission-mode", "plan"]);
+  });
+
+  it("restricts MCP isolation to access probes and leaves workflow invocations unchanged", async () => {
+    const h = harness([ok(claudeCodeResult("done"))]);
+    await h.adapter.invoke({ role: "architect", modelId: "claude-fable-5", cwd: "C:/repo", prompt: "implement", timeoutMs: 1234, readOnly: false });
+    expect(h.requests.at(-1)?.args).not.toContain("--strict-mcp-config");
+    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-fable-5", "--output-format", "json"]);
   });
 
   it("observes the selected model from a real Claude Code result envelope", async () => {

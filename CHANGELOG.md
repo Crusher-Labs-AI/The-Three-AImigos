@@ -4,7 +4,21 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.2` release preparation.
+No changes recorded after the `1.1.0-beta.3` release preparation.
+
+## [1.1.0-beta.3] - 2026-08-16
+
+### Corrected
+
+- Replaced the generic `Error: command failed` response when `configure` is run before project initialization with `Project is not initialized. Run three-aimigos init first.`
+- Preserved generic error redaction for unrelated internal failures.
+
+### Release status
+
+- `v1.1.0-beta.3` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.3.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.3.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.2] - 2026-08-16
 
@@ -58,5 +72,6 @@ No changes recorded after the `1.1.0-beta.2` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.3]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.3
 [1.1.0-beta.2]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.2
 [1.1.0-beta.1]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.1

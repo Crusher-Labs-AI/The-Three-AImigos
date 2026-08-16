@@ -26,7 +26,11 @@ import { presentReport } from "./ui/presenter.js";
 import { presentPrerequisites } from "./ui/prerequisites-presenter.js";
 import { sanitizeHealthReport } from "./application/doctor.js";
 import { runInit } from "./application/init.js";
-import { runConfigure } from "./application/configure.js";
+import {
+  PROJECT_NOT_INITIALIZED_MESSAGE,
+  ProjectNotInitializedError,
+  runConfigure
+} from "./application/configure.js";
 import { createPromptWizardIO } from "./ui/wizard.js";
 import {
   presentWorkflowDisclosure,
@@ -304,6 +308,11 @@ function safeInstallError(error: unknown): string | undefined {
   return error.message === "Canonical skill is unavailable" ? error.message : undefined;
 }
 
+function safeCommandError(error: unknown): string | undefined {
+  if (isProxy(error) || !(error instanceof ProjectNotInitializedError)) return undefined;
+  return PROJECT_NOT_INITIALIZED_MESSAGE;
+}
+
 function parseDashboardPort(value: string): number {
   if (!/^[1-9][0-9]{0,4}$/u.test(value)) throw new InvalidArgumentError("Port must be an integer from 1 through 65535");
   const port = Number(value);
@@ -456,7 +465,8 @@ export async function runCli(arguments_: readonly string[], options: CliOptions)
     if (requestedHelp && !state.actionStarted && !isProxy(error) && error instanceof CommanderError && error.exitCode === 0
       && (error.code === "commander.helpDisplayed" || error.code === "commander.help")) return 0;
     const json = argumentSnapshot.some(argument => argument === "--json");
-    const message = json ? '{"error":"command failed"}\n' : "Error: command failed\n";
+    const safeMessage = safeCommandError(error) ?? "command failed";
+    const message = json ? `${JSON.stringify({ error: safeMessage })}\n` : `Error: ${safeMessage}\n`;
     if (json) options.writeOut(message);
     else if (options.writeErr !== undefined) options.writeErr(message);
     else if (options.writeError !== undefined) options.writeError(message);

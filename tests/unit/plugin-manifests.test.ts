@@ -14,7 +14,7 @@ const canonicalSkillPath = resolve(root, "skills", "the-three-aimigos", "SKILL.m
 
 const identity = {
   name: "the-three-aimigos",
-  version: "1.1.0-beta.2",
+  version: "1.1.0-beta.3",
   repository: "https://github.com/iambigd60/The-Three-AImigos",
   license: "MIT",
   author: { name: "iambigd60" }

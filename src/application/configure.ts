@@ -4,6 +4,14 @@ import type { WizardIO } from "../ui/wizard.js";
 import { refreshCatalog } from "../catalog/catalog.js";
 import type { CatalogModel, ModelCatalog } from "../catalog/types.js";
 const explicitlyApproved = (value: unknown): boolean => value === true;
+export const PROJECT_NOT_INITIALIZED_MESSAGE = "Project is not initialized. Run three-aimigos init first.";
+
+export class ProjectNotInitializedError extends Error {
+  constructor() {
+    super(PROJECT_NOT_INITIALIZED_MESSAGE);
+    this.name = "ProjectNotInitializedError";
+  }
+}
 
 export interface ConfigureOptions { root: string; io: Pick<WizardIO, "configure" | "confirmSave" | "confirmProbe">; catalog?: ModelCatalog; probeAccess?: (model: CatalogModel) => Promise<boolean> }
 
@@ -15,8 +23,22 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
+function isMissingProjectConfig(error: unknown): boolean {
+  try {
+    return typeof error === "object" && error !== null && Reflect.get(error, "code") === "ENOENT";
+  } catch {
+    return false;
+  }
+}
+
 export async function runConfigure(options: ConfigureOptions): Promise<ProjectConfig> {
-  const current = await loadProjectConfig(options.root);
+  let current: ProjectConfig;
+  try {
+    current = await loadProjectConfig(options.root);
+  } catch (error) {
+    if (isMissingProjectConfig(error)) throw new ProjectNotInitializedError();
+    throw error;
+  }
   const catalog = options.catalog ?? await refreshCatalog();
   const changes = await options.io.configure(current, catalog);
   if (changes === null) throw new Error("Configuration cancelled");

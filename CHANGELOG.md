@@ -4,7 +4,22 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.8` release preparation.
+No changes recorded after the `1.1.0-beta.9` release preparation.
+
+## [1.1.0-beta.9] - 2026-08-16
+
+### Corrected
+
+- Accepted Claude Code's valid JSON success envelope when it omits a top-level `model` field, while requiring the selected model to appear in Claude Code 2.1.232's `modelUsage` evidence.
+- Preserved fail-closed handling when Claude Code explicitly reports a different model, `modelUsage` omits the selected model, model evidence is absent, or the probe response is not exactly `OK`.
+- Added the selected model and provider to `init` verification failures without exposing provider output or credentials.
+
+### Release status
+
+- `v1.1.0-beta.9` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.9.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.9.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.8] - 2026-08-16
 

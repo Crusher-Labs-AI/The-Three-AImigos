@@ -26,7 +26,6 @@ import { presentReport } from "./ui/presenter.js";
 import { presentPrerequisites } from "./ui/prerequisites-presenter.js";
 import { sanitizeHealthReport } from "./application/doctor.js";
 import {
-  MODEL_VERIFICATION_FAILED_MESSAGE,
   ModelVerificationError,
   runInit
 } from "./application/init.js";
@@ -312,7 +311,7 @@ function safeInstallError(error: unknown): string | undefined {
 function safeCommandError(error: unknown): string | undefined {
   if (isProxy(error)) return undefined;
   if (error instanceof ProjectNotInitializedError) return PROJECT_NOT_INITIALIZED_MESSAGE;
-  if (error instanceof ModelVerificationError) return MODEL_VERIFICATION_FAILED_MESSAGE;
+  if (error instanceof ModelVerificationError) return error.message;
   return undefined;
 }
 

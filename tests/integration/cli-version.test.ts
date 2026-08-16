@@ -4,6 +4,6 @@ import { describe, expect, it } from "vitest";
 describe("three-aimigos CLI", () => {
   it("prints the package version", async () => {
     const result = await execa("node", ["dist/cli.js", "--version"]);
-    expect(result.stdout).toBe("1.1.0-beta.8");
+    expect(result.stdout).toBe("1.1.0-beta.9");
   });
 });

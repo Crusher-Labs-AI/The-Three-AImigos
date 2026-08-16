@@ -36,6 +36,17 @@ function anthropicAuth(value: string): ProviderAuthentication {
   return "unknown";
 }
 
+function observedAnthropicModel(envelope: Record<string, unknown>, requestedModelId: string): string | undefined {
+  if (typeof envelope.model === "string" && envelope.model.trim() !== "") return envelope.model;
+  const modelUsage = envelope.modelUsage;
+  if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return undefined;
+  const modelIds = Object.entries(modelUsage)
+    .filter(([modelId, usage]) => modelId.trim() !== "" && usage !== null && typeof usage === "object" && !Array.isArray(usage))
+    .map(([modelId]) => modelId);
+  if (modelIds.includes(requestedModelId)) return requestedModelId;
+  return modelIds.length === 1 ? modelIds[0] : undefined;
+}
+
 function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderInvocationResult["state"] | undefined {
   if (result.canceled) return "canceled";
   if (result.timedOut) return "timed-out";
@@ -82,8 +93,9 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
         const envelope = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined;
         const output = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false && typeof envelope.result === "string" && envelope.result.trim() !== ""
           ? envelope.result : undefined;
-        const observedModelId = typeof envelope?.model === "string" && envelope.model.trim() !== ""
-          ? envelope.model : undefined;
+        // Claude Code 2.1.232 reports the selected model through `modelUsage`; auxiliary
+        // models may also appear, so require the requested id rather than requiring one key.
+        const observedModelId = envelope === undefined ? undefined : observedAnthropicModel(envelope, request.modelId);
         if (output === undefined || observedModelId === undefined) throw new Error("missing result");
         return { ...base, observedModelId, state: "completed", output, usage: parseTokenUsage(envelope?.usage) ?? estimateVisibleTextUsage(request.prompt, output), recovery: [] };
       } catch {
@@ -99,9 +111,11 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
     if (!isOfficialModel("anthropic", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: verificationTimeoutMs, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) });
-    return probe.state === "completed" && probe.observedModelId === modelId
+    if (probe.state !== "completed") return { modelId, availability: "unavailable", recovery: probe.recovery.length === 0 ? ["retry"] : probe.recovery };
+    if (probe.observedModelId !== undefined && probe.observedModelId !== modelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    return probe.output === "OK"
       ? { modelId, availability: "verified", recovery: [] }
-      : { modelId, availability: "unavailable", recovery: probe.recovery.length === 0 ? ["retry"] : probe.recovery };
+      : { modelId, availability: "unavailable", recovery: ["retry"] };
   }
 
   return { id: "anthropic", displayName: "Anthropic", detect, discoverModels() { return Promise.resolve([]); }, validateModel, invoke };

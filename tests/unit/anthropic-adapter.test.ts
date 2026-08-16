@@ -12,6 +12,27 @@ function harness(results: ProcessResult[]) {
   return { adapter: createAnthropicAdapter(run), requests, run };
 }
 
+// The exact field set Claude Code emits for `--print --output-format json`, taken from the CLI's
+// own result schema. It reports the model only through `modelUsage` keys, never as a top-level
+// `model` field, so an adapter that requires `model` can never verify a real Claude response.
+const claudeCodeResult = (result: string, extra: Record<string, unknown> = {}): string => JSON.stringify({
+  type: "result",
+  subtype: "success",
+  duration_ms: 3120,
+  duration_api_ms: 2860,
+  is_error: false,
+  num_turns: 1,
+  result,
+  stop_reason: "end_turn",
+  total_cost_usd: 0.0009,
+  usage: { input_tokens: 11, cache_read_input_tokens: 0, output_tokens: 1 },
+  modelUsage: { "claude-fable-5": { inputTokens: 11, outputTokens: 1 } },
+  permission_denials: [],
+  uuid: "6c9d1f6e-63ec-4b2e-93a2-9d1a2fd4d1bb",
+  session_id: "a0f1c8f4-0a2f-4c53-9f4c-2c0a1f7b6d31",
+  ...extra
+});
+
 describe("Anthropic adapter", () => {
   it("detects version then auth while exposing no account fields", async () => {
     const h = harness([ok("Claude Code 1.2.3"), ok('{"loggedIn":true,"email":"person@example.com","orgId":"secret","token":"value"}')]);
@@ -42,6 +63,56 @@ describe("Anthropic adapter", () => {
       .resolves.toEqual({ modelId: "claude-sonnet-5", availability: "verified", recovery: [] });
     expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-sonnet-5", "--output-format", "json", "--permission-mode", "plan"]);
     expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
+  });
+
+  it("verifies the auditor from Claude Code's real result envelope, which carries no top-level model field", async () => {
+    const h = harness([ok("2.1.232"), ok('{"loggedIn":true,"authMethod":"claude.ai"}'), ok(claudeCodeResult("OK"))]);
+    await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "claude-fable-5", availability: "verified", recovery: [] });
+    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-fable-5", "--output-format", "json", "--permission-mode", "plan"]);
+  });
+
+  it("observes the selected model from a real Claude Code result envelope", async () => {
+    const h = harness([ok(claudeCodeResult("normalized answer"))]);
+    const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-fable-5", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+    expect(result).toMatchObject({ state: "completed", observedModelId: "claude-fable-5", output: "normalized answer" });
+  });
+
+  it("observes the selected model when modelUsage also contains an auxiliary model", async () => {
+    const h = harness([ok(claudeCodeResult("normalized answer", {
+      modelUsage: {
+        "claude-fable-5": { inputTokens: 11, outputTokens: 1 },
+        "claude-haiku-4-5-20251001": { inputTokens: 2, outputTokens: 1 }
+      }
+    }))]);
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-fable-5", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", observedModelId: "claude-fable-5", output: "normalized answer" });
+  });
+
+  it("still fails closed when Claude Code reports a substituted model", async () => {
+    const h = harness([ok("2.1.232"), ok('{"loggedIn":true}'), ok(claudeCodeResult("OK", { model: "claude-haiku-4-5" }))]);
+    await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "claude-fable-5", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it("fails closed when modelUsage contains only a substitute model", async () => {
+    const h = harness([ok("2.1.232"), ok('{"loggedIn":true}'), ok(claudeCodeResult("OK", {
+      modelUsage: { "claude-haiku-4-5-20251001": { inputTokens: 11, outputTokens: 1 } }
+    }))]);
+    await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "claude-fable-5", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it("rejects a Claude success envelope with no model evidence", async () => {
+    const h = harness([ok("2.1.232"), ok('{"loggedIn":true}'), ok(claudeCodeResult("OK", { modelUsage: {} }))]);
+    await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "claude-fable-5", availability: "unavailable", recovery: ["retry"] });
+  });
+
+  it("requires the exact Claude verification response", async () => {
+    const h = harness([ok("2.1.232"), ok('{"loggedIn":true}'), ok(claudeCodeResult("NOT OK"))]);
+    await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "claude-fable-5", availability: "unavailable", recovery: ["retry"] });
   });
 
   it("parses negative auth text before positive fragments", async () => {
@@ -112,10 +183,10 @@ describe("Anthropic adapter", () => {
       .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", recovery: ["retry"] });
   });
 
-  it("fails closed when the provider response does not observe the configured model", async () => {
-    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"result":"answer"}')]);
+  it("preserves a reported substitute model for orchestration to reject", async () => {
+    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-substitute","result":"answer"}')]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toMatchObject({ state: "malformed-response" });
+      .resolves.toMatchObject({ state: "completed", observedModelId: "claude-substitute" });
   });
 
   it("rejects an empty Anthropic result", async () => {

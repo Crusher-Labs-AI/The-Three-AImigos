@@ -21,8 +21,10 @@ const explicitlyApproved = (value: unknown): boolean => value === true;
 export const MODEL_VERIFICATION_FAILED_MESSAGE = "Model access could not be verified. No configuration was saved. Run three-aimigos init again and retry or choose another model.";
 
 export class ModelVerificationError extends Error {
-  constructor() {
-    super(MODEL_VERIFICATION_FAILED_MESSAGE);
+  constructor(model?: Pick<CatalogModel, "provider" | "id" | "displayName">) {
+    super(model === undefined
+      ? MODEL_VERIFICATION_FAILED_MESSAGE
+      : `Model access could not be verified for ${model.displayName} (${model.provider}). No configuration was saved. Run three-aimigos init again and retry or choose another model.`);
     this.name = "ModelVerificationError";
   }
 }
@@ -80,7 +82,7 @@ export async function runInit(options: InitOptions): Promise<ProjectConfig> {
     const model = selectedModels[role];
     if (model.availability === "known") {
       if (!explicitlyApproved(await options.io.confirmProbe(choice(model, false)))) throw new Error(`${model.displayName} is not verified`);
-      if (options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new ModelVerificationError();
+      if (options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new ModelVerificationError(model);
       verifiedRoles[role] = { ...verifiedRoles[role], availability: "verified" };
     }
   }

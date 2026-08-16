@@ -17,7 +17,7 @@ Both commands sanitize their output. Do not attach run records or provider outpu
 
 ## `three-aimigos` is not found
 
-The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.8.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.8`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
+The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.9.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.9`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
 
 If installation succeeded but command discovery fails, use the helper packaged with the installed release:
 
@@ -65,6 +65,8 @@ three-aimigos models refresh --allow-probe
 A failed probe remains unavailable. There is no silent fallback. Run `three-aimigos configure` to choose a different explicit assignment.
 
 On Windows, Codex can finish a probe while its process remains alive during cleanup. The Codex probe window is 120 seconds. Version `1.1.0-beta.8` verifies an exact temporary final-message receipt after that cleanup window rather than treating the lingering process as a model-access denial. Do not cancel the command while it is waiting.
+
+Version `1.1.0-beta.9` accepts Claude Code's valid JSON success envelope when it omits the optional top-level model field and verifies the selected model through `modelUsage`. If any selected model still cannot be verified, `init` now names that model and provider in the error while continuing to withhold the configuration file.
 
 The `--allow-probe` result is transient. It is not written as persistent verification and does not configure any role, so a successful refresh does not replace `three-aimigos init` or `three-aimigos configure`.
 

@@ -40,8 +40,9 @@ function codexOutput(stdout: string): { state: "completed"; output: string; obse
   let usage: ProviderTokenUsage | undefined;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
     const parsed: unknown = JSON.parse(line);
-    if (!parsed || typeof parsed !== "object") continue;
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return { state: "malformed-response" };
     const event = parsed as Record<string, unknown>;
+    if (typeof event.type !== "string" || event.type.trim() === "") return { state: "malformed-response" };
     if (turnCompleted || turnFailed) invalidOrder = true;
     const unsafeType = (value: unknown): boolean => typeof value === "string" && /(error|fail|rerout|fallback|model[-_. ]?(?:switch|change))/i.test(value);
     if (unsafeType(event.type)) turnFailed = true;
@@ -98,12 +99,13 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       const sandbox = request.readOnly ? "read-only" : "workspace-write";
       const result = await invokeProcess({ command: "codex", args: ["exec", ...(options.isolatedProbe === true ? ["--skip-git-repo-check"] : []), "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
-      if (state !== undefined) return { ...base, state, recovery: ["retry"] };
       try {
         const parsed = codexOutput(result.stdout);
+        if (state !== undefined && !(state === "timed-out" && parsed.state === "completed")) return { ...base, state, recovery: ["retry"] };
         if (parsed.state !== "completed") return { ...base, state: parsed.state, recovery: ["retry"] };
         return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage ?? estimateVisibleTextUsage(request.prompt, parsed.output), recovery: [] };
       } catch {
+        if (state !== undefined) return { ...base, state, recovery: ["retry"] };
         return { ...base, state: "malformed-response", recovery: ["retry"] };
       }
   }

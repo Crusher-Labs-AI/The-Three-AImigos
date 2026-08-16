@@ -4,7 +4,22 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.5` release preparation.
+No changes recorded after the `1.1.0-beta.6` release preparation.
+
+## [1.1.0-beta.6] - 2026-08-16
+
+### Corrected
+
+- Accepted a clean Codex `turn.completed` result when the Windows Codex process lingers past the verification timeout after already returning its final response.
+- Preserved fail-closed handling for cancellations, malformed event streams, provider errors, incomplete turns, and ordinary nonzero process exits.
+- Added a regression test matching Codex CLI `0.147.0` with `gpt-5.6-sol` on Windows.
+
+### Release status
+
+- `v1.1.0-beta.6` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.6.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.6.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.5] - 2026-08-16
 
@@ -102,6 +117,7 @@ No changes recorded after the `1.1.0-beta.5` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.6]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.6
 [1.1.0-beta.5]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.5
 [1.1.0-beta.4]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.4
 [1.1.0-beta.3]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.3

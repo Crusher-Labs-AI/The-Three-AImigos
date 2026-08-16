@@ -93,6 +93,31 @@ describe("OpenAI adapter", () => {
     expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
   });
 
+  it("verifies a completed Codex turn when Windows process cleanup exceeds the timeout", async () => {
+    const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
+    const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(completedTurn), exitCode: 1, timedOut: true }]);
+
+    await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+  });
+
+  it.each([
+    ["a JSON primitive", 'true\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
+    ["a JSON array", '[]\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
+    ["a typeless JSON object", '{}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
+    ["an empty event type", '{"type":""}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
+    ["malformed JSON", '{broken\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
+    ["a provider error", '{"type":"error","message":"unavailable"}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
+    ["a canceled process", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: true }, "canceled"],
+    ["an incomplete turn", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
+    ["an ordinary nonzero exit", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: false, canceled: false }, "failed"]
+  ] as const)("does not accept %s as a completed lingering Codex process", async (_label, stdout, flags, expectedState) => {
+    const h = harness([{ ...ok(stdout), ...flags }]);
+
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-5.6-sol", cwd: "C:/repo", prompt: "Reply with exactly OK.", timeoutMs: 60_000, readOnly: true }))
+      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-5.6-sol", state: expectedState, recovery: ["retry"] });
+  });
+
   it("does not complete a failed OpenAI turn after an agent message", async () => {
     const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"must not escape"}}\n{"type":"turn.failed","error":{"message":"private"}}')]);
     const result = await h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });

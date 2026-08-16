@@ -2,7 +2,7 @@
 
 ## Current release status
 
-`v1.1.0-beta.5` is available as a private GitHub prerelease for authorized users. The source repository is currently a private repository, so anonymous downloads and general-public installation are unavailable. The npm package is not published. Do not treat a release manifest, host marketplace manifest, or direct URL as proof that a private asset is public.
+`v1.1.0-beta.6` is available as a private GitHub prerelease for authorized users. The source repository is currently a private repository, so anonymous downloads and general-public installation are unavailable. The npm package is not published. Do not treat a release manifest, host marketplace manifest, or direct URL as proof that a private asset is public.
 
 For a start-to-finish Windows path, use the [Quick Install](quick-install.md).
 
@@ -160,24 +160,24 @@ Close VS Code and every PowerShell window, then reopen VS Code and start a new P
 gh --version
 gh auth login
 gh auth status
-gh release download v1.1.0-beta.5 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.5.tgz" --pattern "SHA256SUMS.txt"
+gh release download v1.1.0-beta.6 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.6.tgz" --pattern "SHA256SUMS.txt"
 ```
 
 Verify the tarball with `Get-FileHash -Algorithm SHA256` against its entry in `SHA256SUMS.txt`, then install the local file:
 
 ```powershell
-npm install -g .\the-three-aimigos-1.1.0-beta.5.tgz
+npm install -g .\the-three-aimigos-1.1.0-beta.6.tgz
 three-aimigos --version
 ```
 
-The expected version is `1.1.0-beta.5`. The complete copy-and-run checksum block is in [Quick Install](quick-install.md#6-verify-the-sha-256-checksum).
+The expected version is `1.1.0-beta.6`. The complete copy-and-run checksum block is in [Quick Install](quick-install.md#6-verify-the-sha-256-checksum).
 
 ### Future public routes
 
 The direct public GitHub command works only after the repository is public:
 
 ```powershell
-npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.5/the-three-aimigos-1.1.0-beta.5.tgz
+npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.6/the-three-aimigos-1.1.0-beta.6.tgz
 ```
 
 After the npm prerelease is published, install or update the `next` channel with:
@@ -371,7 +371,7 @@ Use `three-aimigos doctor --json` for automation. Exit code `0` is healthy, `1` 
 For the private GitHub beta, download the replacement tarball and `SHA256SUMS.txt` with `gh release download ... --clobber`, verify the new hash, then run:
 
 ```powershell
-npm install -g .\the-three-aimigos-1.1.0-beta.5.tgz
+npm install -g .\the-three-aimigos-1.1.0-beta.6.tgz
 three-aimigos install --host all
 three-aimigos --version
 three-aimigos doctor

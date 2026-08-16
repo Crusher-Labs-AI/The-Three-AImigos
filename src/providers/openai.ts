@@ -1,4 +1,5 @@
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
+import { isOfficialModel } from "../catalog/official-models.js";
 import { estimateVisibleTextUsage, parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
 import type {
   ModelAccess,
@@ -12,7 +13,6 @@ import type {
 } from "./types.js";
 
 const detectionTimeoutMs = 5_000;
-const supportedModelId = "gpt-5.5";
 const verificationPrompt = "Reply with exactly OK.";
 const versionFrom = (value: string): string | undefined => value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
 
@@ -82,7 +82,7 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       const version = versionFrom(versionResult.stdout);
       return { provider: "openai", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), recovery: ["retry"] };
     }
-    const parsedAuth = openAIAuth(authResult.stdout);
+    const parsedAuth = openAIAuth(`${authResult.stdout}\n${authResult.stderr}`);
     const version = versionFrom(versionResult.stdout);
     if (authResult.exitCode !== 0 && parsedAuth !== "unauthenticated") {
       return { provider: "openai", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), recovery: ["retry"] };
@@ -112,7 +112,7 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
     const status = await detect(options.context);
     if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
     if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
-    if (modelId !== supportedModelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    if (!isOfficialModel("openai", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: 10_000, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) });
     return probe.state === "completed" && (probe.observedModelId === undefined || probe.observedModelId === modelId)

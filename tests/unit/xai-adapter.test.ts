@@ -106,6 +106,21 @@ describe("xAI adapter and default registry", () => {
     expect(h.requests).toEqual([]);
   });
 
+  it("verifies a documented xAI model through the installed CLI model list", async () => {
+    const h = harness([
+      ok("grok 1.0.0"),
+      ok("Commands:\n  models  List models"),
+      ok('{"models":[{"id":"grok-4.6","name":"Grok 4.6"}]}')
+    ]);
+    await expect(createXAIAdapter(h.run).validateModel("grok-4.6", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "grok-4.6", availability: "verified", recovery: [] });
+    expect(h.requests.map(request => request.args)).toEqual([
+      ["--version"],
+      ["--help"],
+      ["models"]
+    ]);
+  });
+
   it.each([
     [{ ...ok(), timedOut: true }, "timed-out"],
     [{ ...ok(), canceled: true }, "canceled"]

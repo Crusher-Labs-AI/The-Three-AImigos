@@ -36,6 +36,25 @@ function scripted(selections: readonly (string | null)[]): WizardIO & { seen: Wi
 afterEach(async () => Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))));
 
 describe("initialization wizard", () => {
+  it("shows multiple documented versions from every selectable provider", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
+    const io = scripted(["show-all", null]);
+
+    await expect(runInit({ root, io })).rejects.toThrow(/cancelled/i);
+
+    const all = io.seen[1] ?? [];
+    expect(io.seen[0]?.[0]?.model).toBe("gpt-5.5");
+    for (const provider of ["anthropic", "openai", "google-gemini", "xai"] as const) {
+      expect(all.filter(choice => choice.provider === provider).length).toBeGreaterThan(1);
+    }
+    expect(all.map(choice => choice.model)).toEqual(expect.arrayContaining([
+      "claude-sonnet-5",
+      "gpt-5.6-sol",
+      "gemini-3.7-flash",
+      "grok-4.6"
+    ]));
+  });
+
   it("shows recommended models first and all compatible models on request", async () => {
     const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
     const io = scripted(["show-all", "anthropic\0claude-opus-4-8", "openai\0gpt-5.5", "google-gemini\0gemini-3.5-flash", "standard", "confirm"]);

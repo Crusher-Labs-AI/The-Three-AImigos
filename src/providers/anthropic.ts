@@ -1,4 +1,5 @@
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
+import { isOfficialModel } from "../catalog/official-models.js";
 import { estimateVisibleTextUsage, parseTokenUsage } from "./token-usage.js";
 import type {
   ModelAccess,
@@ -12,7 +13,6 @@ import type {
 } from "./types.js";
 
 const detectionTimeoutMs = 5_000;
-const supportedModelId = "claude-opus-4-8";
 const verificationPrompt = "Reply with exactly OK.";
 
 function versionFrom(value: string): string | undefined {
@@ -95,7 +95,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
     const status = await detect(options.context);
     if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
     if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
-    if (modelId !== supportedModelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    if (!isOfficialModel("anthropic", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: 10_000, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) });
     return probe.state === "completed" && probe.observedModelId === modelId

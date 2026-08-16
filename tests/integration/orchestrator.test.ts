@@ -968,7 +968,7 @@ describe("workflow orchestration", () => {
       return Promise.resolve(completed(provider, invocation));
     });
     const projectConfig = config("focused");
-    projectConfig.roles.auditor = { ...projectConfig.roles.auditor, model: "gpt-4o" };
+    projectConfig.roles.auditor = { ...projectConfig.roles.auditor, model: "gpt-not-in-the-catalog" };
 
     const result = await runWorkflow(request(projectConfig, { focusedRole: "architect" }), { registry, disclose: vi.fn() });
 

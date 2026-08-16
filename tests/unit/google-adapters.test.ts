@@ -98,6 +98,13 @@ describe("Google adapters", () => {
     expect(h.requests.map(request => request.args)).toEqual([["--version"], ["--prompt", "", "--model", "gemini-3.5-flash", "--output-format", "stream-json", "--approval-mode", "plan"]]);
   });
 
+  it("verifies another documented Gemini version with the exact selected model", async () => {
+    const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-3.7-flash"}\n{"type":"result","status":"success","stats":{}}')]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.7-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.7-flash", availability: "verified", recovery: [] });
+    expect(h.requests.at(-1)?.args).toEqual(["--prompt", "", "--model", "gemini-3.7-flash", "--output-format", "stream-json", "--approval-mode", "plan"]);
+  });
+
   it("rejects blank Gemini models without running a process", async () => {
     const h = harness([]);
     await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "  ", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true })).resolves.toMatchObject({ state: "failed", recovery: ["choose-model"] });

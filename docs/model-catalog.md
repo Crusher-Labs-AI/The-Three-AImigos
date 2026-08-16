@@ -4,14 +4,38 @@ The catalog combines provider documentation with explicit local discovery. A doc
 
 ## Internal catalog
 
-| Provider | Display name | Model ID | Initial state | Notes |
-| --- | --- | --- | --- | --- |
-| Anthropic | Claude Opus 4.8 | `claude-opus-4-8` | `known` | Claude Code provider |
-| OpenAI | GPT-5.5 | `gpt-5.5` | `known` | Codex provider |
-| Google | Gemini 3.5 Flash | `gemini-3.5-flash` | `known` | Gemini CLI provider |
-| xAI | Grok 4.3 | `grok-4.3` | `known` | Optional provider |
+The built-in catalog contains 46 active, general-purpose, reasoning, or coding models documented by the four selectable providers as of August 16, 2026. `Show all compatible models` exposes the complete list below for every role.
 
-These are catalog entries, not guaranteed defaults for a role. `init` and `configure` record the user's explicit Architect, Auditor, and Visionary assignments.
+### Anthropic (10)
+
+- `claude-fable-5`
+- `claude-opus-5`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`, `claude-opus-4-5-20251101`
+- `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-sonnet-4-5-20250929`
+- `claude-haiku-4-5-20251001`
+
+### OpenAI (23)
+
+- `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`
+- `gpt-5.5`, `gpt-5.5-pro`
+- `gpt-5.4`, `gpt-5.4-pro`, `gpt-5.4-mini`, `gpt-5.4-nano`
+- `gpt-5.3-codex`
+- `gpt-5.2`, `gpt-5.2-pro`, `gpt-5.1`
+- `gpt-5`, `gpt-5-pro`, `gpt-5-mini`, `gpt-5-nano`
+- `o3`, `o3-pro`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4o`, `gpt-4o-mini`
+
+### Google Gemini (10)
+
+- `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-3.5-flash-lite`
+- `gemini-3.1-pro-preview`, `gemini-3.1-flash-lite`, `gemini-3-flash-preview`
+- `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`
+
+### xAI (3)
+
+- `grok-4.6`, `grok-4.3`, `grok-build-0.1`
+
+The catalog deliberately excludes retired, deprecated, invitation-only, embedding, moderation, image-generation, audio-only, realtime, and other media-only endpoints. Google Antigravity remains detection-only and is not a selectable execution provider.
+
+These are catalog entries, not guaranteed account entitlements or fixed defaults for a role. `init` and `configure` record the user's explicit Architect, Auditor, and Visionary assignments. GPT-5.5, Claude Opus 4.8, Gemini 3.5 Flash, and Grok 4.3 remain established baseline choices while the additional versions are available under `Show all compatible models`.
 
 ## Availability states
 
@@ -37,7 +61,7 @@ three-aimigos models refresh --allow-probe
 
 The second command can consume subscriptions, credits, or API charges. Its result is a transient diagnostic for that command only: the current runtime does not persist probe verification and the command does not configure or change role assignments. Use `three-aimigos init` or `three-aimigos configure` for assignments, and expect later commands to perform their own required validation.
 
-A verified probe requires a successful explicit provider/model request. Where a provider's machine-readable output reports model identity, it must match the requested model; any reported mismatch, reroute, malformed output, authentication failure, or unsupported command surface fails verification. Codex's JSONL completion event does not report a model identity, so its probe instead requires successful explicit `--model` execution with no reroute or error event.
+A verified probe requires a successful explicit provider/model request. Where a provider's machine-readable output reports model identity, it must match the requested model; any reported mismatch, reroute, malformed output, authentication failure, or unsupported command surface fails verification. Codex's JSONL completion event does not consistently report a model identity, so its probe instead requires successful explicit `--model` execution with no reroute or error event. Grok uses the installed CLI's model-list command to verify that the exact model is exposed locally without making a model call.
 
 Access probes run from a fresh temporary working directory. They do not load the target repository's instructions, configuration, hooks, or plugins; the provider's own user-level configuration can still apply.
 
@@ -51,8 +75,8 @@ The Auditor is cross-provider by default. Reducing that independence requires an
 
 The built-in entries point to provider documentation:
 
-- [Anthropic models](https://platform.claude.com/docs/en/about-claude/models/overview)
-- [OpenAI GPT-5.5](https://developers.openai.com/api/docs/models/gpt-5.5)
+- [Anthropic model lifecycle](https://platform.claude.com/docs/en/about-claude/model-deprecations)
+- [OpenAI model catalog](https://developers.openai.com/api/docs/models/all)
 - [Google Gemini models](https://ai.google.dev/gemini-api/docs/models)
 - [xAI models](https://docs.x.ai/developers/models)
 

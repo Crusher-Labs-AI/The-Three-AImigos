@@ -20,6 +20,12 @@ describe("OpenAI adapter", () => {
     expect(JSON.stringify(status)).not.toMatch(/example\.com|organization|secret/i);
   });
 
+  it("recognizes the current Codex login status written to stderr", async () => {
+    const h = harness([ok("codex-cli 0.147.0"), { ...ok(), stderr: "Logged in using ChatGPT" }]);
+    await expect(h.adapter.detect({ cwd: "C:/repo", runProcess: h.run }))
+      .resolves.toMatchObject({ installed: true, auth: "authenticated", recovery: [] });
+  });
+
   it("uses read-only for an Architect analysis and workspace-write only for an Architect execution", async () => {
     const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"audit result"}}\n{"type":"turn.completed","model":"gpt-explicit"}'), ok('{"type":"item.completed","item":{"type":"agent_message","text":"design result"}}\n{"type":"turn.completed","model":"gpt-explicit"}')]);
     await h.adapter.invoke({ role: "architect", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 500, readOnly: true });
@@ -76,6 +82,13 @@ describe("OpenAI adapter", () => {
     await expect(h.adapter.validateModel("gpt-5.5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gpt-5.5", availability: "verified", recovery: [] });
     expect(h.requests.map(request => request.args)).toEqual([["--version"], ["login", "status"], ["exec", "--model", "gpt-5.5", "--sandbox", "read-only", "--json", "-"]]);
+  });
+
+  it("verifies another documented OpenAI version with the exact selected model", async () => {
+    const h = harness([ok("2.0.0"), ok("Logged in"), ok('{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}')]);
+    await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+    expect(h.requests.at(-1)?.args).toEqual(["exec", "--model", "gpt-5.6-sol", "--sandbox", "read-only", "--json", "-"]);
   });
 
   it("does not complete a failed OpenAI turn after an agent message", async () => {

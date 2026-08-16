@@ -4,7 +4,24 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.1` release preparation.
+No changes recorded after the `1.1.0-beta.2` release preparation.
+
+## [1.1.0-beta.2] - 2026-08-16
+
+### Corrected
+
+- Expanded `Show all compatible models` from four baseline entries to 46 active general-purpose, reasoning, and coding models across Anthropic, OpenAI, Google Gemini, and xAI.
+- Allowed exact-model validation for every documented Claude, Codex, and Gemini catalog entry instead of only one hardcoded model per provider.
+- Added safe Grok verification through the installed CLI model list.
+- Recognized the current Codex `login status` output when Codex writes it to stderr.
+- Kept GPT-5.5 as the initial Architect recommendation while exposing all additional versions on request.
+
+### Release status
+
+- `v1.1.0-beta.2` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.2.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.2.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.1] - 2026-08-15
 
@@ -41,4 +58,5 @@ No changes recorded after the `1.1.0-beta.1` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.2]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.2
 [1.1.0-beta.1]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.1

@@ -5,6 +5,7 @@ import { runPrerequisites } from "../../src/application/prerequisites.js";
 import { runStatus } from "../../src/application/status.js";
 import { refreshModels, validateModelsRefreshResult } from "../../src/application/models.js";
 import { createDefaultCliServices, runCli } from "../../src/cli.js";
+import { officialModels } from "../../src/catalog/official-models.js";
 import type { ProviderAdapter, ProviderAuthentication, ProviderInvocation, ProviderStatus } from "../../src/providers/types.js";
 
 const report = await runDoctor({
@@ -48,7 +49,7 @@ describe("status and CLI", () => {
     expect(await runCli(["models", "refresh", "--allow-probe"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(refresh.mock.calls).toEqual([[{ allowProbe: false }], [{ allowProbe: true }]]);
     expect(await runCli(["--version"], { services, writeOut: value => output.push(value) })).toBe(0);
-    expect(output.join("")).toContain("1.1.0-beta.1");
+    expect(output.join("")).toContain("1.1.0-beta.2");
   });
 
   it("routes dashboard options without starting providers", async () => {
@@ -199,7 +200,7 @@ describe("status and CLI", () => {
     const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel, invoke };
     const registry = { get: (id: string) => id === "anthropic" ? adapter : undefined, all: () => [adapter] };
     const services = createDefaultCliServices("C:/repo", { registry, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "claude-probe" }], now: () => "2026-08-12T00:00:00.000Z" });
-    await expect(services.refreshModels({ allowProbe: false })).resolves.toEqual({ refreshed: 4, verified: 0, unavailable: 0 });
+    await expect(services.refreshModels({ allowProbe: false })).resolves.toEqual({ refreshed: officialModels.length, verified: 0, unavailable: 0 });
     expect(invoke).not.toHaveBeenCalled();
     await services.refreshModels({ allowProbe: true });
     expect(validateModel).not.toHaveBeenCalled();
@@ -215,7 +216,7 @@ describe("status and CLI", () => {
     const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel: vi.fn(), invoke };
     const registry = { get: (id: string) => id === "anthropic" ? adapter : undefined, all: () => [adapter] };
     const services = createDefaultCliServices("C:/repo", { registry, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "failed-probe" }], now: () => "2026-08-12T00:00:00.000Z" });
-    await expect(services.refreshModels({ allowProbe: true })).resolves.toEqual({ refreshed: 5, verified: 0, unavailable: 1 });
+    await expect(services.refreshModels({ allowProbe: true })).resolves.toEqual({ refreshed: officialModels.length + 1, verified: 0, unavailable: 1 });
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 

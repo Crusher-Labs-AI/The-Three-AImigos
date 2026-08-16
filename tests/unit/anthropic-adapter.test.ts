@@ -35,6 +35,13 @@ describe("Anthropic adapter", () => {
     expect(h.requests.map(request => request.args)).toEqual([["--version"], ["auth", "status"], ["--print", "--model", "claude-opus-4-8", "--output-format", "json", "--permission-mode", "plan"]]);
   });
 
+  it("verifies another documented Claude version with the exact selected model", async () => {
+    const h = harness([ok("1.0.0"), ok('{"loggedIn":true}'), ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-sonnet-5","result":"OK"}')]);
+    await expect(h.adapter.validateModel("claude-sonnet-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "claude-sonnet-5", availability: "verified", recovery: [] });
+    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-sonnet-5", "--output-format", "json", "--permission-mode", "plan"]);
+  });
+
   it("parses negative auth text before positive fragments", async () => {
     const h = harness([ok("1.0.0"), ok("Not logged in")]);
     await expect(h.adapter.detect({ cwd: "C:/repo", runProcess: h.run })).resolves.toMatchObject({ installed: true, auth: "unauthenticated", recovery: ["authenticate"] });

@@ -232,8 +232,9 @@ describe("model catalog", () => {
       "gemini-3.7-flash",
       "gemini-3.5-flash",
       "gemini-3.1-pro-preview",
-      "gemini-2.5-pro"
+      "gemini-2.5-flash"
     ]));
+    expect(officialModels.map(model => model.id)).not.toContain("gemini-2.5-pro");
     expect(officialModels.filter(model => model.provider === "xai").map(model => model.id)).toEqual(expect.arrayContaining([
       "grok-4.6",
       "grok-4.3",

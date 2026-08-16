@@ -157,7 +157,13 @@ function snapshotProbeContext(value: unknown): ProviderContext {
   return Object.freeze({ cwd: cwd.value, runProcess: runProcess.value as ProviderContext["runProcess"], environment: Object.freeze(snapshotEnvironment) });
 }
 
-async function withIsolatedProbeContext<T>(context: ProviderContext, action: (isolatedContext: ProviderContext) => Promise<T>): Promise<T> {
+type ProbeDirectoryRemover = (path: string) => Promise<void>;
+
+const removeProbeDirectory: ProbeDirectoryRemover = async path => {
+  await rm(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+};
+
+export async function withIsolatedProbeContext<T>(context: ProviderContext, action: (isolatedContext: ProviderContext) => Promise<T>, removeDirectory: ProbeDirectoryRemover = removeProbeDirectory): Promise<T> {
   const cwd = await mkdtemp(join(tmpdir(), "three-aimigos-probe-"));
   try {
     return await action(Object.freeze({ ...context, cwd }));
@@ -165,10 +171,11 @@ async function withIsolatedProbeContext<T>(context: ProviderContext, action: (is
     // Cleanup is best-effort and must never discard a completed probe result. On Windows a
     // provider CLI descendant that still holds the isolated directory as its working directory
     // makes removal fail with EBUSY, and `force` only suppresses ENOENT. Throwing here would
-    // replace a verified probe with an unattributable command failure.
+    // replace a verified probe with an unattributable command failure. A persistent lock may
+    // leave the isolated, credential-free temporary directory for later system cleanup.
     try {
-      await rm(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    } catch { /* the operating system reclaims the temporary directory */ }
+      await removeDirectory(cwd);
+    } catch { /* best-effort cleanup must not replace the probe result */ }
   }
 }
 

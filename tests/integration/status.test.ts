@@ -1,10 +1,12 @@
+import { rm } from "node:fs/promises";
+
 import { describe, expect, it, vi } from "vitest";
 import { CommanderError } from "commander";
 import { runDoctor } from "../../src/application/doctor.js";
 import { runPrerequisites } from "../../src/application/prerequisites.js";
 import { runStatus } from "../../src/application/status.js";
 import { refreshModels, validateModelsRefreshResult } from "../../src/application/models.js";
-import { createDefaultCliServices, runCli } from "../../src/cli.js";
+import { createDefaultCliServices, runCli, withIsolatedProbeContext } from "../../src/cli.js";
 import { officialModels } from "../../src/catalog/official-models.js";
 import type { ProviderAdapter, ProviderAuthentication, ProviderStatus, ValidationOptions } from "../../src/providers/types.js";
 
@@ -19,6 +21,21 @@ const report = await runDoctor({
 });
 
 describe("status and CLI", () => {
+  it("preserves a completed probe result when isolated-directory cleanup fails", async () => {
+    let isolatedCwd: string | undefined;
+    const removeDirectory = vi.fn(() => Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" })));
+    try {
+      await expect(withIsolatedProbeContext(
+        { cwd: "C:/repo", runProcess: vi.fn() },
+        context => { isolatedCwd = context.cwd; return Promise.resolve("verified"); },
+        removeDirectory
+      )).resolves.toBe("verified");
+      expect(removeDirectory).toHaveBeenCalledWith(expect.stringContaining("three-aimigos-probe-"));
+    } finally {
+      if (isolatedCwd !== undefined) await rm(isolatedCwd, { recursive: true, force: true });
+    }
+  });
+
   it("is observational and never requests a billable probe", async () => {
     const inspect = vi.fn(() => Promise.resolve(report));
     expect((await runStatus({ inspect })).command).toBe("status");
@@ -49,7 +66,7 @@ describe("status and CLI", () => {
     expect(await runCli(["models", "refresh", "--allow-probe"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(refresh.mock.calls).toEqual([[{ allowProbe: false }], [{ allowProbe: true }]]);
     expect(await runCli(["--version"], { services, writeOut: value => output.push(value) })).toBe(0);
-    expect(output.join("")).toContain("1.1.0-beta.9");
+    expect(output.join("")).toContain("1.1.0-beta.10");
   });
 
   it("routes dashboard options without starting providers", async () => {

@@ -4,7 +4,7 @@ The catalog combines provider documentation with explicit local discovery. A doc
 
 ## Internal catalog
 
-The built-in catalog contains 46 active, general-purpose, reasoning, or coding models documented by the four selectable providers as of August 16, 2026. `Show all compatible models` exposes the complete list below for every role.
+The built-in catalog contains 45 active, general-purpose, reasoning, or coding models documented by the four selectable providers as of August 16, 2026. `Show all compatible models` exposes the complete list below for every role.
 
 ### Anthropic (10)
 

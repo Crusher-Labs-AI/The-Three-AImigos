@@ -37,12 +37,11 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
 type CodexOutput =
   | { state: "completed"; output: string; observedModelId?: string; usage?: ProviderTokenUsage }
   | { state: "failed" }
-  | { state: "malformed-response"; receiptEligible: boolean; output?: string; observedModelId?: string; usage?: ProviderTokenUsage };
+  | { state: "malformed-response"; output?: string; observedModelId?: string; usage?: ProviderTokenUsage };
 
-function malformedCodexOutput(receiptEligible: boolean, observedModelId?: string, usage?: ProviderTokenUsage, output?: string): CodexOutput {
+function malformedCodexOutput(observedModelId?: string, usage?: ProviderTokenUsage, output?: string): CodexOutput {
   return {
     state: "malformed-response",
-    receiptEligible,
     ...(output === undefined ? {} : { output }),
     ...(observedModelId === undefined ? {} : { observedModelId }),
     ...(usage === undefined ? {} : { usage })
@@ -53,15 +52,21 @@ function malformedCodexOutput(receiptEligible: boolean, observedModelId?: string
 const unsafeEventType = (value: unknown): boolean =>
   typeof value === "string" && /(error|fail|rerout|fallback|model[-_. ]?(?:switch|change))/i.test(value);
 
-// Item-level fatality is limited to model-substitution signals. Codex reports ordinary,
-// non-fatal diagnostics as an `error` item inside an otherwise successful turn -- for example
-// "Skill descriptions were shortened to fit the skills context budget" -- and those must not
-// invalidate a turn that still completes with exactly one agent message. A genuine failure
-// still fails closed through `turn.failed`, a missing `turn.completed`, or a missing response.
-const substitutionText = /(rerout|fallback|model[-_. ]?(?:switch|change))/i;
+// Codex CLI 0.147.0 emits this exact non-fatal item inside an otherwise valid turn. All other
+// error-like items fail closed; a new diagnostic must be observed and reviewed before allowlisting.
+const skillBudgetDiagnostic = "Skill descriptions were shortened to fit the skills context budget. Codex can still see every skill, but some descriptions are shorter. Disable unused skills or plugins to leave more room for the rest.";
+const substitutionText = /(rerout|fallback|substitut|model[-_. ]?(?:switch|change)|using (?:an? )?(?:another|different) model)/i;
 const substitutionSignal = (item: Record<string, unknown>): boolean =>
   (typeof item.type === "string" && substitutionText.test(item.type))
   || (typeof item.message === "string" && substitutionText.test(item.message));
+
+const unsafeItem = (eventType: string, item: Record<string, unknown>): boolean => {
+  const knownDiagnostic = eventType === "item.completed"
+    && item.type === "error"
+    && item.message === skillBudgetDiagnostic;
+  if (knownDiagnostic) return false;
+  return (typeof item.type === "string" && unsafeEventType(item.type)) || substitutionSignal(item);
+};
 
 function codexOutput(stdout: string): CodexOutput {
   let output: string | undefined;
@@ -73,10 +78,10 @@ function codexOutput(stdout: string): CodexOutput {
   let usage: ProviderTokenUsage | undefined;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
     let parsed: unknown;
-    try { parsed = JSON.parse(line); } catch { return malformedCodexOutput(false); }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return malformedCodexOutput(false);
+    try { parsed = JSON.parse(line); } catch { return malformedCodexOutput(); }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return malformedCodexOutput();
     const event = parsed as Record<string, unknown>;
-    if (typeof event.type !== "string" || event.type.trim() === "") return malformedCodexOutput(false);
+    if (typeof event.type !== "string" || event.type.trim() === "") return malformedCodexOutput();
     if (turnCompleted || turnFailed) invalidOrder = true;
     if (unsafeEventType(event.type)) turnFailed = true;
     if (event.type === "turn.completed") {
@@ -90,7 +95,7 @@ function codexOutput(stdout: string): CodexOutput {
       turnFailed = true;
     }
     const item = event.item;
-    if (item && typeof item === "object" && substitutionSignal(item as Record<string, unknown>)) turnFailed = true;
+    if (item && typeof item === "object" && unsafeItem(event.type, item as Record<string, unknown>)) turnFailed = true;
     if (event.type === "item.completed" && item && typeof item === "object") {
       const itemRecord = item as Record<string, unknown>;
       if (itemRecord.type === "agent_message" && typeof itemRecord.text === "string") {
@@ -102,8 +107,8 @@ function codexOutput(stdout: string): CodexOutput {
     }
   }
   if (turnFailed) return { state: "failed" };
-  if (invalidOrder || messageCount > 1 || (output !== undefined && output.trim() === "")) return malformedCodexOutput(false, observedModelId, usage);
-  if (!turnCompleted || messageCount !== 1 || output === undefined) return malformedCodexOutput(true, observedModelId, usage, output);
+  if (invalidOrder || messageCount > 1 || (output !== undefined && output.trim() === "")) return malformedCodexOutput(observedModelId, usage);
+  if (!turnCompleted || messageCount !== 1 || output === undefined) return malformedCodexOutput(observedModelId, usage, output);
   return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }), ...(usage === undefined ? {} : { usage }) };
 }
 
@@ -144,10 +149,8 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       try {
         const parsed = codexOutput(result.stdout);
         if (receipt !== undefined && "output" in parsed && parsed.output !== receipt) return { ...base, state: "malformed-response", recovery: ["retry"] };
-        const receiptCompleted = receipt !== undefined && parsed.state === "malformed-response" && parsed.receiptEligible && (parsed.output === undefined || parsed.output === receipt);
-        const completedIsAuthoritative = options.isolatedProbe === true && state !== "canceled" && (parsed.state === "completed" || receiptCompleted);
+        const completedIsAuthoritative = options.isolatedProbe === true && state !== "canceled" && parsed.state === "completed";
         if (state !== undefined && !completedIsAuthoritative) return { ...base, state, recovery: ["retry"] };
-        if (receiptCompleted) return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: receipt, usage: parsed.usage ?? estimateVisibleTextUsage(request.prompt, receipt), recovery: [] };
         if (parsed.state !== "completed") return { ...base, state: parsed.state, recovery: ["retry"] };
         return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage ?? estimateVisibleTextUsage(request.prompt, parsed.output), recovery: [] };
       } catch {

@@ -139,7 +139,7 @@ describe("OpenAI adapter", () => {
       .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
   });
 
-  it("verifies from Codex's exact final-message receipt when timeout loses the completed JSONL stream", async () => withTempDirectory(async cwd => {
+  it("does not verify from a receipt when the completed JSONL stream is missing", async () => withTempDirectory(async cwd => {
     let receiptPath: string | undefined;
     const requests: ProcessRequest[] = [];
     const run: ProviderProcessRunner = async request => {
@@ -153,13 +153,13 @@ describe("OpenAI adapter", () => {
     };
 
     await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: run } }))
-      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery: ["retry"] });
     expect(receiptPath).toMatch(/three-aimigos-codex-probe-[0-9a-f-]+\.txt$/i);
     await expect(readFile(receiptPath ?? "", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     expect(requests.at(-1)?.timeoutMs).toBe(120_000);
   }));
 
-  it("verifies from the final-message receipt when forced termination leaves only a valid partial JSONL stream", async () => withTempDirectory(async cwd => {
+  it("does not verify from a receipt when forced termination leaves incomplete JSONL", async () => withTempDirectory(async cwd => {
     const run: ProviderProcessRunner = async request => {
       if (request.args[0] === "--version") return ok("codex-cli 0.147.0");
       if (request.args[0] === "login") return ok("Logged in using ChatGPT");
@@ -170,7 +170,7 @@ describe("OpenAI adapter", () => {
     };
 
     await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: run } }))
-      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery: ["retry"] });
   }));
 
   it.each([
@@ -348,6 +348,7 @@ describe("OpenAI adapter", () => {
   it.each([
     ["a rerouted error item", '{"type":"item.completed","item":{"type":"error","message":"request was rerouted"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
     ["a model-switch item type", '{"type":"item.completed","item":{"type":"model_switch"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
+    ["an unrecognized error item", '{"type":"item.completed","item":{"type":"error","message":"requested gpt-5.6-sol is unavailable; using another model"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
     ["a failed turn alongside the diagnostic", `${realSkillBudgetWarningStream}\n{"type":"turn.failed"}`]
   ])("still fails closed on %s", async (_label, stdout) => {
     const h = harness([ok(stdout)]);

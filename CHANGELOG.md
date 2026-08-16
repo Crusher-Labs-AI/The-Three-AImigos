@@ -4,7 +4,27 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.9` release preparation.
+No changes recorded after the `1.1.0-beta.10` release preparation.
+
+## [1.1.0-beta.10] - 2026-08-16
+
+### Corrected
+
+- Accepted the observed non-fatal Codex skill-budget diagnostic inside an otherwise successful access-probe turn while preserving fail-closed handling for other error items, `turn.failed`, missing completion, missing responses, and model substitution.
+- Made isolated probe cleanup best-effort with bounded retries so a Windows `EBUSY` cleanup error cannot discard an already verified result, and enabled strict MCP isolation for Claude probes.
+- Removed retired `gemini-2.5-pro` from the model catalog and made `gemini-3.5-flash` the recommended Visionary default.
+- Preserved accurate provider health rows and discarded only injected reports that claim healthier state than their underlying data supports.
+
+### Breaking change
+
+- Existing `.three-aimigos/config.json` files pinned to `gemini-2.5-pro` are now rejected before provider calls. Run `three-aimigos configure` and select an active model for the affected role.
+
+### Release status
+
+- `v1.1.0-beta.10` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.10.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.10.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.9] - 2026-08-16
 
@@ -164,6 +184,9 @@ No changes recorded after the `1.1.0-beta.9` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.10]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.10
+[1.1.0-beta.9]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.9
+[1.1.0-beta.8]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.8
 [1.1.0-beta.7]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.7
 [1.1.0-beta.6]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.6
 [1.1.0-beta.5]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.5

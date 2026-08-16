@@ -210,6 +210,7 @@ describe("model catalog", () => {
     const catalog = await refreshCatalog();
     const openAI = catalog.get("openai", "gpt-5.5");
 
+    expect(officialModels).toHaveLength(45);
     expect(openAI).toMatchObject({
       availability: "known",
       source: { type: "official-documentation", url: "https://developers.openai.com/api/docs/models/all" },

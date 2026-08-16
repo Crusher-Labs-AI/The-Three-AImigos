@@ -17,7 +17,7 @@ Both commands sanitize their output. Do not attach run records or provider outpu
 
 ## `three-aimigos` is not found
 
-The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.9.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.9`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
+The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.10.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.10`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
 
 If installation succeeded but command discovery fails, use the helper packaged with the installed release:
 
@@ -67,6 +67,10 @@ A failed probe remains unavailable. There is no silent fallback. Run `three-aimi
 On Windows, Codex can finish a probe while its process remains alive during cleanup. The Codex probe window is 120 seconds. Version `1.1.0-beta.8` verifies an exact temporary final-message receipt after that cleanup window rather than treating the lingering process as a model-access denial. Do not cancel the command while it is waiting.
 
 Version `1.1.0-beta.9` accepts Claude Code's valid JSON success envelope when it omits the optional top-level model field and verifies the selected model through `modelUsage`. If any selected model still cannot be verified, `init` now names that model and provider in the error while continuing to withhold the configuration file.
+
+Version `1.1.0-beta.10` accepts the observed non-fatal Codex skill-budget diagnostic only when the turn still completes with the exact expected response and selected-model evidence. Other error items, genuine stream failures, missing completion, missing responses, and model substitution still fail closed. Probe cleanup is best-effort so a Windows file-lock cleanup error cannot replace a verified result.
+
+Gemini 2.5 Pro has been retired from the catalog. If `.three-aimigos/config.json` is pinned to `gemini-2.5-pro`, run `three-aimigos configure` and select an active model for the affected role. `Google Gemini: Unknown` in `doctor` is expected because Gemini CLI does not provide an authentication-status command.
 
 The `--allow-probe` result is transient. It is not written as persistent verification and does not configure any role, so a successful refresh does not replace `three-aimigos init` or `three-aimigos configure`.
 

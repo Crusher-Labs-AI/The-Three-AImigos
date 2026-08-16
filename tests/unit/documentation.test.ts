@@ -11,7 +11,7 @@ const publicDocPaths = [
   "docs/model-catalog.md",
   "docs/security.md",
   "docs/troubleshooting.md",
-  "docs/release-notes-v1.1.0-beta.9.md",
+  "docs/release-notes-v1.1.0-beta.10.md",
   "CONTRIBUTING.md",
   "SECURITY.md",
   "CHANGELOG.md",
@@ -72,10 +72,10 @@ describe("public documentation", () => {
     const { all } = await readPublicDocs();
     for (const value of [
       "npm install -g the-three-aimigos@next",
-      "gh release download v1.1.0-beta.9",
-      "the-three-aimigos-1.1.0-beta.9.tgz",
+      "gh release download v1.1.0-beta.10",
+      "the-three-aimigos-1.1.0-beta.10.tgz",
       "SHA256SUMS.txt",
-      "https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.9/the-three-aimigos-1.1.0-beta.9.tgz",
+      "https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.10/the-three-aimigos-1.1.0-beta.10.tgz",
       "three-aimigos install --host codex",
       "three-aimigos install --host claude",
       "three-aimigos install --host gemini",
@@ -135,13 +135,14 @@ describe("public documentation", () => {
   });
 
   it("keeps release links stable and restarts the terminal before GitHub authentication", async () => {
-    const releaseNotes = await readFile("docs/release-notes-v1.1.0-beta.9.md", "utf8");
+    const releaseNotes = await readFile("docs/release-notes-v1.1.0-beta.10.md", "utf8");
     const releaseLinks = [...releaseNotes.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)]
       .map(match => match[1]);
 
     expect(releaseLinks).toEqual([
-      "https://github.com/iambigd60/The-Three-AImigos/blob/v1.1.0-beta.9/docs/quick-install.md"
+      "https://github.com/iambigd60/The-Three-AImigos/blob/v1.1.0-beta.10/docs/quick-install.md"
     ]);
+    expect(releaseNotes).toMatch(/pinned to `gemini-2\.5-pro`[\s\S]{0,180}`three-aimigos configure`/i);
 
     for (const path of ["docs/quick-install.md", "docs/installation.md"] as const) {
       const content = await readFile(path, "utf8");

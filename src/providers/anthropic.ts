@@ -13,6 +13,7 @@ import type {
 } from "./types.js";
 
 const detectionTimeoutMs = 5_000;
+const verificationTimeoutMs = 60_000;
 const verificationPrompt = "Reply with exactly OK.";
 
 function versionFrom(value: string): string | undefined {
@@ -97,7 +98,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
     if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
     if (!isOfficialModel("anthropic", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
-    const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: 10_000, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) });
+    const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: verificationTimeoutMs, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) });
     return probe.state === "completed" && probe.observedModelId === modelId
       ? { modelId, availability: "verified", recovery: [] }
       : { modelId, availability: "unavailable", recovery: probe.recovery.length === 0 ? ["retry"] : probe.recovery };

@@ -4,7 +4,22 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.4` release preparation.
+No changes recorded after the `1.1.0-beta.5` release preparation.
+
+## [1.1.0-beta.5] - 2026-08-16
+
+### Corrected
+
+- Extended Claude and Gemini verification probes to the same 60-second window used for Codex.
+- Allowed explicitly approved Gemini probes to run from their isolated temporary workspace with `--skip-trust`, without changing normal Gemini workflow invocations.
+- Retained the Codex isolated-probe correction and actionable verification error introduced in `v1.1.0-beta.4`.
+
+### Release status
+
+- `v1.1.0-beta.5` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.5.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.5.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.4] - 2026-08-16
 
@@ -87,6 +102,7 @@ No changes recorded after the `1.1.0-beta.4` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.5]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.5
 [1.1.0-beta.4]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.4
 [1.1.0-beta.3]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.3
 [1.1.0-beta.2]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.2

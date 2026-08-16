@@ -20,6 +20,45 @@ const healthy = (overrides: Partial<HealthDependencies> = {}): HealthDependencie
 });
 
 describe("doctor", () => {
+  // Regression: a real Gemini CLI is installed but cannot report authentication. Before this
+  // was fixed, the resulting status/recovery pair was rejected, runDoctor escalated to exit
+  // code 2, sanitizeHealthReport recomputed 1, and the mismatch discarded the entire report --
+  // erasing accurate Anthropic/OpenAI rows and claiming "unsafe" for a healthy configuration.
+  const undeterminedGemini = (): HealthDependencies => healthy({
+    detectProvider: id => Promise.resolve(id === "google-gemini"
+      ? { provider: id, installed: true, auth: "unknown", version: "0.55.1", recovery: ["authenticate"] }
+      : { provider: id, installed: true, auth: "authenticated", recovery: [] })
+  });
+
+  it("keeps accurate rows when the Gemini CLI cannot report authentication", async () => {
+    const report = sanitizeHealthReport(await runDoctor(undeterminedGemini()), "doctor");
+    expect(report.config.status).toBe("healthy");
+    expect(report.overall).toBe("repairable");
+    expect(report.exitCode).toBe(1);
+    expect(report.providers.anthropic.status).toBe("healthy");
+    expect(report.providers.openai.status).toBe("healthy");
+    expect(report.providers.google.selectedBackend).toBe("google-gemini");
+    expect(report.providers.google.selected).toMatchObject({ status: "unknown", recoveryAction: "authenticate" });
+    expect(presentReport(report, "text")).not.toContain("Unsafe configuration");
+  });
+
+  it("preserves a stricter producer verdict instead of discarding the whole report", async () => {
+    const raw = await runDoctor(undeterminedGemini());
+    // A producer that escalates beyond this recomputation keeps its verdict and its rows.
+    const strict = sanitizeHealthReport({ ...raw, exitCode: 2, overall: "unsafe" }, "doctor");
+    expect(strict.exitCode).toBe(2);
+    expect(strict.config.status).toBe("healthy");
+    expect(strict.providers.anthropic.status).toBe("healthy");
+  });
+
+  it("still rejects a report claiming better health than its data supports", async () => {
+    const raw = await runDoctor(undeterminedGemini());
+    const forged = sanitizeHealthReport({ ...raw, exitCode: 0, overall: "healthy" }, "doctor");
+    expect(forged.overall).toBe("unsafe");
+    expect(forged.config.status).toBe("unsafe");
+    expect(forged.providers.anthropic.status).toBe("unknown");
+  });
+
   it("reports each backend separately and succeeds when required providers are healthy", async () => {
     const report = await runDoctor(healthy());
     expect(report.exitCode).toBe(0);

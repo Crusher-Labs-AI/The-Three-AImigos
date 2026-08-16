@@ -49,7 +49,7 @@ const recoveryCommands: Readonly<Record<string, string>> = {
 const validRecoveryAction = (provider: ProviderId, status: SafeProviderStatus, action: RecoveryState | null): boolean => status === "healthy" ? action === null
   : status === "install-required" ? action === "install-provider"
   : status === "auth-required" ? action === "authenticate"
-  : status === "unknown" ? action === "retry"
+  : status === "unknown" ? action === "retry" || action === "authenticate"
   : provider === "google-antigravity" || provider === "google-gemini" ? action === "reconfigure-google-backend" || action === "retry"
   : provider === "xai" ? action === "continue-without-role" || action === "retry"
   : action === "retry";
@@ -80,11 +80,18 @@ export function sanitizeHealthReport(value: unknown, command?: "doctor" | "statu
     const requiredHealthy = data.config.status === "healthy" && google.selected !== null
       && [data.providers.anthropic, data.providers.openai, google.selected].every(report => report.status === "healthy");
     const exitCode: ReportExitCode = data.config.status === "invalid" || data.config.status === "unsafe" ? 2 : requiredHealthy ? 0 : 1;
-    const overall = exitCode === 0 ? "healthy" : exitCode === 1 ? "repairable" : "unsafe";
-    if (data.exitCode !== exitCode || data.overall !== overall) return unsafeReport(command ?? data.command);
+    const overallFor = (code: ReportExitCode): HealthReport["overall"] => code === 0 ? "healthy" : code === 1 ? "repairable" : "unsafe";
+    // The producer may legitimately be stricter than this recomputation: runDoctor escalates to
+    // exit code 2 when a provider status fails sanitization, and that escalation is not visible
+    // in the sanitized rows. Reject a claim of better health than the data supports, and reject
+    // an internally inconsistent verdict. Preserving a stricter verdict alongside the accurate
+    // rows keeps one unverifiable provider from erasing an otherwise correct report.
+    if (data.exitCode < exitCode || data.overall !== overallFor(data.exitCode)) return unsafeReport(command ?? data.command);
+    const effectiveExitCode = data.exitCode;
+    const overall = overallFor(effectiveExitCode);
     const canonical = (report: ProviderReport): ProviderReport => canonicalProvider(report.provider, report.required, report.status, report.recoveryAction);
     return {
-      schemaVersion: 1, command: command ?? data.command, overall, exitCode, config: { status: data.config.status },
+      schemaVersion: 1, command: command ?? data.command, overall, exitCode: effectiveExitCode, config: { status: data.config.status },
       providers: {
         anthropic: canonical(data.providers.anthropic), openai: canonical(data.providers.openai),
         google: {

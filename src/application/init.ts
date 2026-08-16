@@ -18,6 +18,14 @@ export interface InitOptions {
 
 const roles = ["architect", "auditor", "visionary"] as const;
 const explicitlyApproved = (value: unknown): boolean => value === true;
+export const MODEL_VERIFICATION_FAILED_MESSAGE = "Model access could not be verified. No configuration was saved. Run three-aimigos init again and retry or choose another model.";
+
+export class ModelVerificationError extends Error {
+  constructor() {
+    super(MODEL_VERIFICATION_FAILED_MESSAGE);
+    this.name = "ModelVerificationError";
+  }
+}
 
 function choice(model: CatalogModel, recommended: boolean): WizardModelChoice {
   if (model.availability !== "verified" && model.availability !== "known") throw new Error("Model is not compatible");
@@ -71,7 +79,8 @@ export async function runInit(options: InitOptions): Promise<ProjectConfig> {
   for (const role of roles) {
     const model = selectedModels[role];
     if (model.availability === "known") {
-      if (!explicitlyApproved(await options.io.confirmProbe(choice(model, false))) || options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new Error(`${model.displayName} is not verified`);
+      if (!explicitlyApproved(await options.io.confirmProbe(choice(model, false)))) throw new Error(`${model.displayName} is not verified`);
+      if (options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new ModelVerificationError();
       verifiedRoles[role] = { ...verifiedRoles[role], availability: "verified" };
     }
   }

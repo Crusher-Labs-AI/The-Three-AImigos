@@ -4,7 +4,22 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.3` release preparation.
+No changes recorded after the `1.1.0-beta.4` release preparation.
+
+## [1.1.0-beta.4] - 2026-08-16
+
+### Corrected
+
+- Allowed explicitly approved Codex model probes to run from their intentionally isolated non-repository directory without weakening normal Codex workflow checks.
+- Increased the Codex model-verification window from 10 seconds to 60 seconds for high-reasoning models.
+- Added an actionable, redacted error when an approved model probe cannot be verified, while preserving the no-save failure behavior.
+
+### Release status
+
+- `v1.1.0-beta.4` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.4.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.4.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.3] - 2026-08-16
 
@@ -72,6 +87,7 @@ No changes recorded after the `1.1.0-beta.3` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.4]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.4
 [1.1.0-beta.3]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.3
 [1.1.0-beta.2]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.2
 [1.1.0-beta.1]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.1

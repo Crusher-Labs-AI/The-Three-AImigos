@@ -25,7 +25,11 @@ import { runProcess } from "./runtime/process-runner.js";
 import { presentReport } from "./ui/presenter.js";
 import { presentPrerequisites } from "./ui/prerequisites-presenter.js";
 import { sanitizeHealthReport } from "./application/doctor.js";
-import { runInit } from "./application/init.js";
+import {
+  MODEL_VERIFICATION_FAILED_MESSAGE,
+  ModelVerificationError,
+  runInit
+} from "./application/init.js";
 import {
   PROJECT_NOT_INITIALIZED_MESSAGE,
   ProjectNotInitializedError,
@@ -309,8 +313,10 @@ function safeInstallError(error: unknown): string | undefined {
 }
 
 function safeCommandError(error: unknown): string | undefined {
-  if (isProxy(error) || !(error instanceof ProjectNotInitializedError)) return undefined;
-  return PROJECT_NOT_INITIALIZED_MESSAGE;
+  if (isProxy(error)) return undefined;
+  if (error instanceof ProjectNotInitializedError) return PROJECT_NOT_INITIALIZED_MESSAGE;
+  if (error instanceof ModelVerificationError) return MODEL_VERIFICATION_FAILED_MESSAGE;
+  return undefined;
 }
 
 function parseDashboardPort(value: string): number {

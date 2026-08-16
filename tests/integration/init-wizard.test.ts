@@ -74,6 +74,18 @@ describe("initialization wizard", () => {
     await expect(access(configPath(root))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("returns an actionable typed error when an approved model probe fails", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
+    const io = scripted(["xai\0grok-4.3", "openai\0gpt-5.5", "google-gemini\0gemini-3.5-flash", "standard", "probe"]);
+
+    await expect(runInit({ root, io, catalog: catalog(), probeAccess: vi.fn().mockResolvedValue(false) }))
+      .rejects.toMatchObject({
+        name: "ModelVerificationError",
+        message: "Model access could not be verified. No configuration was saved. Run three-aimigos init again and retry or choose another model."
+      });
+    await expect(access(configPath(root))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("leaves no config after cancellation or validation failure", async () => {
     for (const selections of [[null], ["anthropic\0claude-opus-4-8", "anthropic\0claude-opus-4-8", "google-gemini\0gemini-3.5-flash", "standard", "confirm"]] as const) {
       const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);

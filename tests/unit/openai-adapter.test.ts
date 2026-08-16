@@ -81,14 +81,16 @@ describe("OpenAI adapter", () => {
     const h = harness([ok("2.0.0"), ok("Logged in"), ok('{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}')]);
     await expect(h.adapter.validateModel("gpt-5.5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gpt-5.5", availability: "verified", recovery: [] });
-    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["login", "status"], ["exec", "--model", "gpt-5.5", "--sandbox", "read-only", "--json", "-"]]);
+    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["login", "status"], ["exec", "--skip-git-repo-check", "--model", "gpt-5.5", "--sandbox", "read-only", "--json", "-"]]);
+    expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
   });
 
   it("verifies another documented OpenAI version with the exact selected model", async () => {
     const h = harness([ok("2.0.0"), ok("Logged in"), ok('{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}')]);
     await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
-    expect(h.requests.at(-1)?.args).toEqual(["exec", "--model", "gpt-5.6-sol", "--sandbox", "read-only", "--json", "-"]);
+    expect(h.requests.at(-1)?.args).toEqual(["exec", "--skip-git-repo-check", "--model", "gpt-5.6-sol", "--sandbox", "read-only", "--json", "-"]);
+    expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
   });
 
   it("does not complete a failed OpenAI turn after an agent message", async () => {

@@ -8,6 +8,7 @@ import type { ProjectConfig } from "../../src/config/schema.js";
 import { createModelCatalog } from "../../src/catalog/catalog.js";
 import { createPromptWizardIO } from "../../src/ui/wizard.js";
 import { createDefaultCliServices, runCli } from "../../src/cli.js";
+import { ModelVerificationError } from "../../src/application/init.js";
 
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))));
@@ -27,6 +28,25 @@ describe("configure", () => {
 
     expect(output).toEqual([]);
     expect(errors.join("")).toBe("Error: Project is not initialized. Run three-aimigos init first.\n");
+  });
+
+  it("reports an approved model-probe failure without exposing provider diagnostics", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-configure-")); roots.push(root);
+    const output: string[] = [];
+    const errors: string[] = [];
+    const services = {
+      ...createDefaultCliServices(root, {}, value => output.push(value)),
+      init: () => Promise.reject(new ModelVerificationError())
+    };
+
+    await expect(runCli(["init"], {
+      services,
+      writeOut: value => output.push(value),
+      writeErr: value => errors.push(value)
+    })).resolves.toBe(2);
+
+    expect(output).toEqual([]);
+    expect(errors.join("")).toBe("Error: Model access could not be verified. No configuration was saved. Run three-aimigos init again and retry or choose another model.\n");
   });
 
   it("changes selected fields without erasing unrelated policy", async () => {

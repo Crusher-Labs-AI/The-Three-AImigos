@@ -2,7 +2,7 @@
 
 ## Current release status
 
-`v1.1.0-beta.7` is available as a private GitHub prerelease for authorized users. The source repository is currently a private repository, so anonymous downloads and general-public installation are unavailable. The npm package is not published. Do not treat a release manifest, host marketplace manifest, or direct URL as proof that a private asset is public.
+`v1.1.0-beta.8` is available as a private GitHub prerelease for authorized users. The source repository is currently a private repository, so anonymous downloads and general-public installation are unavailable. The npm package is not published. Do not treat a release manifest, host marketplace manifest, or direct URL as proof that a private asset is public.
 
 For a start-to-finish Windows path, use the [Quick Install](quick-install.md).
 
@@ -160,24 +160,24 @@ Close VS Code and every PowerShell window, then reopen VS Code and start a new P
 gh --version
 gh auth login
 gh auth status
-gh release download v1.1.0-beta.7 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.7.tgz" --pattern "SHA256SUMS.txt"
+gh release download v1.1.0-beta.8 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.8.tgz" --pattern "SHA256SUMS.txt"
 ```
 
 Verify the tarball with `Get-FileHash -Algorithm SHA256` against its entry in `SHA256SUMS.txt`, then install the local file:
 
 ```powershell
-npm install -g .\the-three-aimigos-1.1.0-beta.7.tgz
+npm install -g .\the-three-aimigos-1.1.0-beta.8.tgz
 three-aimigos --version
 ```
 
-The expected version is `1.1.0-beta.7`. The complete copy-and-run checksum block is in [Quick Install](quick-install.md#6-verify-the-sha-256-checksum).
+The expected version is `1.1.0-beta.8`. The complete copy-and-run checksum block is in [Quick Install](quick-install.md#6-verify-the-sha-256-checksum).
 
 ### Future public routes
 
 The direct public GitHub command works only after the repository is public:
 
 ```powershell
-npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.7/the-three-aimigos-1.1.0-beta.7.tgz
+npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.8/the-three-aimigos-1.1.0-beta.8.tgz
 ```
 
 After the npm prerelease is published, install or update the `next` channel with:
@@ -357,7 +357,7 @@ Before project initialization, `doctor` may show `Three AImigos doctor: Action r
 three-aimigos init
 ```
 
-The wizard reports local provider health, asks for role and profile choices, and discloses potential provider charges before an access probe. Probes run from a fresh temporary working directory, so the target repository's instructions, configuration, hooks, and plugins are not loaded. It writes `.three-aimigos/config.json` only after the selected assignments verify; an unavailable or unverified selection leaves initialization incomplete. A fully configured healthy project begins with:
+The wizard reports local provider health, asks for role and profile choices, and discloses potential provider charges before an access probe. Probes run from a fresh temporary working directory, so the target repository's instructions, configuration, hooks, and plugins are not loaded. On Windows, a Codex probe can remain at verification for up to 120 seconds after the model responds while the process cleans up; do not cancel it. It writes `.three-aimigos/config.json` only after the selected assignments verify; an unavailable or unverified selection leaves initialization incomplete. A fully configured healthy project begins with:
 
 ```text
 Three AImigos doctor: Healthy
@@ -371,7 +371,7 @@ Use `three-aimigos doctor --json` for automation. Exit code `0` is healthy, `1` 
 For the private GitHub beta, download the replacement tarball and `SHA256SUMS.txt` with `gh release download ... --clobber`, verify the new hash, then run:
 
 ```powershell
-npm install -g .\the-three-aimigos-1.1.0-beta.7.tgz
+npm install -g .\the-three-aimigos-1.1.0-beta.8.tgz
 three-aimigos install --host all
 three-aimigos --version
 three-aimigos doctor

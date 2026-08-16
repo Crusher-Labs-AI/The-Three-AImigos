@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
 import { isOfficialModel } from "../catalog/official-models.js";
 import { estimateVisibleTextUsage, parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
@@ -30,7 +34,22 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
   return undefined;
 }
 
-function codexOutput(stdout: string): { state: "completed"; output: string; observedModelId?: string; usage?: ProviderTokenUsage } | { state: "failed" | "malformed-response" } {
+type CodexOutput =
+  | { state: "completed"; output: string; observedModelId?: string; usage?: ProviderTokenUsage }
+  | { state: "failed" }
+  | { state: "malformed-response"; receiptEligible: boolean; output?: string; observedModelId?: string; usage?: ProviderTokenUsage };
+
+function malformedCodexOutput(receiptEligible: boolean, observedModelId?: string, usage?: ProviderTokenUsage, output?: string): CodexOutput {
+  return {
+    state: "malformed-response",
+    receiptEligible,
+    ...(output === undefined ? {} : { output }),
+    ...(observedModelId === undefined ? {} : { observedModelId }),
+    ...(usage === undefined ? {} : { usage })
+  };
+}
+
+function codexOutput(stdout: string): CodexOutput {
   let output: string | undefined;
   let observedModelId: string | undefined;
   let messageCount = 0;
@@ -39,10 +58,11 @@ function codexOutput(stdout: string): { state: "completed"; output: string; obse
   let invalidOrder = false;
   let usage: ProviderTokenUsage | undefined;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
-    const parsed: unknown = JSON.parse(line);
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return { state: "malformed-response" };
+    let parsed: unknown;
+    try { parsed = JSON.parse(line); } catch { return malformedCodexOutput(false); }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return malformedCodexOutput(false);
     const event = parsed as Record<string, unknown>;
-    if (typeof event.type !== "string" || event.type.trim() === "") return { state: "malformed-response" };
+    if (typeof event.type !== "string" || event.type.trim() === "") return malformedCodexOutput(false);
     if (turnCompleted || turnFailed) invalidOrder = true;
     const unsafeType = (value: unknown): boolean => typeof value === "string" && /(error|fail|rerout|fallback|model[-_. ]?(?:switch|change))/i.test(value);
     if (unsafeType(event.type)) turnFailed = true;
@@ -69,8 +89,14 @@ function codexOutput(stdout: string): { state: "completed"; output: string; obse
     }
   }
   if (turnFailed) return { state: "failed" };
-  if (invalidOrder || !turnCompleted || messageCount !== 1 || output === undefined || output.trim() === "") return { state: "malformed-response" };
+  if (invalidOrder || messageCount > 1 || (output !== undefined && output.trim() === "")) return malformedCodexOutput(false, observedModelId, usage);
+  if (!turnCompleted || messageCount !== 1 || output === undefined) return malformedCodexOutput(true, observedModelId, usage, output);
   return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }), ...(usage === undefined ? {} : { usage }) };
+}
+
+async function readProbeReceipt(path: string | undefined): Promise<string | undefined> {
+  if (path === undefined) return undefined;
+  try { return await readFile(path, "utf8"); } catch { return undefined; }
 }
 
 export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
@@ -93,17 +119,22 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
     return { provider: "openai", installed: true, auth, ...(version === undefined ? {} : { version }), recovery: auth === "authenticated" ? [] : ["authenticate"] };
   }
 
-  async function invoke(request: ProviderInvocation, options: { isolatedProbe?: boolean } = {}): Promise<ProviderInvocationResult> {
+  async function invoke(request: ProviderInvocation, options: { isolatedProbe?: boolean; outputLastMessagePath?: string } = {}): Promise<ProviderInvocationResult> {
       const base = { provider: "openai" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const sandbox = request.readOnly ? "read-only" : "workspace-write";
       const probeArgs = options.isolatedProbe === true ? ["--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"] : [];
-      const result = await invokeProcess({ command: "codex", args: ["exec", ...probeArgs, "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
+      const receiptArgs = options.isolatedProbe === true && options.outputLastMessagePath !== undefined ? ["--output-last-message", options.outputLastMessagePath] : [];
+      const result = await invokeProcess({ command: "codex", args: ["exec", ...probeArgs, ...receiptArgs, "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
+      const receipt = await readProbeReceipt(options.outputLastMessagePath);
       try {
         const parsed = codexOutput(result.stdout);
-        const completedIsAuthoritative = options.isolatedProbe === true && state !== "canceled" && parsed.state === "completed";
+        if (receipt !== undefined && "output" in parsed && parsed.output !== receipt) return { ...base, state: "malformed-response", recovery: ["retry"] };
+        const receiptCompleted = receipt !== undefined && parsed.state === "malformed-response" && parsed.receiptEligible && (parsed.output === undefined || parsed.output === receipt);
+        const completedIsAuthoritative = options.isolatedProbe === true && state !== "canceled" && (parsed.state === "completed" || receiptCompleted);
         if (state !== undefined && !completedIsAuthoritative) return { ...base, state, recovery: ["retry"] };
+        if (receiptCompleted) return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: receipt, usage: parsed.usage ?? estimateVisibleTextUsage(request.prompt, receipt), recovery: [] };
         if (parsed.state !== "completed") return { ...base, state: parsed.state, recovery: ["retry"] };
         return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage ?? estimateVisibleTextUsage(request.prompt, parsed.output), recovery: [] };
       } catch {
@@ -119,7 +150,13 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
     if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
     if (!isOfficialModel("openai", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
-    const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: verificationTimeoutMs, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) }, { isolatedProbe: true });
+    const outputLastMessagePath = join(options.context.cwd, `.three-aimigos-codex-probe-${randomUUID()}.txt`);
+    let probe: ProviderInvocationResult;
+    try {
+      probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: verificationTimeoutMs, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) }, { isolatedProbe: true, outputLastMessagePath });
+    } finally {
+      try { await rm(outputLastMessagePath, { force: true }); } catch { /* the outer isolated-directory cleanup remains authoritative */ }
+    }
     if (probe.state !== "completed") return { modelId, availability: "unavailable", recovery: probe.recovery.length === 0 ? ["retry"] : probe.recovery };
     if (probe.observedModelId !== undefined && probe.observedModelId !== modelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     return probe.output === "OK"

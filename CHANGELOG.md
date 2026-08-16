@@ -4,7 +4,23 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.7` release preparation.
+No changes recorded after the `1.1.0-beta.8` release preparation.
+
+## [1.1.0-beta.8] - 2026-08-16
+
+### Corrected
+
+- Added Codex's dedicated `--output-last-message` receipt to isolated access probes after beta 7 showed that a successful Windows Codex turn could finish in seconds while the process remained alive through the 120-second cleanup timeout.
+- Allowed an exact receipt to corroborate empty or syntactically valid but incomplete JSONL after forced cleanup, without weakening normal workflow process handling.
+- Kept cancellation, fatal events, syntactically malformed JSONL, invalid event ordering, duplicate or conflicting agent messages, model mismatches, and non-exact receipts unavailable.
+- Used one unique receipt path per concurrent probe and removed the receipt after validation.
+
+### Release status
+
+- `v1.1.0-beta.8` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.8.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.8.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.7] - 2026-08-16
 

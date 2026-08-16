@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { createOpenAIAdapter } from "../../src/providers/openai.js";
@@ -9,6 +13,15 @@ function harness(results: ProcessResult[]) {
   const requests: ProcessRequest[] = [];
   const run: ProviderProcessRunner = request => { requests.push(request); return Promise.resolve(results.shift() ?? ok()); };
   return { adapter: createOpenAIAdapter(run), requests, run };
+}
+
+async function withTempDirectory<T>(action: (cwd: string) => Promise<T>): Promise<T> {
+  const cwd = await mkdtemp(join(tmpdir(), "three-aimigos-openai-test-"));
+  try {
+    return await action(cwd);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 }
 
 describe("OpenAI adapter", () => {
@@ -81,7 +94,7 @@ describe("OpenAI adapter", () => {
     const h = harness([ok("2.0.0"), ok("Logged in"), ok('{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}')]);
     await expect(h.adapter.validateModel("gpt-5.5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gpt-5.5", availability: "verified", recovery: [] });
-    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["login", "status"], ["exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--model", "gpt-5.5", "--sandbox", "read-only", "--json", "-"]]);
+    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["login", "status"], ["exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--output-last-message", expect.stringMatching(/three-aimigos-codex-probe-[0-9a-f-]+\.txt$/i), "--model", "gpt-5.5", "--sandbox", "read-only", "--json", "-"]]);
     expect(h.requests.at(-1)?.timeoutMs).toBe(120_000);
   });
 
@@ -89,7 +102,7 @@ describe("OpenAI adapter", () => {
     const h = harness([ok("2.0.0"), ok("Logged in"), ok('{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}')]);
     await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
-    expect(h.requests.at(-1)?.args).toEqual(["exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--model", "gpt-5.6-sol", "--sandbox", "read-only", "--json", "-"]);
+    expect(h.requests.at(-1)?.args).toEqual(["exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--output-last-message", expect.stringMatching(/three-aimigos-codex-probe-[0-9a-f-]+\.txt$/i), "--model", "gpt-5.6-sol", "--sandbox", "read-only", "--json", "-"]);
     expect(h.requests.at(-1)?.timeoutMs).toBe(120_000);
   });
 
@@ -125,6 +138,90 @@ describe("OpenAI adapter", () => {
     await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: run } }))
       .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
   });
+
+  it("verifies from Codex's exact final-message receipt when timeout loses the completed JSONL stream", async () => withTempDirectory(async cwd => {
+    let receiptPath: string | undefined;
+    const requests: ProcessRequest[] = [];
+    const run: ProviderProcessRunner = async request => {
+      requests.push(request);
+      if (request.args[0] === "--version") return ok("codex-cli 0.147.0");
+      if (request.args[0] === "login") return ok("Logged in using ChatGPT");
+      const receiptIndex = request.args.indexOf("--output-last-message");
+      receiptPath = receiptIndex < 0 ? undefined : request.args[receiptIndex + 1];
+      if (receiptPath !== undefined) await writeFile(receiptPath, "OK", "utf8");
+      return { ...ok(), exitCode: 1, timedOut: true };
+    };
+
+    await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+    expect(receiptPath).toMatch(/three-aimigos-codex-probe-[0-9a-f-]+\.txt$/i);
+    await expect(readFile(receiptPath ?? "", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(requests.at(-1)?.timeoutMs).toBe(120_000);
+  }));
+
+  it("verifies from the final-message receipt when forced termination leaves only a valid partial JSONL stream", async () => withTempDirectory(async cwd => {
+    const run: ProviderProcessRunner = async request => {
+      if (request.args[0] === "--version") return ok("codex-cli 0.147.0");
+      if (request.args[0] === "login") return ok("Logged in using ChatGPT");
+      const receiptIndex = request.args.indexOf("--output-last-message");
+      const receiptPath = request.args[receiptIndex + 1];
+      if (receiptIndex >= 0 && receiptPath !== undefined) await writeFile(receiptPath, "OK", "utf8");
+      return { ...ok('{"type":"thread.started","thread_id":"probe"}\n{"type":"turn.started"}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}'), exitCode: 1, timedOut: true };
+    };
+
+    await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+  }));
+
+  it.each([
+    ["a canceled process", "", { canceled: true }, ["retry"]],
+    ["a fatal event", '{"type":"error","message":"unavailable"}', {}, ["retry"]],
+    ["malformed JSON", "{broken", {}, ["retry"]],
+    ["a conflicting partial assistant response", '{"type":"thread.started","thread_id":"probe"}\n{"type":"turn.started"}\n{"type":"item.completed","item":{"type":"agent_message","text":"NOT OK"}}', {}, ["retry"]],
+    ["duplicate messages", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', {}, ["retry"]],
+    ["an observed-model mismatch", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","model":"gpt-5.5","usage":{}}', {}, ["choose-model"]]
+  ] as const)("does not let an exact final-message receipt override %s", async (_label, stdout, flags, recovery) => withTempDirectory(async cwd => {
+    const run: ProviderProcessRunner = async request => {
+      if (request.args[0] === "--version") return ok("codex-cli 0.147.0");
+      if (request.args[0] === "login") return ok("Logged in using ChatGPT");
+      const receiptIndex = request.args.indexOf("--output-last-message");
+      const receiptPath = request.args[receiptIndex + 1];
+      if (receiptIndex >= 0 && receiptPath !== undefined) await writeFile(receiptPath, "OK", "utf8");
+      return { ...ok(stdout), exitCode: 1, timedOut: true, ...flags };
+    };
+
+    await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery });
+  }));
+
+  it.each([" OK", "OK ", "OK\r\n", "NOT OK"])('does not verify a non-exact final-message receipt: "%s"', async receipt => withTempDirectory(async cwd => {
+    const run: ProviderProcessRunner = async request => {
+      if (request.args[0] === "--version") return ok("codex-cli 0.147.0");
+      if (request.args[0] === "login") return ok("Logged in using ChatGPT");
+      const receiptIndex = request.args.indexOf("--output-last-message");
+      const receiptPath = request.args[receiptIndex + 1];
+      if (receiptIndex >= 0 && receiptPath !== undefined) await writeFile(receiptPath, receipt, "utf8");
+      return { ...ok(), exitCode: 1, timedOut: true };
+    };
+
+    await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery: ["retry"] });
+  }));
+
+  it("does not verify when complete JSONL and the final-message receipt disagree", async () => withTempDirectory(async cwd => {
+    const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
+    const run: ProviderProcessRunner = async request => {
+      if (request.args[0] === "--version") return ok("codex-cli 0.147.0");
+      if (request.args[0] === "login") return ok("Logged in using ChatGPT");
+      const receiptIndex = request.args.indexOf("--output-last-message");
+      const receiptPath = request.args[receiptIndex + 1];
+      if (receiptIndex >= 0 && receiptPath !== undefined) await writeFile(receiptPath, "NOT OK", "utf8");
+      return { ...ok(completedTurn), exitCode: 1, timedOut: true };
+    };
+
+    await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery: ["retry"] });
+  }));
 
   it.each(["NOT OK", "OK extra", "\u200bOK", " OK", "OK ", "\tOK", "OK\r\n"])('does not verify a clean isolated turn whose response is not exactly OK: "%s"', async output => {
     const completedTurn = `${JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: output } })}\n{"type":"turn.completed","usage":{}}`;

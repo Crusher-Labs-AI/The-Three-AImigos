@@ -49,6 +49,20 @@ function malformedCodexOutput(receiptEligible: boolean, observedModelId?: string
   };
 }
 
+// A stream-level event type that names a failure or a model substitution is fatal.
+const unsafeEventType = (value: unknown): boolean =>
+  typeof value === "string" && /(error|fail|rerout|fallback|model[-_. ]?(?:switch|change))/i.test(value);
+
+// Item-level fatality is limited to model-substitution signals. Codex reports ordinary,
+// non-fatal diagnostics as an `error` item inside an otherwise successful turn -- for example
+// "Skill descriptions were shortened to fit the skills context budget" -- and those must not
+// invalidate a turn that still completes with exactly one agent message. A genuine failure
+// still fails closed through `turn.failed`, a missing `turn.completed`, or a missing response.
+const substitutionText = /(rerout|fallback|model[-_. ]?(?:switch|change))/i;
+const substitutionSignal = (item: Record<string, unknown>): boolean =>
+  (typeof item.type === "string" && substitutionText.test(item.type))
+  || (typeof item.message === "string" && substitutionText.test(item.message));
+
 function codexOutput(stdout: string): CodexOutput {
   let output: string | undefined;
   let observedModelId: string | undefined;
@@ -64,8 +78,7 @@ function codexOutput(stdout: string): CodexOutput {
     const event = parsed as Record<string, unknown>;
     if (typeof event.type !== "string" || event.type.trim() === "") return malformedCodexOutput(false);
     if (turnCompleted || turnFailed) invalidOrder = true;
-    const unsafeType = (value: unknown): boolean => typeof value === "string" && /(error|fail|rerout|fallback|model[-_. ]?(?:switch|change))/i.test(value);
-    if (unsafeType(event.type)) turnFailed = true;
+    if (unsafeEventType(event.type)) turnFailed = true;
     if (event.type === "turn.completed") {
       if (turnCompleted || turnFailed) invalidOrder = true;
       turnCompleted = true;
@@ -77,7 +90,7 @@ function codexOutput(stdout: string): CodexOutput {
       turnFailed = true;
     }
     const item = event.item;
-    if (item && typeof item === "object" && unsafeType((item as Record<string, unknown>).type)) turnFailed = true;
+    if (item && typeof item === "object" && substitutionSignal(item as Record<string, unknown>)) turnFailed = true;
     if (event.type === "item.completed" && item && typeof item === "object") {
       const itemRecord = item as Record<string, unknown>;
       if (itemRecord.type === "agent_message" && typeof itemRecord.text === "string") {

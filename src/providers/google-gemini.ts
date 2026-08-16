@@ -52,7 +52,11 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
     if (version.timedOut || version.canceled) return { provider: "google-gemini", installed: false, auth: "unknown", health: "unavailable", recovery: ["retry"] };
     if (version.exitCode !== 0) return { provider: "google-gemini", installed: false, auth: "unknown", health: "unavailable", recovery: ["install-provider"] };
     const parsedVersion = versionFrom(version.stdout);
-    return { provider: "google-gemini", installed: true, auth: "unknown", health: "unavailable", ...(parsedVersion === undefined ? {} : { version: parsedVersion }), recovery: ["authenticate"] };
+    // The Gemini CLI exposes no auth-status command, so authentication cannot be determined
+    // without a billable model call. Report the installed CLI as undetermined rather than
+    // unavailable: "unavailable" paired with "authenticate" is not a combination the health
+    // report accepts, and claiming a definite unavailable state would also be untrue.
+    return { provider: "google-gemini", installed: true, auth: "unknown", ...(parsedVersion === undefined ? {} : { version: parsedVersion }), recovery: ["authenticate"] };
   }
   async function invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
       const base = { provider: "google-gemini" as const, role: request.role, modelId: request.modelId };

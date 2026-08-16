@@ -32,7 +32,9 @@ describe("Google adapters", () => {
 
   it("detects installed Gemini without making a billable auth probe", async () => {
     const h = harness([ok("gemini 0.51.0")]);
-    await expect(createGoogleGeminiAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run, environment: { GEMINI_HOME: "C:/isolated" } })).resolves.toEqual({ provider: "google-gemini", installed: true, auth: "unknown", health: "unavailable", version: "0.51.0", recovery: ["authenticate"] });
+    // No `health` field: the Gemini CLI cannot report authentication, so the state is
+    // undetermined rather than a definite "unavailable".
+    await expect(createGoogleGeminiAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run, environment: { GEMINI_HOME: "C:/isolated" } })).resolves.toEqual({ provider: "google-gemini", installed: true, auth: "unknown", version: "0.51.0", recovery: ["authenticate"] });
     expect(h.requests).toEqual([{ command: "gemini", args: ["--version"], cwd: "C:/repo", timeoutMs: 5000, env: { GEMINI_HOME: "C:/isolated" } }]);
   });
 
@@ -132,7 +134,7 @@ describe("Google adapters", () => {
   });
 
   it("rejects a Gemini probe when stream metadata reports a different model", async () => {
-    const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-2.5-pro"}\n{"type":"result","status":"success"}')]);
+    const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-2.5-flash"}\n{"type":"result","status":"success"}')]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
   });

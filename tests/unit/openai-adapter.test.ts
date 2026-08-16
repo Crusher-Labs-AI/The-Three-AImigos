@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { createOpenAIAdapter } from "../../src/providers/openai.js";
 import type { ProviderProcessRunner } from "../../src/providers/types.js";
-import type { ProcessRequest, ProcessResult } from "../../src/runtime/process-runner.js";
+import { createProcessRunner, type ProcessRequest, type ProcessResult } from "../../src/runtime/process-runner.js";
 
 const ok = (stdout = ""): ProcessResult => ({ exitCode: 0, stdout, stderr: "", timedOut: false, canceled: false });
 function harness(results: ProcessResult[]) {
@@ -81,16 +81,16 @@ describe("OpenAI adapter", () => {
     const h = harness([ok("2.0.0"), ok("Logged in"), ok('{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}')]);
     await expect(h.adapter.validateModel("gpt-5.5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gpt-5.5", availability: "verified", recovery: [] });
-    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["login", "status"], ["exec", "--skip-git-repo-check", "--model", "gpt-5.5", "--sandbox", "read-only", "--json", "-"]]);
-    expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
+    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["login", "status"], ["exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--model", "gpt-5.5", "--sandbox", "read-only", "--json", "-"]]);
+    expect(h.requests.at(-1)?.timeoutMs).toBe(120_000);
   });
 
   it("verifies another documented OpenAI version with the exact selected model", async () => {
     const h = harness([ok("2.0.0"), ok("Logged in"), ok('{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}')]);
     await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
-    expect(h.requests.at(-1)?.args).toEqual(["exec", "--skip-git-repo-check", "--model", "gpt-5.6-sol", "--sandbox", "read-only", "--json", "-"]);
-    expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
+    expect(h.requests.at(-1)?.args).toEqual(["exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--model", "gpt-5.6-sol", "--sandbox", "read-only", "--json", "-"]);
+    expect(h.requests.at(-1)?.timeoutMs).toBe(120_000);
   });
 
   it("verifies a completed Codex turn when Windows process cleanup exceeds the timeout", async () => {
@@ -99,6 +99,60 @@ describe("OpenAI adapter", () => {
 
     await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+  });
+
+  it("verifies a clean isolated turn when Codex exits nonzero during post-turn cleanup", async () => {
+    const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
+    const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(completedTurn), exitCode: 1 }]);
+
+    await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+  });
+
+  it("accepts terminal JSONL flushed by a real child process before its nonzero exit", async () => {
+    const runChild = createProcessRunner();
+    const run: ProviderProcessRunner = request => {
+      if (request.args[0] === "--version") return Promise.resolve(ok("codex-cli 0.147.0"));
+      if (request.args[0] === "login") return Promise.resolve(ok("Logged in using ChatGPT"));
+      return runChild({
+        command: process.execPath,
+        args: ["tests/fixtures/bin/codex-cleanup-exit.mjs"],
+        cwd: process.cwd(),
+        timeoutMs: 5_000
+      });
+    };
+
+    await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+  });
+
+  it.each(["NOT OK", "OK extra", "\u200bOK", " OK", "OK ", "\tOK", "OK\r\n"])('does not verify a clean isolated turn whose response is not exactly OK: "%s"', async output => {
+    const completedTurn = `${JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: output } })}\n{"type":"turn.completed","usage":{}}`;
+    const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(completedTurn), exitCode: 1 }]);
+
+    await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery: ["retry"] });
+  });
+
+  it.each([
+    ["malformed JSONL", '{broken', ["retry"]],
+    ["an error event", '{"type":"error","message":"unavailable"}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', ["retry"]],
+    ["a reroute event", '{"type":"model.rerouted"}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', ["retry"]],
+    ["an incomplete turn", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}', ["retry"]],
+    ["an observed-model mismatch", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","model":"gpt-5.5","usage":{}}', ["choose-model"]]
+  ] as const)("does not verify %s after a nonzero isolated-probe exit", async (_label, stdout, recovery) => {
+    const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(stdout), exitCode: 1 }]);
+
+    await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery });
+  });
+
+  it("does not verify a canceled isolated turn even when Codex emitted a clean completion", async () => {
+    const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
+    const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(completedTurn), exitCode: 1, canceled: true }]);
+
+    await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery: ["retry"] });
   });
 
   it.each([

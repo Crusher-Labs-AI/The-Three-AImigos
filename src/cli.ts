@@ -118,24 +118,20 @@ function snapshotCandidates(value: unknown): readonly { provider: "anthropic" | 
   return Object.freeze(snapshots);
 }
 
-function exactProbeSuccess(value: unknown, provider: string, modelId: string): boolean {
+function exactModelValidationSuccess(value: unknown, modelId: string): boolean {
   if (value === null || typeof value !== "object" || isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
   let descriptors: PropertyDescriptorMap;
   try { descriptors = Object.getOwnPropertyDescriptors(value); } catch { return false; }
   const keys = Reflect.ownKeys(descriptors).sort().join("\0");
-  const requiredKeys = ["modelId", "output", "provider", "recovery", "role", "state"].sort().join("\0");
-  const keysWithObservedModel = ["modelId", "observedModelId", "output", "provider", "recovery", "role", "state"].sort().join("\0");
-  if (keys !== requiredKeys && keys !== keysWithObservedModel) return false;
+  const requiredKeys = ["availability", "modelId", "recovery"].sort().join("\0");
+  if (keys !== requiredKeys) return false;
   const data = (key: string): unknown => {
     const descriptor = descriptors[key];
     return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
   };
   const recovery = data("recovery");
   if (!Array.isArray(recovery) || isProxy(recovery) || Object.getPrototypeOf(recovery) !== Array.prototype || recovery.length !== 0 || Reflect.ownKeys(recovery).some(key => key !== "length")) return false;
-  const output = data("output");
-  return data("provider") === provider && data("modelId") === modelId && data("role") === "auditor" && data("state") === "completed"
-    && (keys === requiredKeys || data("observedModelId") === modelId)
-    && typeof output === "string" && /^[ \t\r\n]*OK[ \t\r\n]*$/.test(output);
+  return data("modelId") === modelId && data("availability") === "verified";
 }
 
 function snapshotProbeContext(value: unknown): ProviderContext {
@@ -177,7 +173,7 @@ function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly {
   if (getDescriptor === undefined || !("value" in getDescriptor) || typeof getDescriptor.value !== "function") throw new Error("Invalid provider registry");
   return Object.freeze(candidates.map(candidate => {
     const adapter: unknown = Reflect.apply(getDescriptor.value as (id: string) => unknown, registry, [candidate.provider]);
-    if (adapter === undefined) return Object.freeze({ candidate, receiver: undefined, invoke: undefined });
+    if (adapter === undefined) return Object.freeze({ candidate, receiver: undefined, validateModel: undefined });
     let descriptors: PropertyDescriptorMap;
     try {
       if (adapter === null || typeof adapter !== "object" || isProxy(adapter) || Object.getPrototypeOf(adapter) !== Object.prototype) throw new Error();
@@ -185,14 +181,14 @@ function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly {
     } catch { throw new Error("Invalid provider adapter"); }
     if (Reflect.ownKeys(descriptors).some(key => !("value" in (descriptors[key as keyof PropertyDescriptorMap] as PropertyDescriptor)))) throw new Error("Invalid provider adapter");
     const id = descriptors.id;
-    const invoke = descriptors.invoke;
-    if (id === undefined || !("value" in id) || id.value !== candidate.provider || invoke === undefined || !("value" in invoke) || typeof invoke.value !== "function") throw new Error("Invalid provider adapter");
+    const validateModel = descriptors.validateModel;
+    if (id === undefined || !("value" in id) || id.value !== candidate.provider || validateModel === undefined || !("value" in validateModel) || typeof validateModel.value !== "function") throw new Error("Invalid provider adapter");
     const receiver: Record<PropertyKey, unknown> = {};
     for (const key of Reflect.ownKeys(descriptors)) {
       const descriptor = descriptors[key as keyof PropertyDescriptorMap] as PropertyDescriptor;
       Object.defineProperty(receiver, key, { value: descriptor.value, enumerable: descriptor.enumerable === true, writable: false, configurable: false });
     }
-    return Object.freeze({ candidate, receiver: Object.freeze(receiver), invoke: invoke.value as ProviderAdapter["invoke"] });
+    return Object.freeze({ candidate, receiver: Object.freeze(receiver), validateModel: validateModel.value as ProviderAdapter["validateModel"] });
   }));
 }
 
@@ -272,12 +268,13 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       if (!observed.success) throw new Error("Invalid clock");
       const observedAt = observed.data;
       const targets = snapshotProbeTargets(registry, candidateSnapshots);
-      const records = await withIsolatedProbeContext(context, isolatedContext => Promise.all(targets.map(async ({ candidate, receiver, invoke }) => {
+      const records = await withIsolatedProbeContext(context, isolatedContext => Promise.all(targets.map(async ({ candidate, receiver, validateModel }) => {
         let availability: "verified" | "unavailable" = "unavailable";
         if (receiver !== undefined) {
           try {
-            const result: unknown = await Reflect.apply(invoke, receiver, [{ role: "auditor", modelId: candidate.id, cwd: isolatedContext.cwd, prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true }]);
-            if (exactProbeSuccess(result, candidate.provider, candidate.id)) availability = "verified";
+            const options = Object.freeze({ allowBillableProbe: true, context: isolatedContext });
+            const result: unknown = await Reflect.apply(validateModel, receiver, [candidate.id, options]);
+            if (exactModelValidationSuccess(result, candidate.id)) availability = "verified";
           } catch { /* a failed probe is an unavailable model */ }
         }
         const official = officialModels.find(model => model.provider === candidate.provider && model.id === candidate.id);

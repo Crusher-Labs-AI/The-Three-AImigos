@@ -11,7 +11,7 @@ const publicDocPaths = [
   "docs/model-catalog.md",
   "docs/security.md",
   "docs/troubleshooting.md",
-  "docs/release-notes-v1.1.0-beta.6.md",
+  "docs/release-notes-v1.1.0-beta.7.md",
   "CONTRIBUTING.md",
   "SECURITY.md",
   "CHANGELOG.md",
@@ -72,10 +72,10 @@ describe("public documentation", () => {
     const { all } = await readPublicDocs();
     for (const value of [
       "npm install -g the-three-aimigos@next",
-      "gh release download v1.1.0-beta.6",
-      "the-three-aimigos-1.1.0-beta.6.tgz",
+      "gh release download v1.1.0-beta.7",
+      "the-three-aimigos-1.1.0-beta.7.tgz",
       "SHA256SUMS.txt",
-      "https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.6/the-three-aimigos-1.1.0-beta.6.tgz",
+      "https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.7/the-three-aimigos-1.1.0-beta.7.tgz",
       "three-aimigos install --host codex",
       "three-aimigos install --host claude",
       "three-aimigos install --host gemini",
@@ -135,12 +135,12 @@ describe("public documentation", () => {
   });
 
   it("keeps release links stable and restarts the terminal before GitHub authentication", async () => {
-    const releaseNotes = await readFile("docs/release-notes-v1.1.0-beta.6.md", "utf8");
+    const releaseNotes = await readFile("docs/release-notes-v1.1.0-beta.7.md", "utf8");
     const releaseLinks = [...releaseNotes.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)]
       .map(match => match[1]);
 
     expect(releaseLinks).toEqual([
-      "https://github.com/iambigd60/The-Three-AImigos/blob/v1.1.0-beta.6/docs/quick-install.md"
+      "https://github.com/iambigd60/The-Three-AImigos/blob/v1.1.0-beta.7/docs/quick-install.md"
     ]);
 
     for (const path of ["docs/quick-install.md", "docs/installation.md"] as const) {
@@ -221,6 +221,14 @@ describe("public documentation", () => {
     expect(all).toMatch(/not affiliated with Anthropic, OpenAI, Google, or xAI/i);
     expect(all).toMatch(/security vulnerabilit/i);
     expect(all).not.toMatch(/(?:API[_-]?KEY|TOKEN|PASSWORD)\s*=/i);
+  });
+
+  it("distinguishes Codex probe isolation from other providers' user-level configuration", async () => {
+    for (const path of ["README.md", "docs/model-catalog.md", "docs/security.md"] as const) {
+      const content = await readFile(path, "utf8");
+      expect(content, path).toContain("Codex access probes ignore Codex user configuration and rules.");
+      expect(content, path).toContain("Other providers' user-level configuration can still apply.");
+    }
   });
 
   it("links the README to every public guide and cites real provider documentation", async () => {

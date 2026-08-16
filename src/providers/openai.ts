@@ -13,7 +13,7 @@ import type {
 } from "./types.js";
 
 const detectionTimeoutMs = 5_000;
-const verificationTimeoutMs = 60_000;
+const verificationTimeoutMs = 120_000;
 const verificationPrompt = "Reply with exactly OK.";
 const versionFrom = (value: string): string | undefined => value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
 
@@ -97,11 +97,13 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       const base = { provider: "openai" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const sandbox = request.readOnly ? "read-only" : "workspace-write";
-      const result = await invokeProcess({ command: "codex", args: ["exec", ...(options.isolatedProbe === true ? ["--skip-git-repo-check"] : []), "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
+      const probeArgs = options.isolatedProbe === true ? ["--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"] : [];
+      const result = await invokeProcess({ command: "codex", args: ["exec", ...probeArgs, "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
       try {
         const parsed = codexOutput(result.stdout);
-        if (state !== undefined && !(state === "timed-out" && parsed.state === "completed")) return { ...base, state, recovery: ["retry"] };
+        const completedIsAuthoritative = options.isolatedProbe === true && state !== "canceled" && parsed.state === "completed";
+        if (state !== undefined && !completedIsAuthoritative) return { ...base, state, recovery: ["retry"] };
         if (parsed.state !== "completed") return { ...base, state: parsed.state, recovery: ["retry"] };
         return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage ?? estimateVisibleTextUsage(request.prompt, parsed.output), recovery: [] };
       } catch {
@@ -118,9 +120,11 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
     if (!isOfficialModel("openai", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: verificationTimeoutMs, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) }, { isolatedProbe: true });
-    return probe.state === "completed" && (probe.observedModelId === undefined || probe.observedModelId === modelId)
+    if (probe.state !== "completed") return { modelId, availability: "unavailable", recovery: probe.recovery.length === 0 ? ["retry"] : probe.recovery };
+    if (probe.observedModelId !== undefined && probe.observedModelId !== modelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    return probe.output === "OK"
       ? { modelId, availability: "verified", recovery: [] }
-      : { modelId, availability: "unavailable", recovery: probe.state === "completed" ? ["choose-model"] : probe.recovery.length === 0 ? ["retry"] : probe.recovery };
+      : { modelId, availability: "unavailable", recovery: ["retry"] };
   }
 
   return { id: "openai", displayName: "OpenAI", detect, discoverModels() { return Promise.resolve([]); }, validateModel, invoke };

@@ -16,7 +16,7 @@ Provider CLIs may transmit prompts and permitted context to their services. Revi
 
 Every executable provider workflow currently requires explicit `--whole-repository` permission. The `--path <path>` option remains in the CLI signature for future compatibility, but path-only starts fail closed before provider calls because the configured provider command surfaces cannot enforce a narrow manifest. There is no executable `--path` alternative today.
 
-Potentially billable model probes used by `init`, `configure`, and `models refresh --allow-probe` run from fresh temporary working directories. The probe process cannot load the target repository's instructions, configuration, hooks, or plugins, though a provider's user-level configuration still applies.
+Potentially billable model probes used by `init`, `configure`, and `models refresh --allow-probe` run from fresh temporary working directories. The probe process cannot load the target repository's instructions, configuration, hooks, or plugins. Codex access probes ignore Codex user configuration and rules. Other providers' user-level configuration can still apply.
 
 - Run a workflow only when sharing whole-repository context with the configured providers is appropriate.
 - If the task requires narrower context, stop instead of adding `--whole-repository` merely to bypass the limitation.

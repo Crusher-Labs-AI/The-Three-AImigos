@@ -4,7 +4,23 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.6` release preparation.
+No changes recorded after the `1.1.0-beta.7` release preparation.
+
+## [1.1.0-beta.7] - 2026-08-16
+
+### Corrected
+
+- Made a clean Codex `turn.completed` event with an exact `OK` response authoritative for isolated model-access verification, even when Codex later times out or exits nonzero during process cleanup.
+- Kept cancellation, malformed output, provider errors, model mismatches, and non-exact responses unavailable, and retained strict process-exit handling for normal workflows.
+- Added `--ignore-user-config` and `--ignore-rules` to isolated Codex access probes so user-level MCP, hook, rule, and reasoning settings cannot contaminate the check.
+- Increased the Codex access-probe window to 120 seconds.
+
+### Release status
+
+- `v1.1.0-beta.7` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.7.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.7.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.6] - 2026-08-16
 
@@ -117,6 +133,7 @@ No changes recorded after the `1.1.0-beta.6` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.7]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.7
 [1.1.0-beta.6]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.6
 [1.1.0-beta.5]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.5
 [1.1.0-beta.4]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.4

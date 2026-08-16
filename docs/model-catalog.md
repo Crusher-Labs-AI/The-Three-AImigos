@@ -63,7 +63,7 @@ The second command can consume subscriptions, credits, or API charges. Its resul
 
 A verified probe requires a successful explicit provider/model request. Where a provider's machine-readable output reports model identity, it must match the requested model; any reported mismatch, reroute, malformed output, authentication failure, or unsupported command surface fails verification. Codex's JSONL completion event does not consistently report a model identity, so its probe instead requires successful explicit `--model` execution with no reroute or error event. Grok uses the installed CLI's model-list command to verify that the exact model is exposed locally without making a model call.
 
-Access probes run from a fresh temporary working directory. They do not load the target repository's instructions, configuration, hooks, or plugins; the provider's own user-level configuration can still apply.
+Access probes run from a fresh temporary working directory. They do not load the target repository's instructions, configuration, hooks, or plugins. Codex access probes ignore Codex user configuration and rules. Other providers' user-level configuration can still apply.
 
 ## Selection and fallback
 

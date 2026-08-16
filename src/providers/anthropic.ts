@@ -80,10 +80,14 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
     };
   }
 
-  async function invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
+  async function invoke(request: ProviderInvocation, options: { isolatedProbe?: boolean } = {}): Promise<ProviderInvocationResult> {
       const base = { provider: "anthropic" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const args = ["--print", "--model", request.modelId, "--output-format", "json"];
+      // An access probe answers one fixed question and must not load user MCP servers. Besides
+      // matching the Codex probe's isolation, this keeps provider CLI descendants from holding
+      // the isolated working directory open past cleanup.
+      if (options.isolatedProbe === true) args.push("--strict-mcp-config");
       if (request.readOnly) args.push("--permission-mode", "plan");
       const result = await invokeProcess({ command: "claude", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
@@ -110,7 +114,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
     if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
     if (!isOfficialModel("anthropic", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
-    const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: verificationTimeoutMs, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) });
+    const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: verificationTimeoutMs, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) }, { isolatedProbe: true });
     if (probe.state !== "completed") return { modelId, availability: "unavailable", recovery: probe.recovery.length === 0 ? ["retry"] : probe.recovery };
     if (probe.observedModelId !== undefined && probe.observedModelId !== modelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     return probe.output === "OK"

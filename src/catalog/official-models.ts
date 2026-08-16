@@ -86,7 +86,8 @@ const geminiModels = modelsFor("google-gemini", [
   ["gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite", "geminiBalanced"],
   ["gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview", "geminiPreview"],
   ["gemini-3-flash-preview", "Gemini 3 Flash Preview", "geminiBalanced"],
-  ["gemini-2.5-pro", "Gemini 2.5 Pro", "geminiFlagship"],
+  // gemini-2.5-pro is intentionally absent: Google reports it as "no longer available to new
+  // users", so offering it produces a selectable model that cannot pass an access probe.
   ["gemini-2.5-flash", "Gemini 2.5 Flash", "geminiBalanced"],
   ["gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "geminiEconomy"]
 ]);

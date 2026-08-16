@@ -23,11 +23,11 @@ The built-in catalog contains 46 active, general-purpose, reasoning, or coding m
 - `gpt-5`, `gpt-5-pro`, `gpt-5-mini`, `gpt-5-nano`
 - `o3`, `o3-pro`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4o`, `gpt-4o-mini`
 
-### Google Gemini (10)
+### Google Gemini (9)
 
 - `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-3.5-flash-lite`
 - `gemini-3.1-pro-preview`, `gemini-3.1-flash-lite`, `gemini-3-flash-preview`
-- `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`
+- `gemini-2.5-flash`, `gemini-2.5-flash-lite`
 
 ### xAI (3)
 

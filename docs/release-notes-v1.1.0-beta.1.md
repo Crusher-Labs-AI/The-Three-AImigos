@@ -6,7 +6,7 @@ Release date: 2026-08-15
 
 ## Install
 
-Follow the complete [Windows Quick Install](https://github.com/iambigd60/The-Three-AImigos/blob/v1.1.0-beta.1/docs/quick-install.md). Authorized users download these assets with an authenticated GitHub CLI session:
+Follow the corrected [Windows Quick Install](https://github.com/iambigd60/The-Three-AImigos/blob/b186591b2e3bc30514255c59d75056c0bda83218/docs/quick-install.md), which explicitly identifies the required directory for every phase. Authorized users download these assets with an authenticated GitHub CLI session:
 
 - `the-three-aimigos-1.1.0-beta.1.tgz`
 - `SHA256SUMS.txt`

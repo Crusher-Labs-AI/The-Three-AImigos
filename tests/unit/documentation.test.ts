@@ -140,7 +140,7 @@ describe("public documentation", () => {
       .map(match => match[1]);
 
     expect(releaseLinks).toEqual([
-      "https://github.com/iambigd60/The-Three-AImigos/blob/v1.1.0-beta.1/docs/quick-install.md"
+      "https://github.com/iambigd60/The-Three-AImigos/blob/b186591b2e3bc30514255c59d75056c0bda83218/docs/quick-install.md"
     ]);
 
     for (const path of ["docs/quick-install.md", "docs/installation.md"] as const) {

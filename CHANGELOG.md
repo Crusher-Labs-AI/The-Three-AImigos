@@ -4,7 +4,29 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.12` release preparation.
+No changes recorded after the `1.1.0-beta.13` release preparation.
+
+## [1.1.0-beta.13] - 2026-08-17
+
+### Corrected
+
+- Replaced the obsolete xAI JSON model-list parser and stdin invocation with the current Grok Build model listing, headless command, and machine-readable streaming result.
+- Added exact xAI authentication detection and an approved billable probe that verifies the requested Grok model rather than treating model-list membership as account access.
+- Enabled read-only Grok roles with a native read-only sandbox and explicit read-tool allowlist while retaining write-capable Architect execution.
+- Failed closed on model substitution, malformed streams, unsuccessful terminal results, mismatched final text, and unsupported CLI command surfaces.
+- Derived required provider health from configured role assignments so xAI is required when Grok is selected, no-Google lineups remain valid, and unavailable unselected providers do not block the project.
+
+### Documentation
+
+- Replaced the unsupported xAI npm alternative with the official installer and a download-inspect-run Windows flow.
+- Added current-session and persistent `%USERPROFILE%\.grok\bin` PATH guidance plus explicit `grok login` and `grok models` checks.
+
+### Release status
+
+- `v1.1.0-beta.13` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.13.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.13.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.12] - 2026-08-17
 
@@ -218,6 +240,7 @@ No changes recorded after the `1.1.0-beta.12` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.13]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.13
 [1.1.0-beta.12]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.12
 [1.1.0-beta.11]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.11
 [1.1.0-beta.10]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.10

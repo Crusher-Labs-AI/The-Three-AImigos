@@ -1,21 +1,101 @@
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
 import { isOfficialModel } from "../catalog/official-models.js";
-import { estimateVisibleTextUsage, parseTokenUsage } from "./token-usage.js";
-import type { ModelDescriptor, ProviderAdapter, ProviderContext, ProviderProcessRunner, ProviderStatus } from "./types.js";
+import { parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
+import type {
+  ModelAccess,
+  ModelDescriptor,
+  ProviderAdapter,
+  ProviderAuthentication,
+  ProviderContext,
+  ProviderInvocation,
+  ProviderInvocationResult,
+  ProviderProcessRunner,
+  ProviderStatus
+} from "./types.js";
 
-const timeoutMs = 5_000;
-const helpExposesModelsCommand = (help: string): boolean => {
+const detectionTimeoutMs = 15_000;
+const verificationTimeoutMs = 120_000;
+const verificationPrompt = "Reply with exactly OK.";
+const modelIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+interface ModelListing {
+  auth: ProviderAuthentication;
+  defaultModelId: string;
+  models: ModelDescriptor[];
+}
+
+interface InstallationInspection {
+  status: ProviderStatus;
+  listing?: ModelListing;
+}
+
+interface ParsedStream {
+  output: string;
+  observedModelId: string;
+  usage: ProviderTokenUsage;
+}
+
+function versionFrom(value: string): string | undefined {
+  return value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
+}
+
+function authFromHeader(value: string): ProviderAuthentication {
+  if (value === "You are not authenticated.") return "unauthenticated";
+  if (value === "You are using XAI_API_KEY." || value === "You are authenticated via deployment key.") return "authenticated";
+  if (/^You are logged in with [\x21-\x7E]+\.$/.test(value)) return "authenticated";
+  if (/^Model '[A-Za-z0-9][A-Za-z0-9._-]*' is using its own API key\.$/.test(value)) return "authenticated";
+  return "unknown";
+}
+
+function parseModelListing(stdout: string): ModelListing | undefined {
+  const lines = stdout.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  if (lines.length < 6 || lines[1] !== "" || lines[3] !== "" || lines[4] !== "Available models:") return undefined;
+
+  const auth = authFromHeader(lines[0] ?? "");
+  if (auth === "unknown") return undefined;
+  const defaultMatch = /^Default model: ([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(lines[2] ?? "");
+  if (defaultMatch === null) return undefined;
+  const defaultModelId = defaultMatch[1] as string;
+
+  const modelIds = new Set<string>();
+  const models: ModelDescriptor[] = [];
+  let markedDefault: string | undefined;
+  for (const line of lines.slice(5)) {
+    const entry = /^ {2}([*-]) ([A-Za-z0-9][A-Za-z0-9._-]*)( \(default\))?$/.exec(line);
+    if (entry === null) return undefined;
+    const marker = entry[1];
+    const modelId = entry[2] as string;
+    const defaultSuffix = entry[3];
+    const isDefault = marker === "*";
+    if (isDefault !== (defaultSuffix !== undefined) || modelIds.has(modelId)) return undefined;
+    if (isDefault) {
+      if (markedDefault !== undefined) return undefined;
+      markedDefault = modelId;
+    }
+    modelIds.add(modelId);
+    models.push({
+      provider: "xai",
+      id: modelId,
+      displayName: modelId,
+      availability: "known",
+      capabilities: isDefault ? ["default"] : []
+    });
+  }
+  if (models.length === 0 || markedDefault !== defaultModelId || !modelIdPattern.test(defaultModelId)) return undefined;
+  return { auth, defaultModelId, models };
+}
+
+function helpExposesModelsCommand(help: string): boolean {
   const lines = help.split(/\r?\n/);
   const commandsIndex = lines.indexOf("Commands:");
   if (commandsIndex < 0) return false;
-
-  const entryIndex = commandsIndex + 1;
-  const firstEntry = lines[entryIndex];
+  const firstEntry = lines[commandsIndex + 1];
   if (firstEntry === undefined || /^[ \t]*$/.test(firstEntry)) return false;
   const indentation = firstEntry.match(/^([ \t]+)/)?.[1];
   if (indentation === undefined) return false;
 
-  for (const line of lines.slice(entryIndex)) {
+  for (const line of lines.slice(commandsIndex + 1)) {
     if (/^[ \t]*$/.test(line) || /^[ \t]+/.exec(line)?.[0] !== indentation) return false;
     const entry = line.slice(indentation.length);
     const separator = /\t| {2,}/.exec(entry);
@@ -26,27 +106,233 @@ const helpExposesModelsCommand = (help: string): boolean => {
     if (signature === "models") return true;
   }
   return false;
-};
-export function createXAIAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
-  async function detect(context: ProviderContext): Promise<ProviderStatus> { const result = await context.runProcess({ command: "grok", args: ["--version"], cwd: context.cwd, timeoutMs, ...(context.environment === undefined ? {} : { env: { ...context.environment } }) }); const installed = result.exitCode === 0 && !result.timedOut && !result.canceled; return { provider: "xai", installed, auth: "unknown", health: installed ? "unavailable" : "optional-unavailable", recovery: result.timedOut || result.canceled ? ["retry"] : installed ? ["authenticate"] : ["continue-without-role"] }; }
-  async function discoverModels(context: ProviderContext): Promise<ModelDescriptor[]> { const common = { cwd: context.cwd, timeoutMs, ...(context.environment === undefined ? {} : { env: { ...context.environment } }) }; const help = await context.runProcess({ command: "grok", args: ["--help"], ...common }); if (help.exitCode !== 0 || help.timedOut || help.canceled || !helpExposesModelsCommand(help.stdout)) return []; const result = await context.runProcess({ command: "grok", args: ["models"], ...common }); if (result.exitCode !== 0 || result.timedOut || result.canceled) return []; try { const parsed = JSON.parse(result.stdout) as { models?: unknown[] }; return (parsed.models ?? []).flatMap((value): ModelDescriptor[] => { if (!value || typeof value !== "object" || typeof (value as Record<string, unknown>).id !== "string") return []; const record = value as Record<string, unknown>; return [{ provider: "xai", id: record.id as string, displayName: typeof record.name === "string" ? record.name : record.id as string, availability: "known", capabilities: record.alias === true ? ["alias"] : [] }]; }); } catch { return []; } }
-  return {
-    id: "xai", displayName: "xAI", detect,
-    discoverModels,
-    async validateModel(modelId, options) {
-      const normalizedModelId = modelId.trim();
-      if (normalizedModelId === "" || normalizedModelId.startsWith("-") || !isOfficialModel("xai", modelId)) {
-        return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+}
+
+function helpOptionNames(help: string): Set<string> {
+  const lines = help.split(/\r?\n/);
+  const optionsIndex = lines.indexOf("Options:");
+  const commandsIndex = lines.indexOf("Commands:");
+  if (optionsIndex < 0 || commandsIndex <= optionsIndex) return new Set();
+  const names = new Set<string>();
+  for (const line of lines.slice(optionsIndex + 1, commandsIndex)) {
+    const match = /^\s+(?:-[A-Za-z],\s+)?--([a-z][a-z0-9-]*)(?:[ =]|$)/.exec(line);
+    if (match !== null) names.add(match[1] as string);
+  }
+  return names;
+}
+
+function helpSupportsInvocation(help: string, request: ProviderInvocation): boolean {
+  const names = helpOptionNames(help);
+  const required = ["single", "model", "output-format", "no-subagents"];
+  if (request.readOnly) required.push("permission-mode", "sandbox", "tools");
+  else required.push("always-approve");
+  if (request.readOnly && request.role !== "visionary") required.push("disable-web-search");
+  return required.every(name => names.has(name));
+}
+
+function streamRecords(stdout: string): Record<string, unknown>[] | undefined {
+  const lines = stdout.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  if (lines.length === 0 || lines.some(line => line === "")) return undefined;
+  const records: Record<string, unknown>[] = [];
+  try {
+    for (const line of lines) {
+      const value: unknown = JSON.parse(line);
+      if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+      records.push(value as Record<string, unknown>);
+    }
+  } catch {
+    return undefined;
+  }
+  return records;
+}
+
+function textFromAssistant(record: Record<string, unknown>, modelId: string): { text: string; terminal: boolean } | undefined {
+  const message = record.message;
+  if (message === null || typeof message !== "object" || Array.isArray(message)) return undefined;
+  const messageRecord = message as Record<string, unknown>;
+  if (messageRecord.model !== modelId || !Array.isArray(messageRecord.content)) return undefined;
+  if (messageRecord.stop_reason !== "tool_use" && messageRecord.stop_reason !== "end_turn") return undefined;
+  let text = "";
+  for (const block of messageRecord.content) {
+    if (block === null || typeof block !== "object" || Array.isArray(block)) return undefined;
+    const content = block as Record<string, unknown>;
+    if (content.type === "text") {
+      if (typeof content.text !== "string") return undefined;
+      text += content.text;
+    }
+  }
+  return { text, terminal: messageRecord.stop_reason === "end_turn" };
+}
+
+function parseGrokStream(stdout: string, modelId: string): ParsedStream | undefined {
+  const records = streamRecords(stdout);
+  if (records === undefined) return undefined;
+  let initialized = false;
+  let terminalAssistantText: string | undefined;
+  let resultRecord: Record<string, unknown> | undefined;
+
+  for (const record of records) {
+    if (resultRecord !== undefined || typeof record.type !== "string") return undefined;
+    if (record.type === "system") {
+      if (record.subtype === "init") {
+        if (initialized || record.model !== modelId) return undefined;
+        initialized = true;
+      } else if (record.subtype !== "compact_boundary" || !initialized) return undefined;
+      continue;
+    }
+    if (!initialized) return undefined;
+    if (record.type === "assistant") {
+      const assistant = textFromAssistant(record, modelId);
+      if (assistant === undefined) return undefined;
+      if (assistant.terminal) {
+        if (terminalAssistantText !== undefined) return undefined;
+        terminalAssistantText = assistant.text;
       }
-      const status = await detect(options.context);
-      if (!status.installed) return { modelId, availability: "unavailable", recovery: status.recovery };
-      if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: status.recovery };
-      const discovered = await discoverModels(options.context);
-      return discovered.some(model => model.id === modelId)
-        ? { modelId, availability: "verified", recovery: [] }
-        : { modelId, availability: "unavailable", recovery: ["choose-model"] };
-    },
-    async invoke(request) { const base = { provider: "xai" as const, role: request.role, modelId: request.modelId }; const modelId = request.modelId.trim(); if (modelId === "" || modelId.startsWith("-")) return { ...base, state: "failed" as const, recovery: ["choose-model"] as const }; const common = { cwd: request.cwd, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) }; const help = await invokeProcess({ command: "grok", args: ["--help"], ...common, timeoutMs: Math.min(request.timeoutMs, timeoutMs) }); if (help.canceled) return { ...base, state: "canceled" as const, recovery: ["retry"] as const }; if (help.timedOut) return { ...base, state: "timed-out" as const, recovery: ["retry"] as const }; if (help.exitCode !== 0 || request.readOnly || !/(?:^|\s)--model(?:\s|,|$)/m.test(help.stdout) || !/--output-format\b/.test(help.stdout)) return { ...base, state: "unsupported-command-surface" as const, recovery: ["continue-without-role"] as const }; const result = await invokeProcess({ command: "grok", args: ["--model", request.modelId, "--output-format", "json"], ...common, input: request.prompt }); if (result.canceled) return { ...base, state: "canceled" as const, recovery: ["retry"] as const }; if (result.timedOut) return { ...base, state: "timed-out" as const, recovery: ["retry"] as const }; if (result.exitCode !== 0) return { ...base, state: "failed" as const, recovery: ["retry"] as const }; try { const parsed = JSON.parse(result.stdout) as Record<string, unknown>; const observedModelId = typeof parsed.model === "string" && parsed.model.trim() !== "" ? parsed.model : undefined; if (typeof parsed.response !== "string" || !parsed.response.trim() || observedModelId === undefined) throw new Error(); return { ...base, observedModelId, state: "completed" as const, output: parsed.response, usage: parseTokenUsage(parsed.usage) ?? estimateVisibleTextUsage(request.prompt, parsed.response), recovery: [] }; } catch { return { ...base, state: "malformed-response" as const, recovery: ["retry"] as const }; } }
+      continue;
+    }
+    if (record.type === "user") continue;
+    if (record.type === "result") {
+      resultRecord = record;
+      continue;
+    }
+    return undefined;
+  }
+
+  if (
+    resultRecord === undefined
+    || resultRecord.subtype !== "success"
+    || resultRecord.is_error !== false
+    || resultRecord.stop_reason !== "end_turn"
+    || typeof resultRecord.result !== "string"
+    || resultRecord.result.trim() === ""
+    || terminalAssistantText !== resultRecord.result
+  ) return undefined;
+  const usage = parseTokenUsage(resultRecord.usage);
+  if (usage === undefined) return undefined;
+  return { output: resultRecord.result, observedModelId: modelId, usage };
+}
+
+function requestOptions(context: ProviderContext, requestTimeoutMs = detectionTimeoutMs) {
+  return {
+    cwd: context.cwd,
+    timeoutMs: requestTimeoutMs,
+    ...(context.environment === undefined ? {} : { env: { ...context.environment } })
   };
 }
+
+export function createXAIAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
+  async function inspectInstallation(context: ProviderContext): Promise<InstallationInspection> {
+    const versionResult = await context.runProcess({ command: "grok", args: ["--version"], ...requestOptions(context) });
+    if (versionResult.timedOut || versionResult.canceled) {
+      return { status: { provider: "xai", installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["retry"] } };
+    }
+    if (versionResult.exitCode !== 0) {
+      return { status: { provider: "xai", installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["continue-without-role"] } };
+    }
+    const version = versionFrom(`${versionResult.stdout}\n${versionResult.stderr}`);
+    const modelsResult = await context.runProcess({ command: "grok", args: ["models"], ...requestOptions(context) });
+    if (modelsResult.timedOut || modelsResult.canceled) {
+      return { status: { provider: "xai", installed: true, auth: "unknown", ...(version === undefined ? {} : { version }), health: "optional-unavailable", recovery: ["retry"] } };
+    }
+    const listing = modelsResult.exitCode === 0 ? parseModelListing(modelsResult.stdout) : undefined;
+    if (listing === undefined) {
+      const auth = authFromHeader(modelsResult.stdout.split(/\r?\n/, 1)[0] ?? "");
+      if (auth === "unauthenticated") {
+        return { status: { provider: "xai", installed: true, auth, ...(version === undefined ? {} : { version }), health: "unavailable", recovery: ["authenticate"] } };
+      }
+      return { status: { provider: "xai", installed: true, auth, ...(version === undefined ? {} : { version }), health: "optional-unavailable", recovery: ["retry"] } };
+    }
+    const status: ProviderStatus = listing.auth === "authenticated"
+      ? { provider: "xai", installed: true, auth: "authenticated", ...(version === undefined ? {} : { version }), health: "healthy", recovery: [] }
+      : { provider: "xai", installed: true, auth: "unauthenticated", ...(version === undefined ? {} : { version }), health: "unavailable", recovery: ["authenticate"] };
+    return { status, listing };
+  }
+
+  async function detect(context: ProviderContext): Promise<ProviderStatus> {
+    return (await inspectInstallation(context)).status;
+  }
+
+  async function discoverModels(context: ProviderContext): Promise<ModelDescriptor[]> {
+    const common = requestOptions(context);
+    const help = await context.runProcess({ command: "grok", args: ["--help"], ...common });
+    if (help.exitCode !== 0 || help.timedOut || help.canceled || !helpExposesModelsCommand(help.stdout)) return [];
+    const result = await context.runProcess({ command: "grok", args: ["models"], ...common });
+    if (result.exitCode !== 0 || result.timedOut || result.canceled) return [];
+    return parseModelListing(result.stdout)?.models ?? [];
+  }
+
+  async function invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
+    const base = { provider: "xai" as const, role: request.role, modelId: request.modelId };
+    const modelId = request.modelId.trim();
+    if (!modelIdPattern.test(modelId)) return { ...base, state: "failed", recovery: ["choose-model"] };
+    const common = {
+      cwd: request.cwd,
+      timeoutMs: request.timeoutMs,
+      ...(request.environment === undefined ? {} : { env: { ...request.environment } }),
+      ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal })
+    };
+    const help = await invokeProcess({ command: "grok", args: ["--help"], ...common, timeoutMs: Math.min(request.timeoutMs, detectionTimeoutMs) });
+    if (help.canceled) return { ...base, state: "canceled", recovery: ["retry"] };
+    if (help.timedOut) return { ...base, state: "timed-out", recovery: ["retry"] };
+    if (help.exitCode !== 0 || !helpSupportsInvocation(help.stdout, request)) {
+      return { ...base, state: "unsupported-command-surface", recovery: ["continue-without-role"] };
+    }
+
+    const args = [
+      "--no-auto-update",
+      "-p", request.prompt,
+      "-m", modelId,
+      "--output-format", "streaming-messages-json",
+      ...(request.readOnly ? ["--permission-mode", "dontAsk"] : ["--always-approve"]),
+      "--no-subagents",
+      "--no-memory",
+      ...(request.readOnly && request.role !== "visionary" ? ["--disable-web-search"] : []),
+      ...(request.readOnly ? [
+        "--sandbox", "read-only",
+        "--tools", request.role === "visionary"
+          ? "read_file,grep,list_dir,web_search,web_fetch"
+          : "read_file,grep,list_dir"
+      ] : [])
+    ];
+    const result = await invokeProcess({ command: "grok", args, ...common });
+    if (result.canceled) return { ...base, state: "canceled", recovery: ["retry"] };
+    if (result.timedOut) return { ...base, state: "timed-out", recovery: ["retry"] };
+    if (result.exitCode !== 0) return { ...base, state: "failed", recovery: ["retry"] };
+    const parsed = parseGrokStream(result.stdout, modelId);
+    if (parsed === undefined) return { ...base, state: "malformed-response", recovery: ["retry"] };
+    return { ...base, observedModelId: parsed.observedModelId, state: "completed", output: parsed.output, usage: parsed.usage, recovery: [] };
+  }
+
+  async function validateModel(modelId: string, options: { allowBillableProbe: boolean; context: ProviderContext }): Promise<ModelAccess> {
+    const normalizedModelId = modelId.trim();
+    if (!modelIdPattern.test(normalizedModelId) || !isOfficialModel("xai", modelId)) {
+      return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    }
+    const inspection = await inspectInstallation(options.context);
+    if (!inspection.status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
+    if (inspection.status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: inspection.status.recovery };
+    if (!inspection.listing?.models.some(model => model.id === modelId)) {
+      return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    }
+    if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    const probe = await invoke({
+      role: "auditor",
+      modelId,
+      cwd: options.context.cwd,
+      prompt: verificationPrompt,
+      timeoutMs: verificationTimeoutMs,
+      readOnly: true,
+      ...(options.context.environment === undefined ? {} : { environment: options.context.environment })
+    });
+    if (probe.state !== "completed") return { modelId, availability: "unavailable", recovery: probe.recovery.length === 0 ? ["retry"] : probe.recovery };
+    if (probe.observedModelId !== modelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    return probe.output === "OK"
+      ? { modelId, availability: "verified", recovery: [] }
+      : { modelId, availability: "unavailable", recovery: ["retry"] };
+  }
+
+  return { id: "xai", displayName: "xAI", detect, discoverModels, validateModel, invoke };
+}
+
 export const xaiAdapter = createXAIAdapter();

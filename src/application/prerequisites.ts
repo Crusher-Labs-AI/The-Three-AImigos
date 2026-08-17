@@ -60,9 +60,9 @@ const definitions: Readonly<Record<PrerequisiteId, { label: string; required: bo
   },
   xai: {
     label: "Grok Build", required: false,
-    install: "Optional: install Grok Build from https://github.com/xai-org/grok-build",
-    authenticate: "Optional: run grok and complete sign-in, then run three-aimigos prerequisites again.",
-    verify: "Optional: run grok once to complete sign-in before configuring xAI."
+    install: "Optional: install Grok Build from https://x.ai/cli, reopen the terminal, then run grok --version.",
+    authenticate: "Optional: run grok login, then grok models, and rerun three-aimigos prerequisites.",
+    verify: "Optional: run grok models and confirm the intended model is listed before configuring xAI."
   }
 };
 

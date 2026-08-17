@@ -2,7 +2,7 @@
 
 ## Current release status
 
-`v1.1.0-beta.12` is available as a private GitHub prerelease for authorized users. The source repository is currently a private repository, so anonymous downloads and general-public installation are unavailable. The npm package is not published. Do not treat a release manifest, host marketplace manifest, or direct URL as proof that a private asset is public.
+`v1.1.0-beta.13` is available as a private GitHub prerelease for authorized users. The source repository is currently a private repository, so anonymous downloads and general-public installation are unavailable. The npm package is not published. Do not treat a release manifest, host marketplace manifest, or direct URL as proof that a private asset is public.
 
 For a start-to-finish Windows path, use the [Quick Install](quick-install.md).
 
@@ -126,23 +126,38 @@ Gemini CLI is the supported Google execution route. Google Antigravity detection
 
 ### Step 4: Optionally install Grok Build
 
-On native Windows PowerShell, install Grok Build and then complete its local sign-in flow:
+On native Windows PowerShell, download the official installer to a local file, inspect it, run it, and then refresh the current terminal's `PATH`:
 
 ```powershell
-irm https://x.ai/cli/install.ps1 | iex
-grok
+$GrokInstaller = Join-Path $env:TEMP "grok-install.ps1"
+Invoke-WebRequest -Uri "https://x.ai/cli/install.ps1" -OutFile $GrokInstaller
+Get-Content -LiteralPath $GrokInstaller
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $GrokInstaller
+Remove-Item -LiteralPath $GrokInstaller -Force
+
+$GrokBin = Join-Path $HOME ".grok\bin"
+if ((Test-Path -LiteralPath $GrokBin) -and (($env:Path -split ";") -notcontains $GrokBin)) {
+  $env:Path = "$GrokBin;$env:Path"
+}
+Get-Command grok
+where.exe grok
 grok --version
+grok login
+grok models
 ```
 
-If your environment requires npm distribution, the official package is an alternative:
+The official installer persists `%USERPROFILE%\.grok\bin` on the user `PATH`; the `$env:Path` block makes that directory available to the current PowerShell session as well. After sign-in, `grok models` must report an authenticated state and list the exact model you intend to assign.
 
-```powershell
-npm install -g @xai-official/grok
-grok
+On macOS, Linux, or WSL:
+
+```bash
+curl -fsSL https://x.ai/cli/install.sh | bash
 grok --version
+grok login
+grok models
 ```
 
-xAI/Grok support is optional in this release. Install it only when a compatible local command surface and account access are available; a missing optional Grok integration does not grant free provider use and must not be replaced silently. It also does not currently replace Claude Code, Codex, or Gemini CLI. Source: [xAI Grok Build](https://github.com/xai-org/grok-build).
+xAI/Grok support is optional in this release. A selected Grok role is verified with a potentially billable, read-only model probe after explicit approval; a successful login or model listing alone is not treated as model access. A missing optional Grok integration does not grant free provider use and must not be replaced silently. It also does not currently replace Claude Code, Codex, or Gemini CLI. Source: [xAI Grok Build](https://github.com/xai-org/grok-build).
 
 ## Install the Three AImigos CLI
 
@@ -160,24 +175,24 @@ Close VS Code and every PowerShell window, then reopen VS Code and start a new P
 gh --version
 gh auth login
 gh auth status
-gh release download v1.1.0-beta.12 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.12.tgz" --pattern "SHA256SUMS.txt"
+gh release download v1.1.0-beta.13 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.13.tgz" --pattern "SHA256SUMS.txt"
 ```
 
 Verify the tarball with `Get-FileHash -Algorithm SHA256` against its entry in `SHA256SUMS.txt`, then install the local file:
 
 ```powershell
-npm install -g .\the-three-aimigos-1.1.0-beta.12.tgz
+npm install -g .\the-three-aimigos-1.1.0-beta.13.tgz
 three-aimigos --version
 ```
 
-The expected version is `1.1.0-beta.12`. The complete copy-and-run checksum block is in [Quick Install](quick-install.md#6-verify-the-sha-256-checksum).
+The expected version is `1.1.0-beta.13`. The complete copy-and-run checksum block is in [Quick Install](quick-install.md#6-verify-the-sha-256-checksum).
 
 ### Future public routes
 
 The direct public GitHub command works only after the repository is public:
 
 ```powershell
-npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.12/the-three-aimigos-1.1.0-beta.12.tgz
+npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.13/the-three-aimigos-1.1.0-beta.13.tgz
 ```
 
 After the npm prerelease is published, install or update the `next` channel with:
@@ -371,7 +386,7 @@ Use `three-aimigos doctor --json` for automation. Exit code `0` is healthy, `1` 
 For the private GitHub beta, download the replacement tarball and `SHA256SUMS.txt` with `gh release download ... --clobber`, verify the new hash, then run:
 
 ```powershell
-npm install -g .\the-three-aimigos-1.1.0-beta.12.tgz
+npm install -g .\the-three-aimigos-1.1.0-beta.13.tgz
 three-aimigos install --host all
 three-aimigos --version
 three-aimigos doctor

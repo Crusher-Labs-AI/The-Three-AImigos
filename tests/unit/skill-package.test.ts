@@ -54,7 +54,7 @@ describe("Three AImigos skill package", () => {
   it("publishes the PATH helper in the canonical prerelease package", async () => {
     const { manifest } = await readPackage();
 
-    expect(manifest.version).toBe("1.1.0-beta.12");
+    expect(manifest.version).toBe("1.1.0-beta.13");
     expect(manifest.scripts["setup:path"]).toBe(
       "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-path.ps1"
     );

@@ -17,7 +17,7 @@ Both commands sanitize their output. Do not attach run records or provider outpu
 
 ## `three-aimigos` is not found
 
-The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.12.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.12`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
+The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.13.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.13`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
 
 If installation succeeded but command discovery fails, use the helper packaged with the installed release:
 
@@ -47,6 +47,18 @@ If configuration is invalid or unsafe, do not hand-edit around schema errors. Us
 Follow the recovery line from `doctor`, use the provider's official installation instructions, complete sign-in in that provider CLI, and rerun `three-aimigos doctor`. Three AImigos cannot supply missing account access and does not store provider credentials.
 
 See [Installation](installation.md) for Codex, Claude Code, and Gemini CLI prerequisites. xAI/Grok is optional; configure another intentional role assignment rather than assuming optional access.
+
+For `Model access could not be verified for Grok ... (xai)`, run these checks in the same terminal and project environment:
+
+```powershell
+Get-Command grok
+where.exe grok
+grok --version
+grok login
+grok models
+```
+
+If `Get-Command grok` fails after installation, add `%USERPROFILE%\.grok\bin` to the current `PATH` as shown in [Installation](installation.md#step-4-optionally-install-grok-build), or reopen VS Code. If `grok models` does not show an authenticated state and the exact selected model, choose another model or complete the xAI setup before rerunning `three-aimigos configure`. A failed configure attempt leaves the existing project configuration unchanged.
 
 ## A model is `known`, not `verified`
 

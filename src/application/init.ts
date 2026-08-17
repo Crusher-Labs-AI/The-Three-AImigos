@@ -20,12 +20,28 @@ const roles = ["architect", "auditor", "visionary"] as const;
 const explicitlyApproved = (value: unknown): boolean => value === true;
 export const MODEL_VERIFICATION_FAILED_MESSAGE = "Model access could not be verified. No configuration was saved. Run three-aimigos init again and retry or choose another model.";
 
+export type VerificationCommand = "init" | "configure";
+
+// `configure` edits an existing project, so an abandoned run leaves the previous configuration
+// in place rather than writing nothing, and the command to repeat differs from `init`.
+const verificationGuidance = (command: VerificationCommand): string =>
+  (command === "configure" ? "No configuration change was saved." : "No configuration was saved.")
+  + ` Run three-aimigos ${command} again and retry or choose another model.`;
+
 export class ModelVerificationError extends Error {
-  constructor(model?: Pick<CatalogModel, "provider" | "id" | "displayName">) {
+  constructor(model?: Pick<CatalogModel, "provider" | "id" | "displayName">, command: VerificationCommand = "init") {
     super(model === undefined
       ? MODEL_VERIFICATION_FAILED_MESSAGE
-      : `Model access could not be verified for ${model.displayName} (${model.provider}). No configuration was saved. Run three-aimigos init again and retry or choose another model.`);
+      : `Model access could not be verified for ${model.displayName} (${model.provider}). ${verificationGuidance(command)}`);
     this.name = "ModelVerificationError";
+  }
+}
+
+// A declined probe is a user decision, not a command failure, and must not surface as one.
+export class ModelProbeDeclinedError extends Error {
+  constructor(model: Pick<CatalogModel, "provider" | "id" | "displayName">, command: VerificationCommand = "init") {
+    super(`Access verification for ${model.displayName} (${model.provider}) was declined. ${verificationGuidance(command)}`);
+    this.name = "ModelProbeDeclinedError";
   }
 }
 
@@ -81,7 +97,7 @@ export async function runInit(options: InitOptions): Promise<ProjectConfig> {
   for (const role of roles) {
     const model = selectedModels[role];
     if (model.availability === "known") {
-      if (!explicitlyApproved(await options.io.confirmProbe(choice(model, false)))) throw new Error(`${model.displayName} is not verified`);
+      if (!explicitlyApproved(await options.io.confirmProbe(choice(model, false)))) throw new ModelProbeDeclinedError(model);
       if (options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new ModelVerificationError(model);
       verifiedRoles[role] = { ...verifiedRoles[role], availability: "verified" };
     }

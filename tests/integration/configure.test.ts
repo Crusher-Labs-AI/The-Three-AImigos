@@ -8,7 +8,7 @@ import type { ProjectConfig } from "../../src/config/schema.js";
 import { createModelCatalog } from "../../src/catalog/catalog.js";
 import { createPromptWizardIO } from "../../src/ui/wizard.js";
 import { createDefaultCliServices, runCli } from "../../src/cli.js";
-import { ModelVerificationError } from "../../src/application/init.js";
+import { ModelProbeDeclinedError, ModelVerificationError } from "../../src/application/init.js";
 
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))));
@@ -47,6 +47,32 @@ describe("configure", () => {
 
     expect(output).toEqual([]);
     expect(errors.join("")).toBe("Error: Model access could not be verified for Claude Fable 5 (anthropic). No configuration was saved. Run three-aimigos init again and retry or choose another model.\n");
+  });
+
+  // Regression: `configure` raised untyped errors for both a declined probe and an unverifiable
+  // model, so the CLI could not render either one and printed "Error: command failed" with no
+  // indication of which model failed or why. Selecting a model whose provider CLI is absent --
+  // xAI here -- reproduced it exactly.
+  it.each([
+    ["an unverifiable model", () => Promise.reject(new ModelVerificationError({ provider: "xai", id: "grok-4.6", displayName: "Grok 4.6" }, "configure")),
+      "Error: Model access could not be verified for Grok 4.6 (xai). No configuration change was saved. Run three-aimigos configure again and retry or choose another model.\n"],
+    ["a declined probe", () => Promise.reject(new ModelProbeDeclinedError({ provider: "xai", id: "grok-4.6", displayName: "Grok 4.6" }, "configure")),
+      "Error: Access verification for Grok 4.6 (xai) was declined. No configuration change was saved. Run three-aimigos configure again and retry or choose another model.\n"]
+  ])("reports %s from configure instead of a generic command failure", async (_label, configure, expected) => {
+    const root = await mkdtemp(join(tmpdir(), "aimigos-configure-")); roots.push(root);
+    const output: string[] = [];
+    const errors: string[] = [];
+    const services = { ...createDefaultCliServices(root, {}, value => output.push(value)), configure };
+
+    await expect(runCli(["configure"], {
+      services,
+      writeOut: value => output.push(value),
+      writeErr: value => errors.push(value)
+    })).resolves.toBe(2);
+
+    expect(errors.join("")).toBe(expected);
+    expect(errors.join("")).not.toContain("command failed");
+    expect(output).toEqual([]);
   });
 
   it("changes selected fields without erasing unrelated policy", async () => {

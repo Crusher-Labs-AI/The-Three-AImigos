@@ -26,6 +26,7 @@ import { presentReport } from "./ui/presenter.js";
 import { presentPrerequisites } from "./ui/prerequisites-presenter.js";
 import { sanitizeHealthReport } from "./application/doctor.js";
 import {
+  ModelProbeDeclinedError,
   ModelVerificationError,
   runInit
 } from "./application/init.js";
@@ -325,6 +326,7 @@ function safeCommandError(error: unknown): string | undefined {
   if (isProxy(error)) return undefined;
   if (error instanceof ProjectNotInitializedError) return PROJECT_NOT_INITIALIZED_MESSAGE;
   if (error instanceof ModelVerificationError) return error.message;
+  if (error instanceof ModelProbeDeclinedError) return error.message;
   return undefined;
 }
 

@@ -19,6 +19,7 @@ export interface InitOptions {
 const roles = ["architect", "auditor", "visionary"] as const;
 const explicitlyApproved = (value: unknown): boolean => value === true;
 export const MODEL_VERIFICATION_FAILED_MESSAGE = "Model access could not be verified. No configuration was saved. Run three-aimigos init again and retry or choose another model.";
+export const PROJECT_ALREADY_INITIALIZED_MESSAGE = "Project is already initialized. Run three-aimigos configure to change its configuration.";
 
 export type VerificationCommand = "init" | "configure";
 
@@ -42,6 +43,13 @@ export class ModelProbeDeclinedError extends Error {
   constructor(model: Pick<CatalogModel, "provider" | "id" | "displayName">, command: VerificationCommand = "init") {
     super(`Access verification for ${model.displayName} (${model.provider}) was declined. ${verificationGuidance(command)}`);
     this.name = "ModelProbeDeclinedError";
+  }
+}
+
+export class ProjectAlreadyInitializedError extends Error {
+  constructor() {
+    super(PROJECT_ALREADY_INITIALIZED_MESSAGE);
+    this.name = "ProjectAlreadyInitializedError";
   }
 }
 
@@ -79,7 +87,7 @@ export async function runInit(options: InitOptions): Promise<ProjectConfig> {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") missing = true;
     else throw new Error("Configuration already exists", { cause: error });
   }
-  if (!missing) throw new Error("Configuration already exists");
+  if (!missing) throw new ProjectAlreadyInitializedError();
   await options.io.environmentDetected(options.environment?.() ?? { root: options.root, platform: process.platform, nodeVersion: process.version });
   await options.io.providerHealth(await (options.inspectProviderHealth?.() ?? Promise.resolve({ providers: [] })));
   const catalog = options.catalog ?? await refreshCatalog();

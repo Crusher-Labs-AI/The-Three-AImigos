@@ -28,6 +28,7 @@ import { sanitizeHealthReport } from "./application/doctor.js";
 import {
   ModelProbeDeclinedError,
   ModelVerificationError,
+  ProjectAlreadyInitializedError,
   runInit
 } from "./application/init.js";
 import {
@@ -322,11 +323,15 @@ function safeInstallError(error: unknown): string | undefined {
   return error.message === "Canonical skill is unavailable" ? error.message : undefined;
 }
 
-function safeCommandError(error: unknown): string | undefined {
+function safeCommandError(error: unknown, actionStarted: boolean): string | undefined {
   if (isProxy(error)) return undefined;
   if (error instanceof ProjectNotInitializedError) return PROJECT_NOT_INITIALIZED_MESSAGE;
+  if (error instanceof ProjectAlreadyInitializedError) return error.message;
   if (error instanceof ModelVerificationError) return error.message;
   if (error instanceof ModelProbeDeclinedError) return error.message;
+  if (!actionStarted && error instanceof CommanderError && error.code === "commander.missingArgument") {
+    return "Missing workflow objective. Usage: three-aimigos start \"<objective>\".";
+  }
   return undefined;
 }
 
@@ -482,7 +487,7 @@ export async function runCli(arguments_: readonly string[], options: CliOptions)
     if (requestedHelp && !state.actionStarted && !isProxy(error) && error instanceof CommanderError && error.exitCode === 0
       && (error.code === "commander.helpDisplayed" || error.code === "commander.help")) return 0;
     const json = argumentSnapshot.some(argument => argument === "--json");
-    const safeMessage = safeCommandError(error) ?? "command failed";
+    const safeMessage = safeCommandError(error, state.actionStarted) ?? "command failed";
     const message = json ? `${JSON.stringify({ error: safeMessage })}\n` : `Error: ${safeMessage}\n`;
     if (json) options.writeOut(message);
     else if (options.writeErr !== undefined) options.writeErr(message);

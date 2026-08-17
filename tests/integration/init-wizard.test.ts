@@ -170,7 +170,7 @@ describe("initialization wizard", () => {
       const root = await mkdtemp(join(tmpdir(), "aimigos-init-")); roots.push(root);
       await mkdir(join(root, ".three-aimigos"));
       await writeFile(configPath(root), contents);
-      await expect(runInit({ root, io: scripted([null]), catalog: catalog() })).rejects.toThrow("Configuration already exists");
+      await expect(runInit({ root, io: scripted([null]), catalog: catalog() })).rejects.toThrow("Project is already initialized. Run three-aimigos configure to change its configuration.");
       expect(await readFile(configPath(root), "utf8")).toBe(contents);
     }
   });

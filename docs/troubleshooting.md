@@ -17,7 +17,7 @@ Both commands sanitize their output. Do not attach run records or provider outpu
 
 ## `three-aimigos` is not found
 
-The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.11.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.11`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
+The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.12.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.12`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
 
 If installation succeeded but command discovery fails, use the helper packaged with the installed release:
 
@@ -71,6 +71,8 @@ Version `1.1.0-beta.9` accepts Claude Code's valid JSON success envelope when it
 Version `1.1.0-beta.10` accepts the observed non-fatal Codex skill-budget diagnostic only when the turn still completes with the exact expected response and selected-model evidence. Other error items, genuine stream failures, missing completion, missing responses, and model substitution still fail closed. Probe cleanup is best-effort so a Windows file-lock cleanup error cannot replace a verified result.
 
 Version `1.1.0-beta.11` reports the selected model and a command-specific recovery instruction when `init` or `configure` verification is declined or fails. The previous project configuration remains unchanged after a failed `configure` attempt.
+
+Version `1.1.0-beta.12` reports that an existing project should use `three-aimigos configure` when `init` is rerun, and prints the required `three-aimigos start "<objective>"` syntax when the objective is omitted.
 
 Gemini 2.5 Pro has been retired from the catalog. If `.three-aimigos/config.json` is pinned to `gemini-2.5-pro`, run `three-aimigos configure` and select an active model for the affected role. `Google Gemini: Unknown` in `doctor` is expected because Gemini CLI does not provide an authentication-status command.
 

@@ -70,9 +70,9 @@ describe("npm release package", () => {
       const paths = result.files.map(file => file.path);
 
       expect(result).toMatchObject({
-        filename: "the-three-aimigos-1.1.0-beta.10.tgz",
+        filename: "the-three-aimigos-1.1.0-beta.11.tgz",
         name: "the-three-aimigos",
-        version: "1.1.0-beta.10"
+        version: "1.1.0-beta.11"
       });
 
       for (const requiredPath of [
@@ -92,7 +92,7 @@ describe("npm release package", () => {
         "docs/installation.md",
         "docs/model-catalog.md",
         "docs/quick-install.md",
-        "docs/release-notes-v1.1.0-beta.10.md",
+        "docs/release-notes-v1.1.0-beta.11.md",
         "docs/roles.md",
         "docs/security.md",
         "docs/troubleshooting.md",
@@ -120,7 +120,7 @@ describe("npm release package", () => {
         ? join(installRoot, "three-aimigos.cmd")
         : join(installRoot, "bin", "three-aimigos");
       const { stdout: version } = await execa(cliPath, ["--version"]);
-      expect(version.trim()).toBe("1.1.0-beta.10");
+      expect(version.trim()).toBe("1.1.0-beta.11");
     } finally {
       await rm(temporaryRoot, { recursive: true, force: true });
     }

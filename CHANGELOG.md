@@ -4,7 +4,26 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.10` release preparation.
+No changes recorded after the `1.1.0-beta.11` release preparation.
+
+## [1.1.0-beta.11] - 2026-08-17
+
+### Corrected
+
+- Reported the selected model, provider, and command-specific recovery when an approved `configure` model probe cannot be verified instead of collapsing to `Error: command failed`.
+- Reported a declined `init` or `configure` probe as an explicit user decision, without invoking the model or changing existing project configuration.
+
+### Clarified
+
+- Documented that the accepted Codex skill-budget diagnostic is an exact allowlist tied to the prose emitted by Codex CLI 0.147.0. Reworded, localized, or unknown error items fail closed until reviewed.
+- Documented that `--output-last-message` remains a consistency receipt for a complete JSONL turn but cannot replace a missing `turn.completed` event or missing response.
+
+### Release status
+
+- `v1.1.0-beta.11` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.11.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.11.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.10] - 2026-08-16
 
@@ -184,6 +203,7 @@ No changes recorded after the `1.1.0-beta.10` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.11]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.11
 [1.1.0-beta.10]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.10
 [1.1.0-beta.9]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.9
 [1.1.0-beta.8]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.8

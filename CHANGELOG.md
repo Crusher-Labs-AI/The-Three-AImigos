@@ -4,7 +4,28 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.13` release preparation.
+No changes recorded after the `1.1.0-beta.14` release preparation.
+
+## [1.1.0-beta.14] - 2026-08-17
+
+### Corrected
+
+- Added an explicit JSON-only response contract and matching schema to every role invocation instead of sending providers a bare request object.
+- Enforced structured output through Claude's `--json-schema`, Codex's `--output-schema`, and Grok's `--json-schema` command surfaces.
+- Read Claude and Grok's validated `structured_output` payloads instead of their companion prose fields, including Grok structured-only responses.
+- Restored a production Codex final-message receipt and accepted normal progress messages while continuing to fail closed on errors, reroutes, model substitution, malformed streams, and receipt mismatches.
+- Matched the advertised non-whitespace response constraints to the strict runtime parser.
+
+### Host behavior
+
+- Stopped hosts from inferring individual role success from host activity or asking users to waive a partial council after a stopped workflow.
+
+### Release status
+
+- `v1.1.0-beta.14` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.14.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.14.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.13] - 2026-08-17
 
@@ -240,6 +261,7 @@ No changes recorded after the `1.1.0-beta.13` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.14]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.14
 [1.1.0-beta.13]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.13
 [1.1.0-beta.12]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.12
 [1.1.0-beta.11]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.11

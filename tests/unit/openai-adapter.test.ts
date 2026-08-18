@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createOpenAIAdapter } from "../../src/providers/openai.js";
-import type { ProviderProcessRunner } from "../../src/providers/types.js";
+import type { ProviderInvocation, ProviderProcessRunner } from "../../src/providers/types.js";
 import { createProcessRunner, type ProcessRequest, type ProcessResult } from "../../src/runtime/process-runner.js";
 
 const ok = (stdout = ""): ProcessResult => ({ exitCode: 0, stdout, stderr: "", timedOut: false, canceled: false });
@@ -47,6 +47,51 @@ describe("OpenAI adapter", () => {
     expect(h.requests[1]).toMatchObject({ command: "codex", args: ["exec", "--model", "gpt-explicit", "--sandbox", "workspace-write", "--json", "-"], input: "design" });
     expect(h.requests.flatMap(r => r.args)).not.toContain("fallback");
   });
+
+  it("uses Codex's schema and final-message receipt while allowing progress messages", async () => withTempDirectory(async cwd => {
+    const outputSchema = '{"type":"object","required":["role"]}';
+    const finalOutput = '{"role":"auditor"}';
+    let schemaPath: string | undefined;
+    let receiptPath: string | undefined;
+    const requests: ProcessRequest[] = [];
+    const run: ProviderProcessRunner = async request => {
+      requests.push(request);
+      const schemaIndex = request.args.indexOf("--output-schema");
+      const receiptIndex = request.args.indexOf("--output-last-message");
+      schemaPath = schemaIndex < 0 ? undefined : request.args[schemaIndex + 1];
+      receiptPath = receiptIndex < 0 ? undefined : request.args[receiptIndex + 1];
+      expect(await readFile(schemaPath ?? "", "utf8")).toBe(outputSchema);
+      await writeFile(receiptPath ?? "", finalOutput, "utf8");
+      return ok([
+        '{"type":"item.completed","item":{"type":"agent_message","text":"progress"}}',
+        JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: finalOutput } }),
+        '{"type":"turn.completed","model":"gpt-explicit","usage":{}}'
+      ].join("\n"));
+    };
+    const invocation = {
+      role: "auditor",
+      modelId: "gpt-explicit",
+      cwd,
+      prompt: "audit",
+      timeoutMs: 100,
+      readOnly: true,
+      outputSchema
+    } as ProviderInvocation & { outputSchema: string };
+
+    await expect(createOpenAIAdapter(run).invoke(invocation)).resolves.toMatchObject({
+      state: "completed",
+      output: finalOutput,
+      observedModelId: "gpt-explicit"
+    });
+    expect(requests[0]?.args).toEqual([
+      "exec",
+      "--output-schema", expect.stringMatching(/three-aimigos-codex-schema-[0-9a-f-]+\.json$/i),
+      "--output-last-message", expect.stringMatching(/three-aimigos-codex-response-[0-9a-f-]+\.json$/i),
+      "--model", "gpt-explicit", "--sandbox", "read-only", "--json", "-"
+    ]);
+    await expect(readFile(schemaPath ?? "", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readFile(receiptPath ?? "", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  }));
 
   it.each([
     { timedOut: true, canceled: false },

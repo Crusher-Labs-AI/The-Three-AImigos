@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createAnthropicAdapter } from "../../src/providers/anthropic.js";
-import type { ProviderProcessRunner } from "../../src/providers/types.js";
+import type { ProviderInvocation, ProviderProcessRunner } from "../../src/providers/types.js";
 import type { ProcessRequest, ProcessResult } from "../../src/runtime/process-runner.js";
 
 const ok = (stdout = ""): ProcessResult => ({ exitCode: 0, stdout, stderr: "", timedOut: false, canceled: false });
@@ -77,6 +77,47 @@ describe("Anthropic adapter", () => {
     await h.adapter.invoke({ role: "architect", modelId: "claude-fable-5", cwd: "C:/repo", prompt: "implement", timeoutMs: 1234, readOnly: false });
     expect(h.requests.at(-1)?.args).not.toContain("--strict-mcp-config");
     expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-fable-5", "--output-format", "json"]);
+  });
+
+  it("passes the workflow response schema to Claude's structured-output surface", async () => {
+    const h = harness([ok(claudeCodeResult("Structured response emitted.", {
+      structured_output: { role: "architect" }
+    }))]);
+    const outputSchema = '{"type":"object","required":["role"]}';
+    const invocation = {
+      role: "architect",
+      modelId: "claude-fable-5",
+      cwd: "C:/repo",
+      prompt: "implement",
+      timeoutMs: 1234,
+      readOnly: false,
+      outputSchema
+    } as ProviderInvocation & { outputSchema: string };
+
+    const result = await h.adapter.invoke(invocation);
+
+    expect(h.requests.at(-1)?.args).toEqual([
+      "--print", "--model", "claude-fable-5", "--output-format", "json",
+      "--json-schema", outputSchema
+    ]);
+    expect(result).toMatchObject({ state: "completed", output: '{"role":"architect"}' });
+  });
+
+  it("does not fall back to Claude prose when structured output is missing", async () => {
+    const h = harness([ok(claudeCodeResult("Unvalidated prose"))]);
+    const invocation = {
+      role: "architect",
+      modelId: "claude-fable-5",
+      cwd: "C:/repo",
+      prompt: "implement",
+      timeoutMs: 1234,
+      readOnly: false,
+      outputSchema: '{"type":"object"}'
+    } as ProviderInvocation & { outputSchema: string };
+
+    await expect(h.adapter.invoke(invocation)).resolves.toMatchObject({
+      state: "malformed-response"
+    });
   });
 
   it("observes the selected model from a real Claude Code result envelope", async () => {

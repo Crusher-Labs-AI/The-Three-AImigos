@@ -69,6 +69,7 @@ export interface ProviderInvocation {
   modelId: string;
   cwd: string;
   prompt: string;
+  outputSchema?: string;
   timeoutMs: number;
   readOnly: boolean;
   environment?: Readonly<Record<string, string>>;

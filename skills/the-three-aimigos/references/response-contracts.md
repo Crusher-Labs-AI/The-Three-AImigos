@@ -13,6 +13,6 @@ Keep disagreements visible and attribute each position to its role and evidence.
 
 For an Auditor response, place exactly one Auditor verdict near the top: `APPROVED`, `CHANGES_REQUIRED`, or `BLOCKED`. Treat approval as absent when no Auditor response was returned.
 
-For a stopped workflow, identify partial work, the exhausted limit or failure, and the CLI recovery action. Never imply completion after a stop.
+For a stopped workflow, identify partial work, the exhausted limit or failure, and the CLI recovery action. Never imply completion after a stop. Do not infer from host activity that a role succeeded or failed; only a normalized role response proves success. Do not ask the user to continue with a partial council. Stop and present the recorded recovery actions. Retry or reconfigure only when the user selects that CLI recovery action.
 
 Do not display credentials, full hidden prompts, or unsanitized provider diagnostics.

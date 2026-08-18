@@ -118,6 +118,13 @@ function roleOutput(role: RoleId, options: {
   });
 }
 
+function roleRequestFromPrompt(prompt: string): Record<string, unknown> {
+  const decoded = JSON.parse(prompt) as Record<string, unknown>;
+  return "request" in decoded
+    ? decoded.request as Record<string, unknown>
+    : decoded;
+}
+
 type InvokeHandler = (
   provider: ProviderId,
   invocation: ProviderInvocation
@@ -603,7 +610,7 @@ describe("workflow orchestration", () => {
     let releaseAnalysis!: () => void;
     const analysisGate = new Promise<void>(resolveGate => { releaseAnalysis = resolveGate; });
     const registry = registryFor(async (provider, invocation) => {
-      const roleRequest = JSON.parse(invocation.prompt) as Record<string, unknown>;
+      const roleRequest = roleRequestFromPrompt(invocation.prompt);
       events.push(`invoke:${String(roleRequest.phase)}:${invocation.role}`);
       if (roleRequest.phase === "analysis") {
         analysisRoles.add(invocation.role);
@@ -658,6 +665,66 @@ describe("workflow orchestration", () => {
         { role: "visionary", result: "visionary position", evidence: ["visionary evidence"] }
       ]
     }]);
+  });
+
+  it("gives every role an explicit JSON-only response contract", async () => {
+    const invocations: ProviderInvocation[] = [];
+    const registry = registryFor((provider, invocation) => {
+      invocations.push(invocation);
+      return Promise.resolve(completed(provider, invocation, roleOutput(invocation.role, {
+        ...(invocation.role === "auditor" ? { verdict: "APPROVED" } : {})
+      })));
+    });
+
+    const result = await runWorkflow(request(config("full-council")), { registry, disclose: vi.fn() });
+
+    expect(result.state).toBe("completed");
+    expect(invocations.length).toBeGreaterThanOrEqual(3);
+    for (const invocation of invocations) {
+      const prompt = JSON.parse(invocation.prompt) as {
+        instructions?: string[];
+        request?: Record<string, unknown>;
+        responseSchema?: {
+          type?: string;
+          additionalProperties?: boolean;
+          required?: string[];
+          properties?: Record<string, Record<string, unknown>>;
+        };
+      };
+      expect(prompt.instructions).toEqual(expect.arrayContaining([
+        expect.stringContaining("exactly one JSON object"),
+        expect.stringContaining("No Markdown")
+      ]));
+      expect(prompt.request).toMatchObject({ role: invocation.role });
+      expect(prompt.responseSchema).toMatchObject({
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          role: { const: invocation.role },
+          result: { type: "string", pattern: "\\S" },
+          evidence: { type: "array", items: { type: "string", pattern: "\\S" } },
+          assumptions: { type: "array", items: { type: "string", pattern: "\\S" } },
+          risks: { type: "array", items: { type: "string", pattern: "\\S" } },
+          confidence: { enum: ["low", "medium", "high"] },
+          nextAction: { type: "string", pattern: "\\S" },
+          files: { type: "array", items: { type: "string", pattern: "\\S" } },
+          verification: { type: "array", items: { type: "string", pattern: "\\S" } }
+        }
+      });
+      expect((invocation as ProviderInvocation & { outputSchema?: string }).outputSchema)
+        .toBe(JSON.stringify(prompt.responseSchema));
+      expect(prompt.responseSchema?.required).toEqual(invocation.role === "auditor"
+        ? ["role", "result", "evidence", "assumptions", "risks", "confidence", "nextAction", "files", "verification", "verdict"]
+        : ["role", "result", "evidence", "assumptions", "risks", "confidence", "nextAction", "files", "verification"]);
+      if (invocation.role === "auditor") {
+        expect(prompt.responseSchema?.properties?.verdict).toEqual({
+          type: "string",
+          enum: ["APPROVED", "CHANGES_REQUIRED", "BLOCKED"]
+        });
+      } else {
+        expect(prompt.responseSchema?.properties).not.toHaveProperty("verdict");
+      }
+    }
   });
 
   it("discloses planned provider/model calls before dispatch for Focused and Standard workflows", async () => {
@@ -838,7 +905,7 @@ describe("workflow orchestration", () => {
     let reviews = 0;
     let correctionRequest: Record<string, unknown> | undefined;
     const registry = registryFor((provider, invocation) => {
-      const roleRequest = JSON.parse(invocation.prompt) as Record<string, unknown>;
+      const roleRequest = roleRequestFromPrompt(invocation.prompt);
       if (invocation.role === "architect" && roleRequest.phase === "correction") correctionRequest = roleRequest;
       if (invocation.role === "auditor") {
         const verdict = reviews++ === 0 ? "CHANGES_REQUIRED" : "APPROVED";
@@ -883,7 +950,7 @@ describe("workflow orchestration", () => {
     const disclosures: WorkflowDisclosure[] = [];
     let executionRequest: Record<string, unknown> | undefined;
     const registry = registryFor((provider, invocation) => {
-      const roleRequest = JSON.parse(invocation.prompt) as Record<string, unknown>;
+      const roleRequest = roleRequestFromPrompt(invocation.prompt);
       if (invocation.role === "architect" && roleRequest.phase === "execution") executionRequest = roleRequest;
       return Promise.resolve({
         ...completed(provider, invocation, roleOutput(invocation.role, {
@@ -927,7 +994,7 @@ describe("workflow orchestration", () => {
   it("treats an initial Full Council CHANGES_REQUIRED verdict as advisory before post-write auditing", async () => {
     const calls: Array<{ role: RoleId; phase: string }> = [];
     const registry = registryFor((provider, invocation) => {
-      const roleRequest = JSON.parse(invocation.prompt) as { phase: string };
+      const roleRequest = roleRequestFromPrompt(invocation.prompt) as { phase: string };
       calls.push({ role: invocation.role, phase: roleRequest.phase });
       const verdict = invocation.role === "auditor" && roleRequest.phase === "analysis"
         ? "CHANGES_REQUIRED" : "APPROVED";

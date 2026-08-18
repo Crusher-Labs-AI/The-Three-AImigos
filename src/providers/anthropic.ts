@@ -54,6 +54,12 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
   return undefined;
 }
 
+function structuredOutput(envelope: Record<string, unknown>): string | undefined {
+  const value = envelope.structured_output;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  try { return JSON.stringify(value); } catch { return undefined; }
+}
+
 export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
   async function detect(context: ProviderContext): Promise<ProviderStatus> {
     const versionResult = await context.runProcess({ command: "claude", args: ["--version"], cwd: context.cwd, timeoutMs: detectionTimeoutMs, ...(context.environment === undefined ? {} : { env: context.environment }) });
@@ -84,6 +90,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       const base = { provider: "anthropic" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const args = ["--print", "--model", request.modelId, "--output-format", "json"];
+      if (request.outputSchema !== undefined) args.push("--json-schema", request.outputSchema);
       // An access probe answers one fixed question and must not load user MCP servers. Besides
       // matching the Codex probe's isolation, this keeps provider CLI descendants from holding
       // the isolated working directory open past cleanup.
@@ -95,8 +102,12 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       try {
         const parsed: unknown = JSON.parse(result.stdout);
         const envelope = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined;
-        const output = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false && typeof envelope.result === "string" && envelope.result.trim() !== ""
-          ? envelope.result : undefined;
+        const success = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false;
+        const output = !success
+          ? undefined
+          : request.outputSchema === undefined
+            ? typeof envelope.result === "string" && envelope.result.trim() !== "" ? envelope.result : undefined
+            : structuredOutput(envelope);
         // Claude Code 2.1.232 reports the selected model through `modelUsage`; auxiliary
         // models may also appear, so require the requested id rather than requiring one key.
         const observedModelId = envelope === undefined ? undefined : observedAnthropicModel(envelope, request.modelId);

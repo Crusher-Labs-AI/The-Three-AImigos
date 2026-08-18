@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { createDefaultProviderRegistry, requiredProvidersHealthy } from "../../src/providers/registry.js";
 import { createXAIAdapter } from "../../src/providers/xai.js";
-import type { ProviderProcessRunner } from "../../src/providers/types.js";
+import type { ProviderInvocation, ProviderProcessRunner } from "../../src/providers/types.js";
 import type { ProcessRequest, ProcessResult } from "../../src/runtime/process-runner.js";
 
 const ok = (stdout = ""): ProcessResult => ({ exitCode: 0, stdout, stderr: "", timedOut: false, canceled: false });
@@ -16,6 +16,7 @@ const grokHelp = [
   "  -p, --single <PROMPT>                 Single-turn prompt",
   "  -m, --model <MODEL>                   Model ID to use",
   "      --output-format <OUTPUT_FORMAT>   Output format for headless mode",
+  "      --json-schema <SCHEMA>            Constrain the final response",
   "      --always-approve                  Auto-approve tool executions",
   "      --permission-mode <MODE>          Permission mode",
   "      --sandbox <PROFILE>               Sandbox profile",
@@ -36,12 +37,19 @@ function grokModels(
   return [authLine, "", `Default model: ${defaultModel}`, "", "Available models:", ...entries, ""].join("\n");
 }
 
-function grokStream(modelId = "grok-4.6", output = "answer"): string {
+function grokStream(modelId = "grok-4.6", output = "answer", structuredOutput?: unknown): string {
   return [
     { type: "system", subtype: "init", session_id: "session", apiKeySource: "oauth", model: modelId, cwd: "C:/repo", permissionMode: "dontAsk", tools: [], slash_commands: [], mcp_servers: [], skills: [], uuid: "init" },
     { type: "assistant", message: { id: "message", type: "message", role: "assistant", model: modelId, content: [{ type: "text", text: output }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 0 } }, parent_tool_use_id: null, session_id: "session", uuid: "assistant" },
-    { type: "result", subtype: "success", is_error: false, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: output, stop_reason: "end_turn", total_cost_usd: 0, usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 0 }, modelUsage: { [modelId]: { inputTokens: 10, outputTokens: 4 } }, session_id: "session", uuid: "result" }
+    { type: "result", subtype: "success", is_error: false, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: output, stop_reason: "end_turn", total_cost_usd: 0, usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 0 }, modelUsage: { [modelId]: { inputTokens: 10, outputTokens: 4 } }, ...(structuredOutput === undefined ? {} : { structured_output: structuredOutput }), session_id: "session", uuid: "result" }
   ].map(value => JSON.stringify(value)).join("\n");
+}
+
+function grokStructuredOnlyStream(modelId = "grok-4.6", structuredOutput: unknown = { role: "visionary" }): string {
+  const [init, , resultLine] = grokStream(modelId, "", structuredOutput).split("\n");
+  const result = JSON.parse(resultLine ?? "{}") as Record<string, unknown>;
+  result.result = null;
+  return [init, JSON.stringify(result)].join("\n");
 }
 
 describe("xAI adapter and default registry", () => {
@@ -233,6 +241,48 @@ describe("xAI adapter and default registry", () => {
     });
     expect(h.requests[1]).not.toHaveProperty("input");
     expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it("passes the workflow response schema to Grok while retaining streaming receipts", async () => {
+    const h = harness([ok(grokHelp), ok(grokStructuredOnlyStream())]);
+    const outputSchema = '{"type":"object","required":["role"]}';
+    const invocation = {
+      role: "visionary",
+      modelId: "grok-4.6",
+      cwd: "C:/repo",
+      prompt: "think",
+      timeoutMs: 50,
+      readOnly: true,
+      outputSchema
+    } as ProviderInvocation & { outputSchema: string };
+
+    const result = await createXAIAdapter(h.run).invoke(invocation);
+
+    expect(h.requests[1]?.args).toEqual([
+      "--no-auto-update", "-p", "think", "-m", "grok-4.6",
+      "--json-schema", outputSchema,
+      "--output-format", "streaming-messages-json",
+      "--permission-mode", "dontAsk", "--no-subagents", "--no-memory",
+      "--sandbox", "read-only", "--tools", "read_file,grep,list_dir,web_search,web_fetch"
+    ]);
+    expect(result).toMatchObject({ state: "completed", output: '{"role":"visionary"}' });
+  });
+
+  it("does not fall back to Grok prose when structured output is missing", async () => {
+    const h = harness([ok(grokHelp), ok(grokStream("grok-4.6", "Unvalidated prose"))]);
+    const invocation = {
+      role: "visionary",
+      modelId: "grok-4.6",
+      cwd: "C:/repo",
+      prompt: "think",
+      timeoutMs: 50,
+      readOnly: true,
+      outputSchema: '{"type":"object"}'
+    } as ProviderInvocation & { outputSchema: string };
+
+    await expect(createXAIAdapter(h.run).invoke(invocation)).resolves.toMatchObject({
+      state: "malformed-response"
+    });
   });
 
   it("uses Grok's explicit headless model surface for write-capable requests", async () => {

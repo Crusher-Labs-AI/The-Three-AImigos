@@ -1,6 +1,6 @@
 # Quick Install for Windows
 
-This guide installs The Three AImigos `v1.1.0-beta.14` from a GitHub Release in Windows 11 PowerShell or the VS Code Terminal. The repository is currently private. Only authorized collaborators can download the prerelease, and they must use an authenticated GitHub CLI session. The npm package `the-three-aimigos@next` is not published.
+This guide installs The Three AImigos `v1.1.0-beta.15` from a GitHub Release in Windows 11 PowerShell or the VS Code Terminal. The repository is currently private. Only authorized collaborators can download the prerelease, and they must use an authenticated GitHub CLI session. The npm package `the-three-aimigos@next` is not published.
 
 ## What you need
 
@@ -160,15 +160,15 @@ Sign in with a GitHub account that has access to `iambigd60/The-Three-AImigos`.
 Create a clean download directory and fetch both release assets:
 
 ```powershell
-$ReleaseVersion = "v1.1.0-beta.14"
+$ReleaseVersion = "v1.1.0-beta.15"
 $ReleaseDirectory = Join-Path $env:TEMP "the-three-aimigos-$ReleaseVersion"
 New-Item -ItemType Directory -Force -Path $ReleaseDirectory | Out-Null
 Set-Location $ReleaseDirectory
 Get-Location
 
-gh release download v1.1.0-beta.14 `
+gh release download v1.1.0-beta.15 `
   --repo iambigd60/The-Three-AImigos `
-  --pattern "the-three-aimigos-1.1.0-beta.14.tgz" `
+  --pattern "the-three-aimigos-1.1.0-beta.15.tgz" `
   --pattern "SHA256SUMS.txt" `
   --dir $ReleaseDirectory `
   --clobber
@@ -183,10 +183,10 @@ Remain in `$ReleaseDirectory` through step 9. The commands use full paths where 
 Do not install an asset whose hash differs from the release checksum:
 
 ```powershell
-$Tarball = Join-Path $ReleaseDirectory "the-three-aimigos-1.1.0-beta.14.tgz"
+$Tarball = Join-Path $ReleaseDirectory "the-three-aimigos-1.1.0-beta.15.tgz"
 $ChecksumPath = Join-Path $ReleaseDirectory "SHA256SUMS.txt"
 $ChecksumLine = Get-Content -LiteralPath $ChecksumPath |
-  Where-Object { $_ -match "the-three-aimigos-1.1.0-beta.14.tgz" } |
+  Where-Object { $_ -match "the-three-aimigos-1.1.0-beta.15.tgz" } |
   Select-Object -First 1
 
 if ([string]::IsNullOrWhiteSpace($ChecksumLine)) {
@@ -212,12 +212,12 @@ npm install -g $Tarball
 three-aimigos --version
 ```
 
-The expected version is `1.1.0-beta.14`.
+The expected version is `1.1.0-beta.15`.
 
 The direct public GitHub command works only after the repository is public. It does not provide anonymous access while the repository is private:
 
 ```powershell
-npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.14/the-three-aimigos-1.1.0-beta.14.tgz
+npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.15/the-three-aimigos-1.1.0-beta.15.tgz
 ```
 
 The future npm command remains unavailable until an npm release is published:

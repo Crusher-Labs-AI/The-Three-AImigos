@@ -123,8 +123,7 @@ function helpOptionNames(help: string): Set<string> {
 
 function helpSupportsInvocation(help: string, request: ProviderInvocation): boolean {
   const names = helpOptionNames(help);
-  const required = ["single", "model", "output-format", "no-subagents"];
-  if (request.outputSchema !== undefined) required.push("json-schema");
+  const required = ["single", "model", "output-format", "no-subagents", "verbatim", "disallowed-tools"];
   if (request.readOnly) required.push("permission-mode", "sandbox", "tools");
   else required.push("always-approve");
   if (request.readOnly && request.role !== "visionary") required.push("disable-web-search");
@@ -166,13 +165,7 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): { 
   return { text, terminal: messageRecord.stop_reason === "end_turn" };
 }
 
-function structuredOutput(record: Record<string, unknown>): string | undefined {
-  const value = record.structured_output;
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
-  try { return JSON.stringify(value); } catch { return undefined; }
-}
-
-function parseGrokStream(stdout: string, modelId: string, useStructuredOutput = false): ParsedStream | undefined {
+function parseGrokStream(stdout: string, modelId: string): ParsedStream | undefined {
   const records = streamRecords(stdout);
   if (records === undefined) return undefined;
   let initialized = false;
@@ -213,15 +206,7 @@ function parseGrokStream(stdout: string, modelId: string, useStructuredOutput = 
     || resultRecord.stop_reason !== "end_turn"
   ) return undefined;
   let output: string | undefined;
-  if (useStructuredOutput) {
-    output = structuredOutput(resultRecord);
-    const resultText = resultRecord.result;
-    if (
-      (typeof resultText === "string" && resultText.trim() !== "" && terminalAssistantText !== resultText)
-      || (resultText !== undefined && resultText !== null && typeof resultText !== "string")
-      || ((resultText === undefined || resultText === null || resultText === "") && terminalAssistantText !== undefined && terminalAssistantText.trim() !== "")
-    ) return undefined;
-  } else if (
+  if (
     typeof resultRecord.result === "string"
     && resultRecord.result.trim() !== ""
     && terminalAssistantText === resultRecord.result
@@ -302,13 +287,14 @@ export function createXAIAdapter(invokeProcess: ProviderProcessRunner = defaultR
 
     const args = [
       "--no-auto-update",
+      "--verbatim",
       "-p", request.prompt,
       "-m", modelId,
-      ...(request.outputSchema === undefined ? [] : ["--json-schema", request.outputSchema]),
       "--output-format", "streaming-messages-json",
       ...(request.readOnly ? ["--permission-mode", "dontAsk"] : ["--always-approve"]),
       "--no-subagents",
       "--no-memory",
+      "--disallowed-tools", "search_tool,use_tool",
       ...(request.readOnly && request.role !== "visionary" ? ["--disable-web-search"] : []),
       ...(request.readOnly ? [
         "--sandbox", "read-only",
@@ -321,7 +307,7 @@ export function createXAIAdapter(invokeProcess: ProviderProcessRunner = defaultR
     if (result.canceled) return { ...base, state: "canceled", recovery: ["retry"] };
     if (result.timedOut) return { ...base, state: "timed-out", recovery: ["retry"] };
     if (result.exitCode !== 0) return { ...base, state: "failed", recovery: ["retry"] };
-    const parsed = parseGrokStream(result.stdout, modelId, request.outputSchema !== undefined);
+    const parsed = parseGrokStream(result.stdout, modelId);
     if (parsed === undefined) return { ...base, state: "malformed-response", recovery: ["retry"] };
     return { ...base, observedModelId: parsed.observedModelId, state: "completed", output: parsed.output, usage: parsed.usage, recovery: [] };
   }

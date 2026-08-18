@@ -43,8 +43,8 @@ describe("OpenAI adapter", () => {
     const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"audit result"}}\n{"type":"turn.completed","model":"gpt-explicit"}'), ok('{"type":"item.completed","item":{"type":"agent_message","text":"design result"}}\n{"type":"turn.completed","model":"gpt-explicit"}')]);
     await h.adapter.invoke({ role: "architect", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 500, readOnly: true });
     await h.adapter.invoke({ role: "architect", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "design", timeoutMs: 600, readOnly: false });
-    expect(h.requests[0]).toMatchObject({ command: "codex", args: ["exec", "--model", "gpt-explicit", "--sandbox", "read-only", "--json", "-"], input: "audit" });
-    expect(h.requests[1]).toMatchObject({ command: "codex", args: ["exec", "--model", "gpt-explicit", "--sandbox", "workspace-write", "--json", "-"], input: "design" });
+    expect(h.requests[0]).toMatchObject({ command: "codex", args: ["exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--model", "gpt-explicit", "--sandbox", "read-only", "--json", "-"], input: "audit" });
+    expect(h.requests[1]).toMatchObject({ command: "codex", args: ["exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--model", "gpt-explicit", "--sandbox", "workspace-write", "--json", "-"], input: "design" });
     expect(h.requests.flatMap(r => r.args)).not.toContain("fallback");
   });
 
@@ -85,6 +85,7 @@ describe("OpenAI adapter", () => {
     });
     expect(requests[0]?.args).toEqual([
       "exec",
+      "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
       "--output-schema", expect.stringMatching(/three-aimigos-codex-schema-[0-9a-f-]+\.json$/i),
       "--output-last-message", expect.stringMatching(/three-aimigos-codex-response-[0-9a-f-]+\.json$/i),
       "--model", "gpt-explicit", "--sandbox", "read-only", "--json", "-"
@@ -359,25 +360,27 @@ describe("OpenAI adapter", () => {
       .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", recovery: ["retry"] });
   });
 
-  // Verbatim stdout captured from a live `codex exec` probe against codex-cli 0.147.0 and
-  // gpt-5.6-sol: exit 0, ~9 seconds, receipt "OK". Codex reported a non-fatal skill-budget
-  // warning as an `error` item inside a turn that completed correctly.
-  const realSkillBudgetWarningStream = [
+  // Verbatim diagnostic shapes captured from live `codex exec` probes against codex-cli
+  // 0.147.0. Codex reports these non-fatal notices as completed error items even though the
+  // turn exits successfully and writes the expected final-message receipt.
+  const realNonFatalDiagnosticStream = [
     '{"type":"thread.started","thread_id":"01999b3c-probe"}',
+    '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"`[features].codex_hooks` is deprecated. Use `[features].hooks` instead. (Enable it with `--enable hooks` or `[features].hooks` in config.toml. See https://developers.openai.com/codex/config-basic#feature-flags for details.)"}}',
+    '{"type":"item.completed","item":{"id":"item_1","type":"error","message":"clamping SessionEnd hook timeout to 3s in C:\\\\Users\\\\example\\\\.codex\\\\plugins\\\\hooks.json"}}',
     '{"type":"turn.started"}',
-    '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Skill descriptions were shortened to fit the skills context budget. Codex can still see every skill, but some descriptions are shorter. Disable unused skills or plugins to leave more room for the rest."}}',
+    '{"type":"item.completed","item":{"id":"item_2","type":"error","message":"Skill descriptions were shortened to fit the skills context budget. Codex can still see every skill, but some descriptions are shorter. Disable unused skills or plugins to leave more room for the rest."}}',
     '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}',
     '{"type":"turn.completed","usage":{"input_tokens":19374,"cached_input_tokens":11008,"cache_write_input_tokens":0,"output_tokens":5,"reasoning_output_tokens":0}}'
   ].join("\n");
 
-  it("completes a turn whose only error item is a non-fatal Codex diagnostic", async () => {
-    const h = harness([ok(realSkillBudgetWarningStream)]);
+  it("completes a turn containing non-fatal Codex diagnostic items", async () => {
+    const h = harness([ok(realNonFatalDiagnosticStream)]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-5.6-sol", cwd: "C:/repo", prompt: "Reply with exactly OK.", timeoutMs: 100, readOnly: true }))
       .resolves.toMatchObject({ state: "completed", output: "OK" });
   });
 
   it("verifies model access when Codex reports a non-fatal diagnostic item", async () => withTempDirectory(async cwd => {
-    const h = harness([ok("codex-cli 0.147.0"), { ...ok(), stderr: "Logged in using ChatGPT" }, ok(realSkillBudgetWarningStream)]);
+    const h = harness([ok("codex-cli 0.147.0"), { ...ok(), stderr: "Logged in using ChatGPT" }, ok(realNonFatalDiagnosticStream)]);
     const originalRun = h.run;
     const run: ProviderProcessRunner = async request => {
       const index = request.args.indexOf("--output-last-message");
@@ -393,8 +396,10 @@ describe("OpenAI adapter", () => {
   it.each([
     ["a rerouted error item", '{"type":"item.completed","item":{"type":"error","message":"request was rerouted"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
     ["a model-switch item type", '{"type":"item.completed","item":{"type":"model_switch"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
-    ["an unrecognized error item", '{"type":"item.completed","item":{"type":"error","message":"requested gpt-5.6-sol is unavailable; using another model"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
-    ["a failed turn alongside the diagnostic", `${realSkillBudgetWarningStream}\n{"type":"turn.failed"}`]
+    ["a model substitution message", '{"type":"item.completed","item":{"type":"error","message":"requested gpt-5.6-sol is unavailable; using another model"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
+    ["an unrelated completed error item", '{"type":"item.completed","item":{"type":"error","message":"tool execution failed"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
+    ["a completed error item without a message", '{"type":"item.completed","item":{"type":"error"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
+    ["a failed turn alongside the diagnostic", `${realNonFatalDiagnosticStream}\n{"type":"turn.failed"}`]
   ])("still fails closed on %s", async (_label, stdout) => {
     const h = harness([ok(stdout)]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-5.6-sol", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))

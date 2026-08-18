@@ -21,8 +21,10 @@ const grokHelp = [
   "      --permission-mode <MODE>          Permission mode",
   "      --sandbox <PROFILE>               Sandbox profile",
   "      --tools <TOOLS>                   Built-in tools to allow",
+  "      --disallowed-tools <TOOLS>        Tools to deny",
   "      --no-subagents                    Disable subagent spawning",
   "      --disable-web-search              Disable web search and web fetch tools",
+  "      --verbatim                        Disable custom instructions and skills",
   "",
   "Commands:",
   "  models  List available models and exit"
@@ -43,13 +45,6 @@ function grokStream(modelId = "grok-4.6", output = "answer", structuredOutput?: 
     { type: "assistant", message: { id: "message", type: "message", role: "assistant", model: modelId, content: [{ type: "text", text: output }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 0 } }, parent_tool_use_id: null, session_id: "session", uuid: "assistant" },
     { type: "result", subtype: "success", is_error: false, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: output, stop_reason: "end_turn", total_cost_usd: 0, usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 0 }, modelUsage: { [modelId]: { inputTokens: 10, outputTokens: 4 } }, ...(structuredOutput === undefined ? {} : { structured_output: structuredOutput }), session_id: "session", uuid: "result" }
   ].map(value => JSON.stringify(value)).join("\n");
-}
-
-function grokStructuredOnlyStream(modelId = "grok-4.6", structuredOutput: unknown = { role: "visionary" }): string {
-  const [init, , resultLine] = grokStream(modelId, "", structuredOutput).split("\n");
-  const result = JSON.parse(resultLine ?? "{}") as Record<string, unknown>;
-  result.result = null;
-  return [init, JSON.stringify(result)].join("\n");
 }
 
 describe("xAI adapter and default registry", () => {
@@ -200,7 +195,7 @@ describe("xAI adapter and default registry", () => {
       ["--version"],
       ["models"],
       ["--help"],
-      ["--no-auto-update", "-p", "Reply with exactly OK.", "-m", "grok-4.6", "--output-format", "streaming-messages-json", "--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--disable-web-search", "--sandbox", "read-only", "--tools", "read_file,grep,list_dir"]
+      ["--no-auto-update", "--verbatim", "-p", "Reply with exactly OK.", "-m", "grok-4.6", "--output-format", "streaming-messages-json", "--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--disallowed-tools", "search_tool,use_tool", "--disable-web-search", "--sandbox", "read-only", "--tools", "read_file,grep,list_dir"]
     ]);
   });
 
@@ -237,14 +232,15 @@ describe("xAI adapter and default registry", () => {
     const h = harness([ok(grokHelp), ok(grokStream())]);
     const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
     expect(h.requests[1]).toMatchObject({
-      args: ["--no-auto-update", "-p", "think", "-m", "grok-4.6", "--output-format", "streaming-messages-json", "--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--sandbox", "read-only", "--tools", "read_file,grep,list_dir,web_search,web_fetch"]
+      args: ["--no-auto-update", "--verbatim", "-p", "think", "-m", "grok-4.6", "--output-format", "streaming-messages-json", "--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--disallowed-tools", "search_tool,use_tool", "--sandbox", "read-only", "--tools", "read_file,grep,list_dir,web_search,web_fetch"]
     });
     expect(h.requests[1]).not.toHaveProperty("input");
     expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
   });
 
-  it("passes the workflow response schema to Grok while retaining streaming receipts", async () => {
-    const h = harness([ok(grokHelp), ok(grokStructuredOnlyStream())]);
+  it("keeps Grok on the streaming contract when a workflow schema is present", async () => {
+    const finalOutput = '{"role":"visionary","result":"meaningful"}';
+    const h = harness([ok(grokHelp), ok(grokStream("grok-4.6", finalOutput))]);
     const outputSchema = '{"type":"object","required":["role"]}';
     const invocation = {
       role: "visionary",
@@ -259,16 +255,16 @@ describe("xAI adapter and default registry", () => {
     const result = await createXAIAdapter(h.run).invoke(invocation);
 
     expect(h.requests[1]?.args).toEqual([
-      "--no-auto-update", "-p", "think", "-m", "grok-4.6",
-      "--json-schema", outputSchema,
+      "--no-auto-update", "--verbatim", "-p", "think", "-m", "grok-4.6",
       "--output-format", "streaming-messages-json",
       "--permission-mode", "dontAsk", "--no-subagents", "--no-memory",
+      "--disallowed-tools", "search_tool,use_tool",
       "--sandbox", "read-only", "--tools", "read_file,grep,list_dir,web_search,web_fetch"
     ]);
-    expect(result).toMatchObject({ state: "completed", output: '{"role":"visionary"}' });
+    expect(result).toMatchObject({ state: "completed", output: finalOutput });
   });
 
-  it("does not fall back to Grok prose when structured output is missing", async () => {
+  it("returns Grok terminal text for downstream workflow-schema validation", async () => {
     const h = harness([ok(grokHelp), ok(grokStream("grok-4.6", "Unvalidated prose"))]);
     const invocation = {
       role: "visionary",
@@ -281,7 +277,8 @@ describe("xAI adapter and default registry", () => {
     } as ProviderInvocation & { outputSchema: string };
 
     await expect(createXAIAdapter(h.run).invoke(invocation)).resolves.toMatchObject({
-      state: "malformed-response"
+      state: "completed",
+      output: "Unvalidated prose"
     });
   });
 
@@ -290,7 +287,7 @@ describe("xAI adapter and default registry", () => {
     const result = await createXAIAdapter(h.run).invoke({ role: "architect", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: false });
     expect(h.requests.map(request => request.args)).toEqual([
       ["--help"],
-      ["--no-auto-update", "-p", "think", "-m", "grok-4.6", "--output-format", "streaming-messages-json", "--always-approve", "--no-subagents", "--no-memory"]
+      ["--no-auto-update", "--verbatim", "-p", "think", "-m", "grok-4.6", "--output-format", "streaming-messages-json", "--always-approve", "--no-subagents", "--no-memory", "--disallowed-tools", "search_tool,use_tool"]
     ]);
     expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
   });

@@ -53,7 +53,7 @@ describe("Anthropic adapter", () => {
     const h = harness([ok("1.0.0"), ok('{"loggedIn":true}'), ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-opus-4-8","result":"OK"}')]);
     await expect(h.adapter.validateModel("claude-opus-4-8", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-opus-4-8", availability: "verified", recovery: [] });
-    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["auth", "status"], ["--print", "--model", "claude-opus-4-8", "--output-format", "json", "--strict-mcp-config", "--permission-mode", "plan"]]);
+    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["auth", "status"], ["--print", "--model", "claude-opus-4-8", "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--tools", "Read,Glob,Grep", "--permission-mode", "plan"]]);
     expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
   });
 
@@ -61,7 +61,7 @@ describe("Anthropic adapter", () => {
     const h = harness([ok("1.0.0"), ok('{"loggedIn":true}'), ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-sonnet-5","result":"OK"}')]);
     await expect(h.adapter.validateModel("claude-sonnet-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-sonnet-5", availability: "verified", recovery: [] });
-    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-sonnet-5", "--output-format", "json", "--strict-mcp-config", "--permission-mode", "plan"]);
+    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-sonnet-5", "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--tools", "Read,Glob,Grep", "--permission-mode", "plan"]);
     expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
   });
 
@@ -69,14 +69,17 @@ describe("Anthropic adapter", () => {
     const h = harness([ok("2.1.232"), ok('{"loggedIn":true,"authMethod":"claude.ai"}'), ok(claudeCodeResult("OK"))]);
     await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-fable-5", availability: "verified", recovery: [] });
-    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-fable-5", "--output-format", "json", "--strict-mcp-config", "--permission-mode", "plan"]);
+    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-fable-5", "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--tools", "Read,Glob,Grep", "--permission-mode", "plan"]);
   });
 
-  it("restricts MCP isolation to access probes and leaves workflow invocations unchanged", async () => {
+  it("isolates write-capable workflow invocations from host settings and MCP tools", async () => {
     const h = harness([ok(claudeCodeResult("done"))]);
     await h.adapter.invoke({ role: "architect", modelId: "claude-fable-5", cwd: "C:/repo", prompt: "implement", timeoutMs: 1234, readOnly: false });
-    expect(h.requests.at(-1)?.args).not.toContain("--strict-mcp-config");
-    expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-fable-5", "--output-format", "json"]);
+    expect(h.requests.at(-1)?.args).toEqual([
+      "--print", "--model", "claude-fable-5", "--output-format", "json",
+      "--setting-sources", "", "--strict-mcp-config",
+      "--tools", "Read,Glob,Grep,Edit,Write,Bash"
+    ]);
   });
 
   it("passes the workflow response schema to Claude's structured-output surface", async () => {
@@ -98,7 +101,9 @@ describe("Anthropic adapter", () => {
 
     expect(h.requests.at(-1)?.args).toEqual([
       "--print", "--model", "claude-fable-5", "--output-format", "json",
-      "--json-schema", outputSchema
+      "--json-schema", outputSchema,
+      "--setting-sources", "", "--strict-mcp-config",
+      "--tools", "Read,Glob,Grep,Edit,Write,Bash"
     ]);
     expect(result).toMatchObject({ state: "completed", output: '{"role":"architect"}' });
   });
@@ -197,12 +202,24 @@ describe("Anthropic adapter", () => {
     expect(JSON.stringify(status)).not.toMatch(/example\.com/);
   });
 
-  it("uses Claude plan mode without disabling repository-read tools for every read-only role", async () => {
+  it("uses Claude plan mode with isolated, role-appropriate read tools", async () => {
     const h = harness(Array.from({ length: 3 }, () => ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"normalized answer","email":"must-not-leak@example.com"}')));
     const controller = new AbortController();
     const roles = ["architect", "visionary", "auditor"] as const;
     const results = await Promise.all(roles.map(role => h.adapter.invoke({ role, modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 1234, readOnly: true, cancelSignal: controller.signal })));
-    expect(h.requests).toEqual(roles.map(() => ({ command: "claude", args: ["--print", "--model", "claude-explicit", "--output-format", "json", "--permission-mode", "plan"], cwd: "C:/repo", input: "audit", timeoutMs: 1234, cancelSignal: controller.signal })));
+    expect(h.requests).toEqual(roles.map(role => ({
+      command: "claude",
+      args: [
+        "--print", "--model", "claude-explicit", "--output-format", "json",
+        "--setting-sources", "", "--strict-mcp-config",
+        "--tools", role === "visionary" ? "Read,Glob,Grep,WebSearch,WebFetch" : "Read,Glob,Grep",
+        "--permission-mode", "plan"
+      ],
+      cwd: "C:/repo",
+      input: "audit",
+      timeoutMs: 1234,
+      cancelSignal: controller.signal
+    })));
     expect(results).toEqual(roles.map(role => ({ provider: "anthropic", role, modelId: "claude-explicit", observedModelId: "claude-explicit", state: "completed", output: "normalized answer", usage: { inputTokens: 2, outputTokens: 5, totalTokens: 7, reporting: "partial-estimate" }, recovery: [] })));
   });
 

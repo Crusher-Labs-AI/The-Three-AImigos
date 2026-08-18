@@ -53,19 +53,27 @@ function malformedCodexOutput(observedModelId?: string, usage?: ProviderTokenUsa
 const unsafeEventType = (value: unknown): boolean =>
   typeof value === "string" && /(error|fail|rerout|fallback|model[-_. ]?(?:switch|change))/i.test(value);
 
-// Codex CLI 0.147.0 emits this exact non-fatal item inside an otherwise valid turn. All other
-// error-like items fail closed; a new diagnostic must be observed and reviewed before allowlisting.
-const skillBudgetDiagnostic = "Skill descriptions were shortened to fit the skills context budget. Codex can still see every skill, but some descriptions are shorter. Disable unused skills or plugins to leave more room for the rest.";
 const substitutionText = /(rerout|fallback|substitut|model[-_. ]?(?:switch|change)|using (?:an? )?(?:another|different) model)/i;
 const substitutionSignal = (item: Record<string, unknown>): boolean =>
   (typeof item.type === "string" && substitutionText.test(item.type))
   || (typeof item.message === "string" && substitutionText.test(item.message));
 
+const nonFatalDiagnosticText = [
+  /^`\[features\]\.[a-z0-9_.-]+` is deprecated\b/i,
+  /^clamping [a-z][a-z0-9_-]* hook timeout to \d+(?:ms|s)\b/i,
+  /^Skill descriptions were shortened to fit the skills context budget\b/i
+];
+
+const knownNonFatalDiagnostic = (item: Record<string, unknown>): boolean => {
+  const message = item.message;
+  return typeof message === "string"
+    && nonFatalDiagnosticText.some(pattern => pattern.test(message));
+};
+
 const unsafeItem = (eventType: string, item: Record<string, unknown>): boolean => {
-  const knownDiagnostic = eventType === "item.completed"
-    && item.type === "error"
-    && item.message === skillBudgetDiagnostic;
-  if (knownDiagnostic) return false;
+  if (eventType === "item.completed" && item.type === "error") {
+    return !knownNonFatalDiagnostic(item) || substitutionSignal(item);
+  }
   return (typeof item.type === "string" && unsafeEventType(item.type)) || substitutionSignal(item);
 };
 
@@ -142,7 +150,7 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
       const base = { provider: "openai" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const sandbox = request.readOnly ? "read-only" : "workspace-write";
-      const probeArgs = options.isolatedProbe === true ? ["--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"] : [];
+      const isolationArgs = ["--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"];
       const schemaPath = request.outputSchema === undefined
         ? undefined
         : join(tmpdir(), `three-aimigos-codex-schema-${randomUUID()}.json`);
@@ -156,7 +164,7 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
         if (schemaPath !== undefined && request.outputSchema !== undefined) {
           await writeFile(schemaPath, request.outputSchema, { encoding: "utf8", flag: "wx" });
         }
-        const result = await invokeProcess({ command: "codex", args: ["exec", ...probeArgs, ...schemaArgs, ...receiptArgs, "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
+        const result = await invokeProcess({ command: "codex", args: ["exec", ...isolationArgs, ...schemaArgs, ...receiptArgs, "--model", request.modelId, "--sandbox", sandbox, "--json", "-"], cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
         const state = processState(result);
         const receipt = await readProbeReceipt(receiptPath);
         const parsed = codexOutput(result.stdout, request.outputSchema !== undefined);

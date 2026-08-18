@@ -4,7 +4,29 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.14` release preparation.
+No changes recorded after the `1.1.0-beta.15` release preparation.
+
+## [1.1.0-beta.15] - 2026-08-17
+
+### Corrected
+
+- Accepted successful Codex turns containing recognized non-fatal diagnostic families while continuing to reject unknown or malformed error items, top-level failures, failed turns, malformed output, receipt mismatches, and model substitution or rerouting signals.
+- Removed Grok's native `--json-schema` mode after live tool-using probes showed it could return schema-valid placeholder values; Grok terminal JSON is now validated by the existing strict workflow schema instead.
+- Isolated Claude workflow calls from setting sources and MCP servers with explicit role-appropriate tool allowlists.
+- Isolated Codex workflow calls from user configuration and repository rules.
+- Ran Grok workflow calls in verbatim, no-memory mode with MCP meta-tools denied while retaining role-specific built-in tools and sandbox boundaries.
+
+### Verification
+
+- TypeScript typecheck, ESLint, production build, and all 669 automated tests passed across 33 test files.
+- A disposable live Full Council run completed 5 of 5 dispatched calls across Claude Fable 5, GPT-5.6 Sol, and Grok 4.6 with no provider failures and an `APPROVED` final verdict.
+
+### Release status
+
+- `v1.1.0-beta.15` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.15.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.15.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.14] - 2026-08-17
 
@@ -261,6 +283,7 @@ No changes recorded after the `1.1.0-beta.14` release preparation.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
 [Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.15]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.15
 [1.1.0-beta.14]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.14
 [1.1.0-beta.13]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.13
 [1.1.0-beta.12]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.12

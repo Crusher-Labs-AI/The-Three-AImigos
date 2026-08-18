@@ -393,12 +393,11 @@ function allowedOperations(role: RoleId, phase: RoleRequest["phase"], request: W
 }
 
 function councilDisagreements(objective: string, responses: readonly RoleResponse[]): Disagreement[] {
-  const positions = responses.map(response => ({
-    role: response.role,
-    result: response.result,
-    evidence: response.evidence,
-    ...(response.role === "auditor" ? { verdict: response.verdict } : {})
-  }));
+  const positions: Disagreement["positions"] = responses.map(response => response.role === "auditor"
+    ? { role: "auditor", result: response.result, evidence: response.evidence, verdict: response.verdict }
+    : response.role === "architect"
+      ? { role: "architect", result: response.result, evidence: response.evidence }
+      : { role: "visionary", result: response.result, evidence: response.evidence });
   const distinct = new Set(positions.map(position => position.result.trim().toLocaleLowerCase()));
   return distinct.size > 1 ? [{ topic: objective, positions }] : [];
 }

@@ -4,7 +4,7 @@
 
 The Three AImigos coordinates several provider-owned AI command-line tools through three deliberately different roles: the Architect, the Auditor, and the Visionary. One shared Agent Skill teaches Codex, Claude Code, or Gemini CLI when to use the workflow; the `three-aimigos` CLI owns project configuration, model selection, context boundaries, provider invocation, handoffs, and recovery reporting.
 
-> **Release status:** `v1.1.0-beta.15` is available as a private GitHub prerelease for authorized collaborators. This repository is still private, so the release is not available to the general public. The npm package is not published.
+> **Release status:** `v1.1.0-beta.16` is available as a private GitHub prerelease for authorized collaborators. This repository is still private, so the release is not available to the general public. The npm package is not published.
 
 **[Install the beta from start to finish on Windows](docs/quick-install.md)**
 
@@ -21,14 +21,14 @@ The profiles scale that separation from one selected role to all three. Provider
 Authorized collaborators install the private GitHub prerelease with an authenticated GitHub CLI session:
 
 ```powershell
-gh release download v1.1.0-beta.15 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.15.tgz" --pattern "SHA256SUMS.txt"
-npm install -g .\the-three-aimigos-1.1.0-beta.15.tgz
+gh release download v1.1.0-beta.16 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.16.tgz" --pattern "SHA256SUMS.txt"
+npm install -g .\the-three-aimigos-1.1.0-beta.16.tgz
 ```
 
 Verify the tarball against `SHA256SUMS.txt` before installation. The complete [Quick Install](docs/quick-install.md) provides the exact checksum and PATH steps. The direct public GitHub command works only after the repository is public:
 
 ```powershell
-npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.15/the-three-aimigos-1.1.0-beta.15.tgz
+npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.16/the-three-aimigos-1.1.0-beta.16.tgz
 ```
 
 `npm install -g the-three-aimigos@next` is not yet published. Host-native plugin and extension routes are separate distribution mechanisms and do not replace the CLI executable. See [Installation](docs/installation.md) for provider prerequisites, contributor source steps, marketplace commands, exact integration destinations, and host activation checks.
@@ -38,8 +38,8 @@ npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/
 ### Requirements
 
 - Node.js 22 or later, npm, and Git.
-- Accounts with access to **Claude Code**, **Codex (ChatGPT)**, and **Gemini CLI**. These are the three core providers required by the current runtime; install and authenticate all three before initialization.
-- **Grok Build** is optional. Its CLI can be installed for future xAI use, but it does not replace one of the three core providers in the current release.
+- Access to at least three of these provider CLIs: **Claude Code**, **Codex (ChatGPT)**, **Gemini CLI**, and **Grok Build**.
+- After initialization, every provider assigned to a role is required; unselected providers are optional. Grok can replace Gemini or another unselected provider in a configured lineup.
 - Provider CLI access and model probes can consume a subscription, credits, or API charges.
 
 Install and authenticate the provider CLIs, then follow the private-release download and checksum steps in the [Quick Install](docs/quick-install.md). After the verified tarball is installed:
@@ -60,7 +60,7 @@ three-aimigos status
 three-aimigos start "Review the current change and implement the accepted fixes" --whole-repository --material --acceptance "Tests pass"
 ```
 
-Run `three-aimigos prerequisites` before `init` to check Node.js, Git, all three core provider CLIs, and optional Grok Build. From an unlinked repository checkout, use `npm run prerequisites` instead. The diagnostic only runs local version and sign-in checks; it does not invoke models or make billable probes. Before `init`, `doctor` can correctly report that configuration is unavailable; follow its recovery instruction, initialize the project, and run it again. During `init`, select the **Standard** profile for the example above. See [how to invoke a workflow](docs/usage.md#invoke-the-three-aimigos) for Focused, Standard, and Full Council commands.
+Run `three-aimigos prerequisites` before `init` to check Node.js, Git, and all four supported provider CLIs. Before initialization, any three usable provider CLIs satisfy the provider requirement. In an initialized project, the command derives required providers from `.three-aimigos/config.json`, so unselected providers do not block the project. From an unlinked repository checkout, use `npm run prerequisites` instead. The diagnostic only runs local version and sign-in checks; it does not invoke models or make billable probes. Before `init`, `doctor` can correctly report that configuration is unavailable; follow its recovery instruction, initialize the project, and run it again. During `init`, select the **Standard** profile for the example above. See [how to invoke a workflow](docs/usage.md#invoke-the-three-aimigos) for Focused, Standard, and Full Council commands.
 
 ## Local dashboard
 
@@ -95,7 +95,7 @@ The Three AImigos project is independent and is not affiliated with Anthropic, O
 - [Model catalog](docs/model-catalog.md)
 - [Security and privacy](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
-- [Release notes for 1.1.0-beta.15](docs/release-notes-v1.1.0-beta.15.md)
+- [Release notes for 1.1.0-beta.16](docs/release-notes-v1.1.0-beta.16.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)

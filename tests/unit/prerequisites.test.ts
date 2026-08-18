@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { runPrerequisites } from "../../src/application/prerequisites.js";
+import { runPrerequisites, sanitizePrerequisitesReport } from "../../src/application/prerequisites.js";
 
 const providerStatus = (provider: "anthropic" | "openai" | "google-gemini" | "xai", installed: boolean, auth: "authenticated" | "unauthenticated" | "unknown") => ({
   provider,
@@ -8,6 +8,20 @@ const providerStatus = (provider: "anthropic" | "openai" | "google-gemini" | "xa
   auth,
   recovery: installed ? auth === "authenticated" ? [] : ["authenticate"] : ["install-provider"]
 });
+
+const xaiLineup = {
+  schemaVersion: 1,
+  profile: "full-council",
+  roles: {
+    architect: { provider: "anthropic", model: "claude-fable-5", availability: "verified" },
+    auditor: { provider: "openai", model: "gpt-5.6-sol", availability: "verified" },
+    visionary: { provider: "xai", model: "grok-4.6", availability: "verified" }
+  },
+  requireCrossProviderAuditor: true,
+  maxAuditRounds: 2,
+  retention: "summary",
+  allowFullCouncil: true
+} as const;
 
 describe("prerequisites", () => {
   it("accepts installed Gemini CLI without making a billable authentication probe", async () => {
@@ -21,9 +35,113 @@ describe("prerequisites", () => {
           : providerStatus(provider, true, "authenticated"))
     });
 
-    expect(report).toMatchObject({ command: "prerequisites", overall: "ready", exitCode: 0 });
-    expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({ status: "verification-required", required: true });
+    expect(report).toMatchObject({ schemaVersion: 2, command: "prerequisites", overall: "ready", exitCode: 0, providerRequirement: { mode: "bootstrap", minimum: 3, total: 4 } });
+    expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({ status: "verification-required", required: false });
     expect(report.checks.find(check => check.id === "xai")).toMatchObject({ status: "install-required", required: false });
+  });
+
+  it("accepts any three usable provider CLIs before project initialization", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve(provider === "google-gemini"
+        ? providerStatus(provider, false, "unknown")
+        : providerStatus(provider, true, "authenticated"))
+    });
+
+    expect(report).toMatchObject({ schemaVersion: 2, command: "prerequisites", overall: "ready", exitCode: 0, providerRequirement: { mode: "bootstrap", minimum: 3, total: 4 } });
+    expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({ status: "install-required", required: false });
+    expect(report.checks.find(check => check.id === "xai")).toMatchObject({ status: "ready", required: false });
+  });
+
+  it("reports interchangeable recovery choices when only two provider CLIs are usable", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve(provider === "google-gemini" || provider === "xai"
+        ? providerStatus(provider, false, "unknown")
+        : providerStatus(provider, true, "authenticated"))
+    });
+
+    expect(report).toMatchObject({ overall: "action-required", exitCode: 1, providerRequirement: { mode: "bootstrap", minimum: 3, total: 4 } });
+    expect(report.checks.filter(check => check.id !== "node" && check.id !== "git").every(check => !check.required)).toBe(true);
+    expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({ status: "install-required" });
+    expect(report.checks.find(check => check.id === "xai")).toMatchObject({ status: "install-required" });
+  });
+
+  it("derives required providers from an initialized project's configured lineup", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      loadConfig: () => Promise.resolve(xaiLineup),
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => provider === "google-gemini"
+        ? Promise.reject(new Error("optional probe unavailable"))
+        : Promise.resolve(providerStatus(provider, true, "authenticated"))
+    });
+
+    expect(report).toMatchObject({ schemaVersion: 2, command: "prerequisites", overall: "ready", exitCode: 0, providerRequirement: { mode: "configured", providers: ["anthropic", "openai", "xai"] } });
+    expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({ status: "unknown", required: false, action: null });
+    expect(report.checks.find(check => check.id === "xai")).toMatchObject({ status: "ready", required: true });
+  });
+
+  it("blocks when a provider required by the configured lineup is missing", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      loadConfig: () => Promise.resolve(xaiLineup),
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve(providerStatus(provider, provider !== "xai", "authenticated"))
+    });
+
+    expect(report).toMatchObject({ command: "prerequisites", overall: "action-required", exitCode: 1 });
+    expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({ required: false });
+    expect(report.checks.find(check => check.id === "xai")).toMatchObject({ status: "install-required", required: true });
+  });
+
+  it("preserves configured requirements when a required provider diagnostic is unsafe", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      loadConfig: () => Promise.resolve(xaiLineup),
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => provider === "xai"
+        ? Promise.reject(new Error("diagnostic failed"))
+        : Promise.resolve(providerStatus(provider, true, "authenticated"))
+    });
+    const sanitized = sanitizePrerequisitesReport(report);
+
+    expect(sanitized).toMatchObject({ schemaVersion: 2, overall: "unsafe", exitCode: 2, providerRequirement: { mode: "configured", providers: ["anthropic", "openai", "xai"] } });
+    expect(sanitized.checks.find(check => check.id === "google-gemini")).toMatchObject({ required: false });
+    expect(sanitized.checks.find(check => check.id === "xai")).toMatchObject({ status: "unknown", required: true });
+  });
+
+  it("rejects forged bootstrap requirement flags", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve(providerStatus(provider, true, "authenticated"))
+    });
+    const forged = {
+      ...report,
+      checks: report.checks.map(check => check.id === "anthropic" ? { ...check, required: true } : check)
+    };
+
+    const sanitized = sanitizePrerequisitesReport(forged);
+    expect(sanitized).toMatchObject({ schemaVersion: 2, overall: "unsafe", exitCode: 2, providerRequirement: { mode: "bootstrap", minimum: 3, total: 4 } });
+    expect(sanitized.checks.filter(check => check.id !== "node" && check.id !== "git").every(check => !check.required)).toBe(true);
+  });
+
+  it("rejects a forged switch from bootstrap quorum to configured mode", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve(providerStatus(provider, true, "authenticated"))
+    });
+    const forged = {
+      ...report,
+      providerRequirement: { mode: "configured", providers: ["anthropic"] },
+      checks: report.checks.map(check => check.id === "anthropic" ? { ...check, required: true } : check)
+    };
+
+    expect(sanitizePrerequisitesReport(forged)).toMatchObject({ schemaVersion: 2, overall: "unsafe", exitCode: 2, providerRequirement: { mode: "bootstrap" } });
   });
 
   it("blocks initialization until required CLI installation and authentication are complete", async () => {
@@ -61,7 +179,7 @@ describe("prerequisites", () => {
     const report = await runPrerequisites({
       nodeVersion: "22.1.0",
       gitInstalled: () => Promise.resolve("installed"),
-      detectProvider: provider => Promise.resolve(provider === "anthropic"
+      detectProvider: provider => Promise.resolve(provider === "anthropic" || provider === "xai"
         ? { provider, installed: "yes", auth: "authenticated", recovery: [] }
         : providerStatus(provider, true, provider === "google-gemini" ? "unknown" : "authenticated"))
     });
@@ -70,11 +188,11 @@ describe("prerequisites", () => {
     expect(report.checks.find(check => check.id === "anthropic")).toMatchObject({ status: "unknown", action: null });
   });
 
-  it("fails closed when Gemini detection throws", async () => {
+  it("fails closed when too many provider diagnostics fail to establish the bootstrap quorum", async () => {
     const report = await runPrerequisites({
       nodeVersion: "22.1.0",
       gitInstalled: () => Promise.resolve("installed"),
-      detectProvider: provider => provider === "google-gemini"
+      detectProvider: provider => provider === "google-gemini" || provider === "xai"
         ? Promise.reject(new Error("unavailable"))
         : Promise.resolve(providerStatus(provider, true, "authenticated"))
     });
@@ -87,14 +205,14 @@ describe("prerequisites", () => {
     const contradictory = await runPrerequisites({
       nodeVersion: "22.1.0",
       gitInstalled: () => Promise.resolve("installed"),
-      detectProvider: provider => Promise.resolve(provider === "openai"
+      detectProvider: provider => Promise.resolve(provider === "openai" || provider === "xai"
         ? { provider, installed: true, auth: "authenticated", health: "unavailable", recovery: ["retry"] }
         : providerStatus(provider, true, provider === "google-gemini" ? "unknown" : "authenticated"))
     });
     const transientGemini = await runPrerequisites({
       nodeVersion: "22.1.0",
       gitInstalled: () => Promise.resolve("installed"),
-      detectProvider: provider => Promise.resolve(provider === "google-gemini"
+      detectProvider: provider => Promise.resolve(provider === "google-gemini" || provider === "xai"
         ? { provider, installed: false, auth: "unknown", health: "unavailable", recovery: ["retry"] }
         : providerStatus(provider, true, "authenticated"))
     });

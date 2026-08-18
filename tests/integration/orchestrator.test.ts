@@ -23,6 +23,7 @@ import type {
   WorkflowRequest,
   WorkflowResult
 } from "../../src/orchestration/contracts.js";
+import { WorkflowResultSchema } from "../../src/orchestration/contracts.js";
 import { createDashboardEventEmitter, runWorkflow } from "../../src/orchestration/orchestrator.js";
 import { createProviderRegistry, type ProviderRegistry } from "../../src/providers/registry.js";
 import type {
@@ -1402,7 +1403,7 @@ describe("start command", () => {
           result: attack("refresh_token=position-secret"),
           evidence: [attack("Server=db.example.test;Password=position-password;Database=three")]
         },
-        { role: "auditor", result: "Revise the change", evidence: ["Review evidence"], verdict: "BLOCKED" }
+        { role: "auditor", result: "Revise the change", evidence: ["Review evidence"], verdict: "CHANGES_REQUIRED" }
       ]
     }];
     result.recovery = ["retry", "reconfigure-role"];
@@ -1434,7 +1435,7 @@ describe("start command", () => {
     expect(rendered).toContain("Confidence: medium\n");
     expect(rendered).toContain("Disagreements:\nTopic: Cookie: [REDACTED]\n");
     expect(rendered).toContain("- Architect: refresh_token=[REDACTED] visible | Evidence: Server=db.example.test;Password=[REDACTED];Database=three visible\n");
-    expect(rendered).toContain("- Auditor: Revise the change | Evidence: Review evidence | Verdict: BLOCKED\n");
+    expect(rendered).toContain("- Auditor: Revise the change | Evidence: Review evidence | Verdict: CHANGES_REQUIRED\n");
     expect(rendered).toContain("Recovery: retry, reconfigure-role\n");
     for (const secret of [
       "model-secret",
@@ -1452,6 +1453,47 @@ describe("start command", () => {
     expect(rendered).not.toContain("\u001B");
     expect(rendered).not.toContain("\u202E");
     expect(rendered).not.toContain("https://example.invalid");
+  });
+
+  it("labels differing approved council responses as perspectives rather than disagreements", () => {
+    const result = resultForCli();
+    result.disagreements = [{
+      topic: "Release readiness",
+      positions: [
+        { role: "architect", result: "Ready to release", evidence: ["Build passed"] },
+        { role: "auditor", result: "Approved for release", evidence: ["Tests passed"], verdict: "APPROVED" },
+        { role: "visionary", result: "Release is ready", evidence: ["No open risks"] }
+      ]
+    }];
+
+    const rendered = presentWorkflowResult(result);
+    expect(rendered).toContain("Council perspectives:\nTopic: Release readiness\n");
+    expect(rendered).not.toContain("Disagreements:\n");
+  });
+
+  it("rejects missing, role-invalid, and uncorroborated council verdicts", () => {
+    const result = resultForCli();
+    result.responses.push({
+      role: "auditor",
+      verdict: "APPROVED",
+      result: "Approved for release",
+      evidence: ["Tests passed"],
+      assumptions: [],
+      risks: [],
+      confidence: "high",
+      nextAction: "Release",
+      files: [],
+      verification: ["npm test"]
+    });
+    const topic = "Release readiness";
+    const architect = { role: "architect", result: "Ready", evidence: ["Build passed"] } as const;
+    const auditor = { role: "auditor", result: "Approved", evidence: ["Tests passed"], verdict: "APPROVED" } as const;
+    const visionary = { role: "visionary", result: "Ready", evidence: ["No open risks"] } as const;
+
+    expect(WorkflowResultSchema.safeParse({ ...result, disagreements: [{ topic, positions: [architect, auditor, visionary] }] }).success).toBe(true);
+    expect(WorkflowResultSchema.safeParse({ ...result, disagreements: [{ topic, positions: [{ ...architect, verdict: "BLOCKED" }, auditor] }] }).success).toBe(false);
+    expect(WorkflowResultSchema.safeParse({ ...result, disagreements: [{ topic, positions: [architect, visionary] }] }).success).toBe(false);
+    expect(WorkflowResultSchema.safeParse({ ...result, disagreements: [{ topic, positions: [architect, { ...auditor, verdict: "BLOCKED" }] }] }).success).toBe(false);
   });
 
   it("collapses untrusted line breaks instead of allowing forged presenter lines", () => {

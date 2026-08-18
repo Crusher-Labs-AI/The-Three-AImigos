@@ -11,7 +11,7 @@ const publicDocPaths = [
   "docs/model-catalog.md",
   "docs/security.md",
   "docs/troubleshooting.md",
-  "docs/release-notes-v1.1.0-beta.15.md",
+  "docs/release-notes-v1.1.0-beta.16.md",
   "CONTRIBUTING.md",
   "SECURITY.md",
   "CHANGELOG.md",
@@ -72,10 +72,10 @@ describe("public documentation", () => {
     const { all } = await readPublicDocs();
     for (const value of [
       "npm install -g the-three-aimigos@next",
-      "gh release download v1.1.0-beta.15",
-      "the-three-aimigos-1.1.0-beta.15.tgz",
+      "gh release download v1.1.0-beta.16",
+      "the-three-aimigos-1.1.0-beta.16.tgz",
       "SHA256SUMS.txt",
-      "https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.15/the-three-aimigos-1.1.0-beta.15.tgz",
+      "https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.16/the-three-aimigos-1.1.0-beta.16.tgz",
       "three-aimigos install --host codex",
       "three-aimigos install --host claude",
       "three-aimigos install --host gemini",
@@ -135,17 +135,17 @@ describe("public documentation", () => {
   });
 
   it("keeps release links stable and restarts the terminal before GitHub authentication", async () => {
-    const releaseNotes = await readFile("docs/release-notes-v1.1.0-beta.15.md", "utf8");
+    const releaseNotes = await readFile("docs/release-notes-v1.1.0-beta.16.md", "utf8");
     const releaseLinks = [...releaseNotes.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)]
       .map(match => match[1]);
 
     expect(releaseLinks).toEqual([
-      "https://github.com/iambigd60/The-Three-AImigos/blob/v1.1.0-beta.15/docs/quick-install.md"
+      "https://github.com/iambigd60/The-Three-AImigos/blob/v1.1.0-beta.16/docs/quick-install.md"
     ]);
-    expect(releaseNotes).toContain("non-fatal `item.completed` diagnostic families");
-    expect(releaseNotes).toContain("native `--json-schema`");
-    expect(releaseNotes).toContain("strict workflow schema");
-    expect(releaseNotes).toContain("all 5 dispatched calls");
+    expect(releaseNotes).toContain("schema version 2");
+    expect(releaseNotes).toContain("any three usable CLIs");
+    expect(releaseNotes).toContain("Council perspectives");
+    expect(releaseNotes).toContain("All 679 automated tests");
 
     for (const path of ["docs/quick-install.md", "docs/installation.md"] as const) {
       const content = await readFile(path, "utf8");

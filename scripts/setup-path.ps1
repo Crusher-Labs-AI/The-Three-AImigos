@@ -1,5 +1,5 @@
 $candidateDirectories = [System.Collections.Generic.List[string]]::new()
-$commandNames = @("node", "npm", "git", "claude", "codex", "gemini", "three-aimigos")
+$commandNames = @("node", "npm", "git", "claude", "codex", "gemini", "grok", "three-aimigos")
 
 function Add-ExistingDirectory {
   param([string]$Directory)
@@ -90,6 +90,7 @@ if (Get-Command -Name "npm" -CommandType Application, ExternalScript -ErrorActio
 }
 
 Add-ExistingDirectory (Join-Path $env:USERPROFILE ".local\bin")
+Add-ExistingDirectory (Join-Path $env:USERPROFILE ".grok\bin")
 
 $processKnownDirectories = New-PathDirectorySet @($env:Path)
 $env:Path = Merge-PathValue $env:Path $processKnownDirectories

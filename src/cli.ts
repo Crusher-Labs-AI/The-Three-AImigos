@@ -223,6 +223,7 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
   const doctor = (): Promise<HealthReport> => runDoctor(health);
   const prerequisites = (): Promise<PrerequisitesReport> => runPrerequisites({
     nodeVersion: process.versions.node,
+    loadConfig: () => loadProjectConfig(root),
     gitInstalled: async () => {
       const result = await context.runProcess({ command: "git", args: ["--version"], cwd: root, timeoutMs: 5_000 });
       if (result.timedOut || result.canceled) return "unknown";

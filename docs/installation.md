@@ -2,7 +2,7 @@
 
 ## Current release status
 
-`v1.1.0-beta.15` is available as a private GitHub prerelease for authorized users. The source repository is currently a private repository, so anonymous downloads and general-public installation are unavailable. The npm package is not published. Do not treat a release manifest, host marketplace manifest, or direct URL as proof that a private asset is public.
+`v1.1.0-beta.16` is available as a private GitHub prerelease for authorized users. The source repository is currently a private repository, so anonymous downloads and general-public installation are unavailable. The npm package is not published. Do not treat a release manifest, host marketplace manifest, or direct URL as proof that a private asset is public.
 
 For a start-to-finish Windows path, use the [Quick Install](quick-install.md).
 
@@ -23,7 +23,7 @@ winget install OpenJS.NodeJS.LTS
 winget install Git.Git
 ```
 
-The orchestrator calls provider-owned command-line tools and relies on their local sign-in state. The current runtime requires all three core provider CLIs: Claude Code, Codex (ChatGPT), and Gemini CLI. Grok Build is optional and cannot replace a core provider yet. This means the minimum is three required CLIs, specifically the three core CLIs, rather than any interchangeable three of four.
+The orchestrator calls provider-owned command-line tools and relies on their local sign-in state. Before project initialization, install and authenticate at least three of these provider CLIs: Claude Code, Codex (ChatGPT), Gemini CLI, and Grok Build. Any usable three satisfy the initial provider preflight. After initialization, the required set comes from the project's role assignments, so Grok can replace Gemini or another unselected provider.
 
 Each provider must be installed, available on `PATH`, and authenticated in the same operating-system environment where you run `three-aimigos`. The commands below may open a browser or interactive sign-in flow. Do not put API keys in `.three-aimigos/config.json`.
 
@@ -49,7 +49,7 @@ The public CLI signature is:
 three-aimigos prerequisites [--json]
 ```
 
-It checks Node.js 22+, Git, Claude Code, Codex, Gemini CLI, and optional Grok Build. The three core provider CLIs must be present before initialization; optional Grok does not affect the result. The command only runs local version and sign-in-status checks, so it does not invoke a model or make a billable probe. Gemini CLI does not expose a separate safe authentication-status command, so the check asks you to run `gemini` once; `three-aimigos init` then requests confirmation before any potentially billable model-access probe.
+It checks Node.js 22+, Git, Claude Code, Codex, Gemini CLI, and Grok Build. Before initialization, any three usable provider CLIs satisfy the provider requirement. From an initialized project, it reads `.three-aimigos/config.json` and marks only the providers assigned to roles as required. The command only runs local version and sign-in-status checks, so it does not invoke a model or make a billable probe. Gemini CLI does not expose a separate safe authentication-status command, so the check asks you to run `gemini` once; `three-aimigos init` then requests confirmation before any potentially billable model-access probe.
 
 ## Install the provider CLIs
 
@@ -124,7 +124,7 @@ Source: [Gemini CLI installation documentation](https://geminicli.com/docs/get-s
 
 Gemini CLI is the supported Google execution route. Google Antigravity detection is diagnostic only: the current runtime may report whether it is present, but Antigravity cannot be selected for a role or invoked by Three AImigos. It is never substituted for Gemini CLI.
 
-### Step 4: Optionally install Grok Build
+### Step 4: Install Grok Build
 
 On native Windows PowerShell, download the official installer to a local file, inspect it, run it, and then refresh the current terminal's `PATH`:
 
@@ -157,7 +157,7 @@ grok login
 grok models
 ```
 
-xAI/Grok support is optional in this release. A selected Grok role is verified with a potentially billable, read-only model probe after explicit approval; a successful login or model listing alone is not treated as model access. A missing optional Grok integration does not grant free provider use and must not be replaced silently. It also does not currently replace Claude Code, Codex, or Gemini CLI. Source: [xAI Grok Build](https://github.com/xai-org/grok-build).
+xAI/Grok is a supported role provider in this release. A selected Grok role is verified with a potentially billable, read-only model probe after explicit approval; a successful login or model listing alone is not treated as model access. When Grok is assigned to a role it is required, and an unselected provider such as Gemini is optional. Missing provider access is never replaced silently. Source: [xAI Grok Build](https://github.com/xai-org/grok-build).
 
 ## Install the Three AImigos CLI
 
@@ -175,24 +175,24 @@ Close VS Code and every PowerShell window, then reopen VS Code and start a new P
 gh --version
 gh auth login
 gh auth status
-gh release download v1.1.0-beta.15 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.15.tgz" --pattern "SHA256SUMS.txt"
+gh release download v1.1.0-beta.16 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.16.tgz" --pattern "SHA256SUMS.txt"
 ```
 
 Verify the tarball with `Get-FileHash -Algorithm SHA256` against its entry in `SHA256SUMS.txt`, then install the local file:
 
 ```powershell
-npm install -g .\the-three-aimigos-1.1.0-beta.15.tgz
+npm install -g .\the-three-aimigos-1.1.0-beta.16.tgz
 three-aimigos --version
 ```
 
-The expected version is `1.1.0-beta.15`. The complete copy-and-run checksum block is in [Quick Install](quick-install.md#6-verify-the-sha-256-checksum).
+The expected version is `1.1.0-beta.16`. The complete copy-and-run checksum block is in [Quick Install](quick-install.md#6-verify-the-sha-256-checksum).
 
 ### Future public routes
 
 The direct public GitHub command works only after the repository is public:
 
 ```powershell
-npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.15/the-three-aimigos-1.1.0-beta.15.tgz
+npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.16/the-three-aimigos-1.1.0-beta.16.tgz
 ```
 
 After the npm prerelease is published, install or update the `next` channel with:
@@ -386,7 +386,7 @@ Use `three-aimigos doctor --json` for automation. Exit code `0` is healthy, `1` 
 For the private GitHub beta, download the replacement tarball and `SHA256SUMS.txt` with `gh release download ... --clobber`, verify the new hash, then run:
 
 ```powershell
-npm install -g .\the-three-aimigos-1.1.0-beta.15.tgz
+npm install -g .\the-three-aimigos-1.1.0-beta.16.tgz
 three-aimigos install --host all
 three-aimigos --version
 three-aimigos doctor

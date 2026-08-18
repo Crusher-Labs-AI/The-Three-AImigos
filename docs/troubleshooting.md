@@ -17,7 +17,7 @@ Both commands sanitize their output. Do not attach run records or provider outpu
 
 ## `three-aimigos` is not found
 
-The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.15.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.15`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
+The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.16.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.16`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
 
 If installation succeeded but command discovery fails, use the helper packaged with the installed release:
 
@@ -46,7 +46,7 @@ If configuration is invalid or unsafe, do not hand-edit around schema errors. Us
 
 Follow the recovery line from `doctor`, use the provider's official installation instructions, complete sign-in in that provider CLI, and rerun `three-aimigos doctor`. Three AImigos cannot supply missing account access and does not store provider credentials.
 
-See [Installation](installation.md) for Codex, Claude Code, and Gemini CLI prerequisites. xAI/Grok is optional; configure another intentional role assignment rather than assuming optional access.
+See [Installation](installation.md) for Claude Code, Codex, Gemini CLI, and Grok Build prerequisites. A provider is required when it is assigned to a role; configure another intentional role assignment rather than assuming unavailable access can be replaced silently.
 
 For `Model access could not be verified for Grok ... (xai)`, run these checks in the same terminal and project environment:
 
@@ -58,7 +58,11 @@ grok login
 grok models
 ```
 
-If `Get-Command grok` fails after installation, add `%USERPROFILE%\.grok\bin` to the current `PATH` as shown in [Installation](installation.md#step-4-optionally-install-grok-build), or reopen VS Code. If `grok models` does not show an authenticated state and the exact selected model, choose another model or complete the xAI setup before rerunning `three-aimigos configure`. A failed configure attempt leaves the existing project configuration unchanged.
+If `Get-Command grok` fails after installation, add `%USERPROFILE%\.grok\bin` to the current `PATH` as shown in [Installation](installation.md#step-4-install-grok-build), or reopen VS Code. If `grok models` does not show an authenticated state and the exact selected model, choose another model or complete the xAI setup before rerunning `three-aimigos configure`. A failed configure attempt leaves the existing project configuration unchanged.
+
+## Claude loads an older Three AImigos router
+
+The packaged skill belongs at `~/.claude/skills/the-three-aimigos/SKILL.md`. An earlier hand-installed `~/.claude/skills/three-aimigos/` folder can compete for the same requests and may contain obsolete direct-provider commands or model IDs. Inspect that unowned folder before changing it. To disable it reversibly, rename it to `three-aimigos.legacy.disabled`, restart Claude Code, and confirm the canonical `the-three-aimigos` skill is active. The installer intentionally does not delete or overwrite unowned skills.
 
 ## A model is `known`, not `verified`
 

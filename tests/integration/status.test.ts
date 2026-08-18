@@ -66,7 +66,7 @@ describe("status and CLI", () => {
     expect(await runCli(["models", "refresh", "--allow-probe"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(refresh.mock.calls).toEqual([[{ allowProbe: false }], [{ allowProbe: true }]]);
     expect(await runCli(["--version"], { services, writeOut: value => output.push(value) })).toBe(0);
-    expect(output.join("")).toContain("1.1.0-beta.15");
+    expect(output.join("")).toContain("1.1.0-beta.16");
   });
 
   it("routes dashboard options without starting providers", async () => {
@@ -137,6 +137,48 @@ describe("status and CLI", () => {
     expect(JSON.parse(output.join(""))).toMatchObject({ command: "prerequisites", overall: "ready" });
   });
 
+  it("preserves configured provider requirements through CLI sanitation", async () => {
+    const output: string[] = [];
+    const prerequisiteReport = await runPrerequisites({
+      nodeVersion: "22.0.0",
+      loadConfig: () => Promise.resolve({
+        schemaVersion: 1,
+        profile: "full-council",
+        roles: {
+          architect: { provider: "anthropic", model: "claude-fable-5", availability: "verified" },
+          auditor: { provider: "openai", model: "gpt-5.6-sol", availability: "verified" },
+          visionary: { provider: "xai", model: "grok-4.6", availability: "verified" }
+        },
+        requireCrossProviderAuditor: true,
+        maxAuditRounds: 2,
+        retention: "summary",
+        allowFullCouncil: true
+      }),
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => provider === "google-gemini"
+        ? Promise.reject(new Error("optional provider unavailable"))
+        : Promise.resolve({ provider, installed: true, auth: "authenticated", recovery: [] })
+    });
+    const services = {
+      doctor: () => Promise.resolve(report),
+      status: () => Promise.resolve(report),
+      prerequisites: () => Promise.resolve(prerequisiteReport),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 })
+    };
+
+    expect(await runCli(["prerequisites", "--json"], { services, writeOut: value => output.push(value) })).toBe(0);
+    const presented = JSON.parse(output.join("")) as { checks: Array<{ id: string; required: boolean; status: string }> };
+    expect(presented.checks.find(check => check.id === "google-gemini")).toMatchObject({ required: false, status: "unknown" });
+    expect(presented.checks.find(check => check.id === "xai")).toMatchObject({ required: true, status: "ready" });
+
+    const textOutput: string[] = [];
+    expect(await runCli(["prerequisites"], { services, writeOut: value => textOutput.push(value) })).toBe(0);
+    expect(textOutput.join("")).toContain("Three AImigos prerequisites: Configured providers ready");
+    expect(textOutput.join("")).toContain("Next: Run three-aimigos doctor to confirm project health.");
+    expect(textOutput.join("")).not.toContain("Ready to initialize");
+    expect(textOutput.join("")).not.toContain("then three-aimigos init");
+  });
+
   it("fails closed without serializing malformed prerequisite reports", async () => {
     const output: string[] = [];
     const services = {
@@ -158,6 +200,19 @@ describe("status and CLI", () => {
     const output: string[] = [];
     const base = await runPrerequisites({
       nodeVersion: "22.0.0",
+      loadConfig: () => Promise.resolve({
+        schemaVersion: 1,
+        profile: "full-council",
+        roles: {
+          architect: { provider: "anthropic", model: "claude-fable-5", availability: "verified" },
+          auditor: { provider: "openai", model: "gpt-5.6-sol", availability: "verified" },
+          visionary: { provider: "xai", model: "grok-4.6", availability: "verified" }
+        },
+        requireCrossProviderAuditor: true,
+        maxAuditRounds: 2,
+        retention: "summary",
+        allowFullCouncil: true
+      }),
       gitInstalled: () => Promise.resolve("installed"),
       detectProvider: provider => Promise.resolve({ provider, installed: true, auth: provider === "google-gemini" ? "unknown" : "authenticated", recovery: provider === "google-gemini" ? ["authenticate"] : [] })
     });

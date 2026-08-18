@@ -35,7 +35,7 @@ Checks project configuration, local state, provider installation, authentication
 
 ### `prerequisites`
 
-Checks the machine before project initialization: Node.js 22+, Git, Claude Code, Codex, Gemini CLI, and optional Grok Build. It reports the next install or sign-in action and exits `1` only when a required item needs attention. It runs local version and authentication-status checks only; it never invokes a model or makes a billable probe. Gemini CLI does not provide a separate safe status check, so run `gemini` once to sign in; `init` requests confirmation before any potentially billable model-access probe. Exit code `2` means the diagnostic itself could not produce a trustworthy report.
+Checks Node.js 22+, Git, Claude Code, Codex, Gemini CLI, and Grok Build. Before project initialization, any three usable provider CLIs satisfy the provider requirement. In an initialized project, the command derives the required providers from the saved role assignments and treats unselected providers as optional. It reports the next install or sign-in action and exits `1` only when a required item needs attention. It runs local version and authentication-status checks only; it never invokes a model or makes a billable probe. Gemini CLI does not provide a separate safe status check, so run `gemini` once to sign in; `init` requests confirmation before any potentially billable model-access probe. Exit code `2` means the diagnostic itself could not produce a trustworthy report.
 
 ### `models refresh`
 
@@ -132,7 +132,7 @@ Before provider work, the CLI presents visible context disclosure notices for wh
 
 ## Results and limits
 
-Results identify workflow state, profile, provider calls, normalized role responses, evidence, assumptions, risks, confidence, files, verification, disagreements, and recovery actions. Only a real Auditor response can include `APPROVED`, `CHANGES_REQUIRED`, or `BLOCKED`.
+Results identify workflow state, profile, provider calls, normalized role responses, evidence, assumptions, risks, confidence, files, verification, council perspectives, explicit disagreements, and recovery actions. Differently worded positions with an `APPROVED` Auditor verdict appear as perspectives; `CHANGES_REQUIRED` or `BLOCKED` keeps the Disagreements heading. Only a real Auditor response can include those verdicts.
 
 The current start path has no automatic provider retry budget. A material correction loop is capped at two audit rounds. Timeouts, malformed responses, unsupported command surfaces, denied permissions, and provider failures return explicit states and recovery actions instead of changing providers or models.
 

@@ -4,7 +4,34 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.15` release preparation.
+No changes recorded after the `1.1.0-beta.16` release preparation.
+
+## [1.1.0-beta.16] - 2026-08-18
+
+### Corrected
+
+- Made the pre-initialization prerequisite policy an explicit three-of-four provider quorum across Claude Code, Codex, Gemini CLI, and Grok Build.
+- Derived initialized-project prerequisites from configured role providers, preserved that lineup during unsafe diagnostics, and prevented optional provider failures from blocking healthy projects.
+- Bound prerequisite requirement metadata to internally produced reports so altered modes, provider sets, flags, and states fail closed during presentation.
+- Distinguished approved council perspectives from explicit Auditor disagreement while enforcing role-specific, corroborated council verdicts.
+- Added Grok discovery and `%USERPROFILE%\.grok\bin` to the non-destructive Windows PATH helper.
+
+### Compatibility
+
+- Advanced `three-aimigos prerequisites --json` to schema version 2 with an explicit `providerRequirement` bootstrap quorum or configured provider set.
+
+### Verification
+
+- TypeScript typecheck, ESLint, production build, and all 679 automated tests passed across 33 test files.
+- Live non-billable prerequisite checks passed in both bootstrap mode and a configured Anthropic/OpenAI/xAI project.
+- Independent read-only review approved the implementation for beta.16 release preparation.
+
+### Release status
+
+- `v1.1.0-beta.16` is available as a private GitHub prerelease for authorized repository users.
+- The release assets are `the-three-aimigos-1.1.0-beta.16.tgz` and `SHA256SUMS.txt`.
+- The npm package remains unpublished.
+- See [release notes](docs/release-notes-v1.1.0-beta.16.md) and the [Quick Install](docs/quick-install.md).
 
 ## [1.1.0-beta.15] - 2026-08-17
 

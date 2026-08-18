@@ -250,15 +250,18 @@ export function presentWorkflowResult(result: WorkflowResult): string {
     `Files: ${presentResponseList(response.files)}`,
     `Verification: ${presentResponseList(response.verification)}`
   ]);
-  const disagreements = result.disagreements.length === 0
+  const hasExplicitDisagreement = result.disagreements.some(disagreement =>
+    disagreement.positions.some(position => position.role === "auditor" && position.verdict !== "APPROVED")
+  );
+  const councilPerspectives = result.disagreements.length === 0
     ? ""
-    : `Disagreements:\n${result.disagreements.flatMap(disagreement => [
+    : `${hasExplicitDisagreement ? "Disagreements" : "Council perspectives"}:\n${result.disagreements.flatMap(disagreement => [
       `Topic: ${presentResponseText(disagreement.topic)}`,
       ...disagreement.positions.map(position =>
-        `- ${presentRole(position.role)}: ${presentResponseText(position.result)} | Evidence: ${presentResponseList(position.evidence)}${position.verdict === undefined ? "" : ` | Verdict: ${presentResponseText(position.verdict)}`}`
+        `- ${presentRole(position.role)}: ${presentResponseText(position.result)} | Evidence: ${presentResponseList(position.evidence)}${position.role === "auditor" ? ` | Verdict: ${presentResponseText(position.verdict)}` : ""}`
       )
     ]).join("\n")}\n`;
-  return `Workflow state: ${presentResponseText(result.state)}\nProfile: ${presentResponseText(result.profile)}\n${providerCalls}${responses.join("\n")}${responses.length === 0 ? "" : "\n"}${disagreements}${recovery}`;
+  return `Workflow state: ${presentResponseText(result.state)}\nProfile: ${presentResponseText(result.profile)}\n${providerCalls}${responses.join("\n")}${responses.length === 0 ? "" : "\n"}${councilPerspectives}${recovery}`;
 }
 
 export function workflowExitCode(result: WorkflowResult): 0 | 1 | 2 {

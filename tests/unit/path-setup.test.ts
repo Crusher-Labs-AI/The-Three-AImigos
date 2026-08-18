@@ -16,9 +16,10 @@ describe("Windows PATH setup helper", () => {
     expect(source).toMatch(/EnvironmentVariableTarget\]::Machine/);
     expect(source).toContain("OrdinalIgnoreCase");
     expect(source).toMatch(/Get-Command/);
-    for (const command of ["node", "npm", "git", "claude", "codex", "gemini", "three-aimigos"]) {
+    for (const command of ["node", "npm", "git", "claude", "codex", "gemini", "grok", "three-aimigos"]) {
       expect(source).toContain(`"${command}"`);
     }
+    expect(source).toContain('Join-Path $env:USERPROFILE ".grok\\bin"');
     expect(source).toMatch(
       /if \(-not \[string\]::IsNullOrWhiteSpace\(\$npmPrefix\)\)\s*\{\s*Add-ExistingDirectory \$npmPrefix/
     );

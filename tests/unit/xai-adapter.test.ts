@@ -1983,4 +1983,29 @@ describe("xAI adapter and default registry", () => {
     await expect(createXAIAdapter(h.run).validateModel("grok-4.6", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "grok-4.6", availability: "unavailable", recovery: ["retry"] });
   });
+
+  // Captured verbatim from a live Grok Build 1.0.5 probe on Windows (grok-4.6, OAuth sign-in),
+  // with only the init record's plugin-derived lists shortened. The details that differ from the
+  // synthetic fixtures and must keep parsing: a `thinking` content block with a `signature`
+  // field ahead of the text block, a `server_tool_use` object inside the result usage, and a
+  // `modelUsage` map keyed "grok-4.6-build" rather than the requested model id.
+  const capturedGrok105Stream = [
+    '{"type":"system","subtype":"init","session_id":"01a01f65-15f1-77e2-a815-10db46c3c54c","apiKeySource":"oauth","model":"grok-4.6","cwd":"C:\\\\Users\\\\user\\\\AppData\\\\Local\\\\Temp\\\\aimigos-xai-probe-f6TbEE","permissionMode":"dontAsk","tools":["read_file","list_dir","grep"],"slash_commands":["compact","always-approve"],"mcp_servers":[{"name":"lean-ctx","status":"connected"}],"skills":["greybeard"],"uuid":"2e40c502-5fa2-47bc-a6f7-57a483d9f6fc"}',
+    '{"type":"assistant","message":{"id":"msg_0","type":"message","role":"assistant","model":"grok-4.6","content":[{"type":"thinking","thinking":"The user wants me to reply with exactly \\"OK\\". This is a simple instruction - I should just respond with \\"OK\\" and nothing else.","signature":"1CEbNBgb1hvmPVUNIrtL2YqdEmgKyaoO5FKEq1xZdNxkAVXrJqCCoKSNkvWpeWRk7ivRxz5g3I10Rj5xzgwUGjrFmWN/eRMaWWsVCSVcj7xW0L2qfPblYbDr9HDp+VihO8QLQT2rQUk/rYBQ2UgHzuEZQN/hhMA5v8FX+J7FiakERJSvUNULMe8O1CVYZGqzfXZvC0KQqmcDyA"},{"type":"text","text":"OK"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":8659,"output_tokens":30,"cache_read_input_tokens":1152,"cache_creation_input_tokens":0}},"parent_tool_use_id":null,"session_id":"01a01f65-15f1-77e2-a815-10db46c3c54c","uuid":"8cc928aa-2981-4c07-a824-91ee9dbc778e"}',
+    '{"type":"result","subtype":"success","is_error":false,"duration_ms":4231,"duration_api_ms":1579,"num_turns":1,"result":"OK","stop_reason":"end_turn","total_cost_usd":0.00307258,"usage":{"input_tokens":8659,"output_tokens":30,"cache_read_input_tokens":1152,"cache_creation_input_tokens":0,"server_tool_use":{"web_search_requests":0}},"modelUsage":{"grok-4.6-build":{"inputTokens":8659,"outputTokens":30,"cacheReadInputTokens":1152,"cacheCreationInputTokens":0,"webSearchRequests":0,"costUSD":0.00307258}},"session_id":"01a01f65-15f1-77e2-a815-10db46c3c54c","uuid":"1cdfe1ed-7992-4afc-b2a0-8fa0b0cb5dad"}',
+    ''
+  ].join("\n");
+
+  it("completes a real captured Grok Build 1.0.5 probe stream", async () => {
+    const h = harness([ok(grokHelp), ok(capturedGrok105Stream)]);
+    await expect(createXAIAdapter(h.run).invoke({ role: "auditor", modelId: "grok-4.6", cwd: "C:/repo", prompt: "Reply with exactly OK.", timeoutMs: 120_000, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "OK", observedModelId: "grok-4.6" });
+  });
+
+  it("verifies grok-4.6 end to end from real captured listing and stream", async () => {
+    const realListing = "You are logged in with grok.com.\n\nDefault model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n";
+    const h = harness([ok("grok 1.0.5 (5115b46bc9) [stable]"), ok(realListing), ok(grokHelp), ok(capturedGrok105Stream)]);
+    await expect(createXAIAdapter(h.run).validateModel("grok-4.6", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "grok-4.6", availability: "verified", recovery: [] });
+  });
 });

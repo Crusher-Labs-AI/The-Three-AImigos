@@ -13,6 +13,7 @@ import { runPrerequisites, sanitizePrerequisitesReport, type PrerequisitesReport
 import { runStatus } from "./application/status.js";
 import { refreshModels, validateModelsRefreshResult, type ModelsRefreshResult } from "./application/models.js";
 import { refreshCatalog } from "./catalog/catalog.js";
+import type { CatalogModel } from "./catalog/types.js";
 import { officialModels } from "./catalog/official-models.js";
 import { statePath } from "./config/paths.js";
 import { MachineStateSchema } from "./config/schema.js";
@@ -28,8 +29,11 @@ import { sanitizeHealthReport } from "./application/doctor.js";
 import {
   ModelProbeDeclinedError,
   ModelVerificationError,
+  modelProbeFailureReasons,
   ProjectAlreadyInitializedError,
-  runInit
+  runInit,
+  type ModelProbeFailureReason,
+  type ModelProbeResult
 } from "./application/init.js";
 import {
   PROJECT_NOT_INITIALIZED_MESSAGE,
@@ -232,6 +236,22 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
     detectProvider: async provider => registry.get(provider)?.detect(context) ?? { provider, installed: false, auth: "unknown", recovery: ["install-provider"] }
   });
   const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  // The adapter's ModelAccess already names why verification failed (CLI missing, not signed
+  // in, model not exposed, unsupported surface, incomplete probe). Preserve that reason so the
+  // wizard error can state it instead of reducing every local misconfiguration to one sentence.
+  const probeModelAccess = async (model: Pick<CatalogModel, "provider" | "id">): Promise<ModelProbeResult> => {
+    const adapter = registry.get(model.provider);
+    if (adapter === undefined) return { verified: false, reason: "install-provider" };
+    const access = await withIsolatedProbeContext(context, isolatedContext => adapter.validateModel(model.id, { allowBillableProbe: true, context: isolatedContext }));
+    if (access.availability === "verified") return true;
+    try {
+      const first: unknown = Array.isArray(access.recovery) ? access.recovery[0] : undefined;
+      if (typeof first === "string" && (modelProbeFailureReasons as readonly string[]).includes(first)) {
+        return { verified: false, reason: first as ModelProbeFailureReason };
+      }
+    } catch { /* a hostile recovery list is an unverified result */ }
+    return { verified: false };
+  };
   return {
     doctor,
     status: () => runStatus({ inspect: () => doctor() }),
@@ -246,19 +266,9 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
           return { provider, status: result === undefined ? "unavailable" : `${result.installed ? "installed" : "not installed"}, ${result.auth}` };
         } catch { return { provider, status: "unavailable" }; }
       })) }),
-      probeAccess: async model => {
-        const adapter = registry.get(model.provider);
-        if (adapter === undefined) return false;
-        const accessResult = await withIsolatedProbeContext(context, isolatedContext => adapter.validateModel(model.id, { allowBillableProbe: true, context: isolatedContext }));
-        return accessResult.availability === "verified";
-      }
+      probeAccess: model => probeModelAccess(model)
     }); },
-    configure: async () => { await runConfigure({ root, io: createPromptWizardIO(writeOut), probeAccess: async model => {
-      const adapter = registry.get(model.provider);
-      if (adapter === undefined) return false;
-      const result = await withIsolatedProbeContext(context, isolatedContext => adapter.validateModel(model.id, { allowBillableProbe: true, context: isolatedContext }));
-      return result.availability === "verified";
-    } }); },
+    configure: async () => { await runConfigure({ root, io: createPromptWizardIO(writeOut), probeAccess: model => probeModelAccess(model) }); },
     dashboard: request => runDashboardCommand({
       root,
       assetRoot: join(packageRoot, "assets", "dashboard"),

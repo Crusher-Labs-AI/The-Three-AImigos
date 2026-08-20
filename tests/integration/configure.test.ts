@@ -111,6 +111,50 @@ describe("configure", () => {
     return { root, original, catalog, changes };
   };
 
+  // Regression: an unverifiable model reported only "could not be verified" while the adapter
+  // had already computed the local cause (CLI missing from PATH, CLI not signed in, model not
+  // exposed, unsupported surface, incomplete probe). A fresh Grok Build install failed exactly
+  // this way, and the missing sentence turned a ten-second local fix into a debugging session.
+  it.each([
+    ["install-provider", "the Grok Build (grok) CLI was not found on this terminal's PATH (install it, or open a new terminal so PATH changes apply)"],
+    ["authenticate", "the Grok Build (grok) CLI is installed but not signed in (run its login once, then retry)"],
+    ["choose-model", "the signed-in Grok Build (grok) account does not expose this model"],
+    ["continue-without-role", "the installed Grok Build (grok) CLI does not support the required non-interactive command surface"],
+    ["retry", "the provider CLI did not complete the probe"]
+  ] as const)("names the %s cause when a configure probe fails", async (reason, expected) => {
+    const { root, original, catalog, changes } = await unverifiableSetup();
+    const io = { configure: vi.fn().mockResolvedValue(changes), confirmProbe: vi.fn().mockResolvedValue(true), confirmSave: vi.fn().mockResolvedValue(true) };
+    const probeAccess = vi.fn().mockResolvedValue({ verified: false, reason });
+
+    await expect(runConfigure({ root, io, catalog, probeAccess }))
+      .rejects.toThrow(`Model access could not be verified for Grok 4.6 (xai): ${expected}. No configuration change was saved. Run three-aimigos configure again and retry or choose another model.`);
+    expect(io.confirmSave).not.toHaveBeenCalled();
+    expect(await loadProjectConfig(root)).toEqual(original);
+  });
+
+  it.each([
+    ["a hostile truthy verified flag", { verified: "yes", reason: "authenticate" }],
+    ["an unknown reason", { verified: false, reason: "become-verified" }],
+    ["a non-object result", "verified"]
+  ])("fails closed on %s without inventing a cause", async (_label, probeResult) => {
+    const { root, original, catalog, changes } = await unverifiableSetup();
+    const io = { configure: vi.fn().mockResolvedValue(changes), confirmProbe: vi.fn().mockResolvedValue(true), confirmSave: vi.fn().mockResolvedValue(true) };
+    const probeAccess = vi.fn().mockResolvedValue(probeResult);
+
+    await expect(runConfigure({ root, io, catalog, probeAccess }))
+      .rejects.toThrow("Model access could not be verified for Grok 4.6 (xai). No configuration change was saved. Run three-aimigos configure again and retry or choose another model.");
+    expect(await loadProjectConfig(root)).toEqual(original);
+  });
+
+  it("accepts an object result whose verified flag is literally true", async () => {
+    const { root, catalog, changes } = await unverifiableSetup();
+    const io = { configure: vi.fn().mockResolvedValue(changes), confirmProbe: vi.fn().mockResolvedValue(true), confirmSave: vi.fn().mockResolvedValue(true) };
+    const probeAccess = vi.fn().mockResolvedValue({ verified: true });
+
+    await runConfigure({ root, io, catalog, probeAccess });
+    expect((await loadProjectConfig(root)).roles.visionary).toEqual({ provider: "xai", model: "grok-4.6", availability: "verified" });
+  });
+
   it("raises a typed verification error when an approved configure probe fails", async () => {
     const { root, original, catalog, changes } = await unverifiableSetup();
     const io = { configure: vi.fn().mockResolvedValue(changes), confirmProbe: vi.fn().mockResolvedValue(true), confirmSave: vi.fn().mockResolvedValue(true) };

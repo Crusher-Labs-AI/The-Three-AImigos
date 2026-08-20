@@ -11,7 +11,7 @@ export interface InitOptions {
   root: string;
   io: WizardIO;
   catalog?: ModelCatalog;
-  probeAccess?: (model: CatalogModel) => Promise<boolean>;
+  probeAccess?: (model: CatalogModel) => Promise<ModelProbeResult>;
   environment?: () => WizardEnvironment;
   inspectProviderHealth?: () => Promise<WizardProviderHealth>;
 }
@@ -29,11 +29,61 @@ const verificationGuidance = (command: VerificationCommand): string =>
   (command === "configure" ? "No configuration change was saved." : "No configuration was saved.")
   + ` Run three-aimigos ${command} again and retry or choose another model.`;
 
+// A verification failure has one of a few local causes the adapter already distinguished:
+// CLI missing from PATH, CLI not signed in, model not exposed to the account, an unsupported
+// command surface, or a probe that did not complete. Discarding that distinction reduces every
+// failure to one generic sentence and turns a ten-second local fix into a debugging session.
+export const modelProbeFailureReasons = ["install-provider", "authenticate", "choose-model", "continue-without-role", "retry"] as const;
+export type ModelProbeFailureReason = (typeof modelProbeFailureReasons)[number];
+export type ModelProbeResult = boolean | { verified: boolean; reason?: ModelProbeFailureReason };
+
+const providerCliNames: Readonly<Record<string, string>> = {
+  anthropic: "Claude Code (claude)",
+  openai: "Codex (codex)",
+  "google-gemini": "Gemini CLI (gemini)",
+  "google-antigravity": "Google Antigravity",
+  xai: "Grok Build (grok)"
+};
+
+function describeProbeFailure(provider: string, reason: ModelProbeFailureReason): string {
+  const cli = providerCliNames[provider] ?? "provider";
+  switch (reason) {
+    case "install-provider": return `the ${cli} CLI was not found on this terminal's PATH (install it, or open a new terminal so PATH changes apply)`;
+    case "authenticate": return `the ${cli} CLI is installed but not signed in (run its login once, then retry)`;
+    case "choose-model": return `the signed-in ${cli} account does not expose this model`;
+    case "continue-without-role": return `the installed ${cli} CLI does not support the required non-interactive command surface`;
+    case "retry": return `the provider CLI did not complete the probe`;
+  }
+}
+
+// Only a literal `true`, or an object whose `verified` is literally `true`, verifies. Anything
+// else fails closed, and a recognized reason is preserved for the error message.
+export function interpretProbeResult(value: unknown): { verified: true } | { verified: false; reason?: ModelProbeFailureReason } {
+  try {
+    if (value === true) return { verified: true };
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const record = value as Record<string, unknown>;
+      if (record.verified === true) return { verified: true };
+      // Trust the reason only from a well-formed failure. A result whose `verified` is any
+      // hostile truthy value is malformed, and nothing in it -- including a plausible-looking
+      // reason -- should reach the user.
+      const reason = record.reason;
+      if (record.verified === false && typeof reason === "string" && (modelProbeFailureReasons as readonly string[]).includes(reason)) {
+        return { verified: false, reason: reason as ModelProbeFailureReason };
+      }
+    }
+  } catch { /* a hostile result is an unverified result */ }
+  return { verified: false };
+}
+
 export class ModelVerificationError extends Error {
-  constructor(model?: Pick<CatalogModel, "provider" | "id" | "displayName">, command: VerificationCommand = "init") {
+  constructor(model?: Pick<CatalogModel, "provider" | "id" | "displayName">, command: VerificationCommand = "init", reason?: ModelProbeFailureReason) {
+    const detail = model === undefined || reason === undefined ? undefined : describeProbeFailure(model.provider, reason);
     super(model === undefined
       ? MODEL_VERIFICATION_FAILED_MESSAGE
-      : `Model access could not be verified for ${model.displayName} (${model.provider}). ${verificationGuidance(command)}`);
+      : detail === undefined
+        ? `Model access could not be verified for ${model.displayName} (${model.provider}). ${verificationGuidance(command)}`
+        : `Model access could not be verified for ${model.displayName} (${model.provider}): ${detail}. ${verificationGuidance(command)}`);
     this.name = "ModelVerificationError";
   }
 }
@@ -106,7 +156,9 @@ export async function runInit(options: InitOptions): Promise<ProjectConfig> {
     const model = selectedModels[role];
     if (model.availability === "known") {
       if (!explicitlyApproved(await options.io.confirmProbe(choice(model, false)))) throw new ModelProbeDeclinedError(model);
-      if (options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new ModelVerificationError(model);
+      if (options.probeAccess === undefined) throw new ModelVerificationError(model);
+      const outcome = interpretProbeResult(await options.probeAccess(model));
+      if (!outcome.verified) throw new ModelVerificationError(model, "init", outcome.reason);
       verifiedRoles[role] = { ...verifiedRoles[role], availability: "verified" };
     }
   }

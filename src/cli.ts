@@ -123,6 +123,29 @@ function snapshotCandidates(value: unknown): readonly { provider: "anthropic" | 
   return Object.freeze(snapshots);
 }
 
+// Turns an untrusted ModelAccess into a probe outcome. Verification demands the same exact
+// shape the models-refresh path demands -- data properties only, no proxy, no foreign
+// prototype, the probed model id, an empty recovery list -- so a hostile or buggy adapter
+// result cannot verify a model here that refresh would classify unavailable. Anything short of
+// that is unverified, carrying a recovery reason only when a well-formed one is present.
+export function reasonedProbeOutcome(access: unknown, modelId: string): ModelProbeResult {
+  if (exactModelValidationSuccess(access, modelId)) return true;
+  try {
+    if (access !== null && typeof access === "object" && !isProxy(access)) {
+      const descriptor = Object.getOwnPropertyDescriptor(access, "recovery");
+      const recovery: unknown = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+      if (Array.isArray(recovery) && !isProxy(recovery)) {
+        const firstDescriptor = Object.getOwnPropertyDescriptor(recovery, "0");
+        const first: unknown = firstDescriptor !== undefined && "value" in firstDescriptor ? firstDescriptor.value : undefined;
+        if (typeof first === "string" && (modelProbeFailureReasons as readonly string[]).includes(first)) {
+          return { verified: false, reason: first as ModelProbeFailureReason };
+        }
+      }
+    }
+  } catch { /* a hostile result is an unverified result */ }
+  return { verified: false };
+}
+
 function exactModelValidationSuccess(value: unknown, modelId: string): boolean {
   if (value === null || typeof value !== "object" || isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
   let descriptors: PropertyDescriptorMap;
@@ -239,18 +262,18 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
   // The adapter's ModelAccess already names why verification failed (CLI missing, not signed
   // in, model not exposed, unsupported surface, incomplete probe). Preserve that reason so the
   // wizard error can state it instead of reducing every local misconfiguration to one sentence.
+  // Every step is guarded: a throwing registry, a rejecting adapter, or a hostile result must
+  // surface as an unverified model with the typed wizard error, never as a raw command failure.
   const probeModelAccess = async (model: Pick<CatalogModel, "provider" | "id">): Promise<ModelProbeResult> => {
-    const adapter = registry.get(model.provider);
-    if (adapter === undefined) return { verified: false, reason: "install-provider" };
-    const access = await withIsolatedProbeContext(context, isolatedContext => adapter.validateModel(model.id, { allowBillableProbe: true, context: isolatedContext }));
-    if (access.availability === "verified") return true;
+    let access: unknown;
     try {
-      const first: unknown = Array.isArray(access.recovery) ? access.recovery[0] : undefined;
-      if (typeof first === "string" && (modelProbeFailureReasons as readonly string[]).includes(first)) {
-        return { verified: false, reason: first as ModelProbeFailureReason };
-      }
-    } catch { /* a hostile recovery list is an unverified result */ }
-    return { verified: false };
+      const adapter = registry.get(model.provider);
+      if (adapter === undefined) return { verified: false, reason: "install-provider" };
+      access = await withIsolatedProbeContext(context, isolatedContext => adapter.validateModel(model.id, { allowBillableProbe: true, context: isolatedContext }));
+    } catch {
+      return { verified: false };
+    }
+    return reasonedProbeOutcome(access, model.id);
   };
   return {
     doctor,

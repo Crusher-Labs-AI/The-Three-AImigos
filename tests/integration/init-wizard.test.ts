@@ -93,7 +93,7 @@ describe("initialization wizard", () => {
     await expect(runInit({ root, io, catalog: catalog(), probeAccess: vi.fn().mockResolvedValue({ verified: false, reason: "authenticate" }) }))
       .rejects.toMatchObject({
         name: "ModelVerificationError",
-        message: "Model access could not be verified for Grok 4.3 (xai): the Grok Build (grok) CLI is installed but not signed in (run its login once, then retry). No configuration was saved. Run three-aimigos init again and retry or choose another model."
+        message: "Model access could not be verified for Grok 4.3 (xai): the Grok Build (grok) CLI is installed but its sign-in could not be confirmed (run its login once, then retry). No configuration was saved. Run three-aimigos init again and retry or choose another model."
       });
     await expect(access(configPath(root))).rejects.toMatchObject({ code: "ENOENT" });
   });

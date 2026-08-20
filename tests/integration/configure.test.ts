@@ -116,11 +116,11 @@ describe("configure", () => {
   // exposed, unsupported surface, incomplete probe). A fresh Grok Build install failed exactly
   // this way, and the missing sentence turned a ten-second local fix into a debugging session.
   it.each([
-    ["install-provider", "the Grok Build (grok) CLI was not found on this terminal's PATH (install it, or open a new terminal so PATH changes apply)"],
-    ["authenticate", "the Grok Build (grok) CLI is installed but not signed in (run its login once, then retry)"],
-    ["choose-model", "the signed-in Grok Build (grok) account does not expose this model"],
+    ["install-provider", "the Grok Build (grok) CLI was not found on this terminal's PATH or did not respond (install it, or open a new terminal so PATH changes apply)"],
+    ["authenticate", "the Grok Build (grok) CLI is installed but its sign-in could not be confirmed (run its login once, then retry)"],
+    ["choose-model", "this model is not available through the Grok Build (grok) CLI"],
     ["continue-without-role", "the installed Grok Build (grok) CLI does not support the required non-interactive command surface"],
-    ["retry", "the provider CLI did not complete the probe"]
+    ["retry", "the model probe did not return the expected verification response"]
   ] as const)("names the %s cause when a configure probe fails", async (reason, expected) => {
     const { root, original, catalog, changes } = await unverifiableSetup();
     const io = { configure: vi.fn().mockResolvedValue(changes), confirmProbe: vi.fn().mockResolvedValue(true), confirmSave: vi.fn().mockResolvedValue(true) };
@@ -135,7 +135,9 @@ describe("configure", () => {
   it.each([
     ["a hostile truthy verified flag", { verified: "yes", reason: "authenticate" }],
     ["an unknown reason", { verified: false, reason: "become-verified" }],
-    ["a non-object result", "verified"]
+    ["a non-object result", "verified"],
+    ["verification inherited through the prototype chain", Object.create({ verified: true })],
+    ["an accessor-backed verified flag", Object.defineProperty({}, "verified", { get: () => true, enumerable: true })]
   ])("fails closed on %s without inventing a cause", async (_label, probeResult) => {
     const { root, original, catalog, changes } = await unverifiableSetup();
     const io = { configure: vi.fn().mockResolvedValue(changes), confirmProbe: vi.fn().mockResolvedValue(true), confirmSave: vi.fn().mockResolvedValue(true) };

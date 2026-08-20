@@ -3,7 +3,7 @@ import { loadProjectConfig, updateProjectConfigIfUnchanged } from "../config/sto
 import type { WizardIO } from "../ui/wizard.js";
 import { refreshCatalog } from "../catalog/catalog.js";
 import type { CatalogModel, ModelCatalog } from "../catalog/types.js";
-import { ModelProbeDeclinedError, ModelVerificationError } from "./init.js";
+import { interpretProbeResult, ModelProbeDeclinedError, ModelVerificationError, type ModelProbeResult } from "./init.js";
 const explicitlyApproved = (value: unknown): boolean => value === true;
 export const PROJECT_NOT_INITIALIZED_MESSAGE = "Project is not initialized. Run three-aimigos init first.";
 
@@ -14,7 +14,7 @@ export class ProjectNotInitializedError extends Error {
   }
 }
 
-export interface ConfigureOptions { root: string; io: Pick<WizardIO, "configure" | "confirmSave" | "confirmProbe">; catalog?: ModelCatalog; probeAccess?: (model: CatalogModel) => Promise<boolean> }
+export interface ConfigureOptions { root: string; io: Pick<WizardIO, "configure" | "confirmSave" | "confirmProbe">; catalog?: ModelCatalog; probeAccess?: (model: CatalogModel) => Promise<ModelProbeResult> }
 
 function deepFreeze<T>(value: T): T {
   if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
@@ -68,7 +68,9 @@ export async function runConfigure(options: ConfigureOptions): Promise<ProjectCo
     // render a useful message for a recognized error, so a declined probe and an unverifiable
     // model both surfaced as "command failed" with no indication of which model or why.
     if (!explicitlyApproved(await options.io.confirmProbe(selected))) throw new ModelProbeDeclinedError(model, "configure");
-    if (options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new ModelVerificationError(model, "configure");
+    if (options.probeAccess === undefined) throw new ModelVerificationError(model, "configure");
+    const outcome = interpretProbeResult(await options.probeAccess(model));
+    if (!outcome.verified) throw new ModelVerificationError(model, "configure", outcome.reason);
     verifiedRoles[role] = { ...verifiedRoles[role], availability: "verified" };
   }
   const canonical = ProjectConfigSchema.parse({ ...candidate, roles: verifiedRoles });

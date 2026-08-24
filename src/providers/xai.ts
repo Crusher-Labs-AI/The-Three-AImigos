@@ -157,22 +157,84 @@ function isSelectedOrBuildModel(reportedModelId: unknown, selectedModelId: strin
   return reportedModelId === selectedModelId || reportedModelId === `${selectedModelId}-build`;
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function validWebSearchResultContent(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.every(entry => isPlainRecord(entry)
+      && entry.type === "web_search_result"
+      && isNonBlankString(entry.url)
+      && typeof entry.title === "string");
+  }
+  return isPlainRecord(value)
+    && value.type === "web_search_tool_result_error"
+    && value.error_code === "unavailable";
+}
+
 function textFromAssistant(record: Record<string, unknown>, modelId: string): AssistantTextResult {
   const message = record.message;
-  if (message === null || typeof message !== "object" || Array.isArray(message)) return { diagnostics: "xai-stream-terminal-invalid" };
-  const messageRecord = message as Record<string, unknown>;
+  if (!isPlainRecord(message)) return { diagnostics: "xai-stream-terminal-invalid" };
+  const messageRecord = message;
   if (!isSelectedOrBuildModel(messageRecord.model, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
   if (!Array.isArray(messageRecord.content)) return { diagnostics: "xai-stream-terminal-invalid" };
   if (messageRecord.stop_reason !== "tool_use" && messageRecord.stop_reason !== "end_turn") return { diagnostics: "xai-stream-terminal-invalid" };
+  if (messageRecord.content.length === 0) return { diagnostics: "xai-stream-terminal-invalid" };
   let text = "";
+  let hasTextBlock = false;
+  let hasClientToolUse = false;
+  let pendingServerToolUseId: string | undefined;
   for (const block of messageRecord.content) {
-    if (block === null || typeof block !== "object" || Array.isArray(block)) return { diagnostics: "xai-stream-terminal-invalid" };
-    const content = block as Record<string, unknown>;
-    if (content.type === "text") {
-      if (typeof content.text !== "string") return { diagnostics: "xai-stream-terminal-invalid" };
-      text += content.text;
+    if (!isPlainRecord(block)) return { diagnostics: "xai-stream-terminal-invalid" };
+    if (pendingServerToolUseId !== undefined && block.type !== "web_search_tool_result") {
+      return { diagnostics: "xai-stream-terminal-invalid" };
+    }
+    switch (block.type) {
+      case "text":
+        if (typeof block.text !== "string") return { diagnostics: "xai-stream-terminal-invalid" };
+        hasTextBlock = true;
+        text += block.text;
+        break;
+      case "thinking":
+        if (typeof block.thinking !== "string" || ("signature" in block && typeof block.signature !== "string")) {
+          return { diagnostics: "xai-stream-terminal-invalid" };
+        }
+        break;
+      case "tool_use":
+        if (!isNonBlankString(block.id) || !isNonBlankString(block.name) || !isPlainRecord(block.input)) {
+          return { diagnostics: "xai-stream-terminal-invalid" };
+        }
+        hasClientToolUse = true;
+        break;
+      case "server_tool_use":
+        if (
+          !isNonBlankString(block.id)
+          || block.name !== "web_search"
+          || !isPlainRecord(block.input)
+          || !isNonBlankString(block.input.query)
+        ) return { diagnostics: "xai-stream-terminal-invalid" };
+        pendingServerToolUseId = block.id;
+        break;
+      case "web_search_tool_result":
+        if (
+          pendingServerToolUseId === undefined
+          || block.tool_use_id !== pendingServerToolUseId
+          || !validWebSearchResultContent(block.content)
+        ) return { diagnostics: "xai-stream-terminal-invalid" };
+        pendingServerToolUseId = undefined;
+        break;
+      default:
+        return { diagnostics: "xai-stream-terminal-invalid" };
     }
   }
+  if (pendingServerToolUseId !== undefined) return { diagnostics: "xai-stream-terminal-invalid" };
+  if (messageRecord.stop_reason === "end_turn" && (hasClientToolUse || !hasTextBlock)) return { diagnostics: "xai-stream-terminal-invalid" };
+  if (messageRecord.stop_reason === "tool_use" && !hasClientToolUse) return { diagnostics: "xai-stream-terminal-invalid" };
   return { text, terminal: messageRecord.stop_reason === "end_turn" };
 }
 

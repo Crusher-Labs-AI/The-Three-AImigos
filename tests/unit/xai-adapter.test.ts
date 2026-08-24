@@ -107,6 +107,21 @@ function grokStreamWithPreTerminalAssistantToolUse(): string {
   return mutateGrokStream(records => { records.splice(1, 0, grokStreamWithAssistantToolUse()); });
 }
 
+function grokStreamWithAssistantContent(stopReason: "tool_use" | "end_turn", content: unknown[]): string {
+  return mutateGrokStream(records => {
+    const assistant: Record<string, unknown> = {
+      type: "assistant",
+      message: {
+        model: "grok-4.6",
+        content,
+        stop_reason: stopReason
+      }
+    };
+    if (stopReason === "tool_use") records.splice(1, 0, assistant);
+    else records[1] = assistant;
+  });
+}
+
 describe("xAI adapter and default registry", () => {
   it("reports missing xAI as optional-unavailable", async () => {
     const h = harness([{ ...ok(), exitCode: 1 }]);
@@ -401,6 +416,105 @@ describe("xAI adapter and default registry", () => {
 
     await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
       .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it("rejects a terminal error block even when its text matches the successful result", async () => {
+    const sensitiveError = "provider-denied-secret";
+    const h = harness([ok(grokHelp), ok(grokStreamWithAssistantContent("end_turn", [
+      { type: "error", message: sensitiveError },
+      { type: "text", text: "answer" }
+    ]))]);
+
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
+    expect(JSON.stringify(result)).not.toContain(sensitiveError);
+  });
+
+  it.each([
+    ["error", { type: "error", message: "denied" }],
+    ["unknown", { type: "future_block", value: "opaque" }],
+    ["primitive", "not-an-object"],
+    ["malformed text", { type: "text", text: 7 }],
+    ["thinking without text", { type: "thinking", signature: "sig" }],
+    ["malformed thinking", { type: "thinking", thinking: 7, signature: "sig" }],
+    ["thinking with a malformed signature", { type: "thinking", thinking: "inspect", signature: 7 }],
+    ["tool use without an id", { type: "tool_use", name: "read_file", input: {} }],
+    ["tool use without a name", { type: "tool_use", id: "call", input: {} }],
+    ["tool use with malformed input", { type: "tool_use", id: "call", name: "read_file", input: [] }],
+    ["orphaned server tool result", { type: "web_search_tool_result", tool_use_id: "search", content: [] }]
+  ] as const)("rejects a %s content block under every supported assistant stop reason", async (_name, invalidBlock) => {
+    for (const stopReason of ["tool_use", "end_turn"] as const) {
+      const content = stopReason === "tool_use"
+        ? [invalidBlock, { type: "tool_use", id: "call-valid", name: "read_file", input: {} }]
+        : [invalidBlock, { type: "text", text: "answer" }];
+      const h = harness([ok(grokHelp), ok(grokStreamWithAssistantContent(stopReason, content))]);
+
+      await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
+    }
+  });
+
+  it.each([
+    ["text, thinking, and tool use", [
+      { type: "text", text: "I will inspect the file." },
+      { type: "thinking", thinking: "Choose the smallest read.", signature: "signed" },
+      { type: "tool_use", id: "call-1", name: "read_file", input: { path: "src/main.ts" } }
+    ]],
+    ["thinking and tool use without text", [
+      { type: "thinking", thinking: "Inspect first." },
+      { type: "tool_use", id: "call-2", name: "read_file", input: {} }
+    ]]
+  ] as const)("preserves documented pre-terminal %s blocks", async (_name, content) => {
+    const h = harness([ok(grokHelp), ok(grokStreamWithAssistantContent("tool_use", [...content]))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it("preserves documented terminal thinking followed by ordinary text", async () => {
+    const h = harness([ok(grokHelp), ok(grokStreamWithAssistantContent("end_turn", [
+      { type: "thinking", thinking: "Conclude.", signature: "signed" },
+      { type: "text", text: "answer" }
+    ]))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it.each([
+    ["successful", [
+      { type: "web_search_result", url: "https://example.test", title: "Example" }
+    ]],
+    ["failed", { type: "web_search_tool_result_error", error_code: "unavailable" }]
+  ] as const)("preserves a documented %s inline server web-search pair", async (_name, searchContent) => {
+    const h = harness([ok(grokHelp), ok(grokStreamWithAssistantContent("end_turn", [
+      { type: "server_tool_use", id: "search-1", name: "web_search", input: { query: "example" } },
+      { type: "web_search_tool_result", tool_use_id: "search-1", content: searchContent },
+      { type: "text", text: "answer" }
+    ]))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it.each([
+    ["tool use under end_turn", "end_turn", [{ type: "tool_use", id: "call", name: "read_file", input: {} }, { type: "text", text: "answer" }]],
+    ["text without tool use under tool_use", "tool_use", [{ type: "text", text: "I need a tool." }]],
+    ["thinking without tool use under tool_use", "tool_use", [{ type: "thinking", thinking: "I need a tool." }]],
+    ["thinking without final text under end_turn", "end_turn", [{ type: "thinking", thinking: "I reached a conclusion." }]],
+    ["unpaired server tool use", "end_turn", [{ type: "server_tool_use", id: "search", name: "web_search", input: { query: "example" } }, { type: "text", text: "answer" }]],
+    ["mismatched server tool result", "end_turn", [
+      { type: "server_tool_use", id: "search-1", name: "web_search", input: { query: "example" } },
+      { type: "web_search_tool_result", tool_use_id: "search-2", content: [] },
+      { type: "text", text: "answer" }
+    ]],
+    ["empty terminal content", "end_turn", []]
+  ] as const)("rejects inconsistent assistant content: %s", async (_name, stopReason, content) => {
+    const h = harness([ok(grokHelp), ok(grokStreamWithAssistantContent(stopReason, [...content]))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
   });
 
   it.each([

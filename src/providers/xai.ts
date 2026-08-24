@@ -39,6 +39,7 @@ interface ParsedStream {
 type StreamParseResult = { parsed: ParsedStream } | { diagnostics: ProviderDiagnosticCode };
 type StreamRecordsResult = { records: Record<string, unknown>[] } | { diagnostics: ProviderDiagnosticCode };
 type AssistantTextResult = { text: string; terminal: boolean } | { diagnostics: ProviderDiagnosticCode };
+type StreamLifecycle = "uninitialized" | "pre-terminal" | "awaiting-result" | "completed";
 
 function versionFrom(value: string): string | undefined {
   return value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
@@ -217,40 +218,47 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
   const recordsResult = streamRecords(stdout);
   if ("diagnostics" in recordsResult) return recordsResult;
   const { records } = recordsResult;
-  let initialized = false;
+  let lifecycle: StreamLifecycle = "uninitialized";
   let terminalAssistantText: string | undefined;
   let resultRecord: Record<string, unknown> | undefined;
 
   for (const record of records) {
-    if (resultRecord !== undefined || typeof record.type !== "string") return { diagnostics: "xai-stream-invalid-order" };
-    if (record.type === "system") {
-      if (record.subtype === "init") {
-        if (initialized) return { diagnostics: "xai-stream-invalid-order" };
-        if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.init)) return { diagnostics: "xai-stream-model-mismatch" };
-        initialized = true;
-} else if (record.subtype !== "compact_boundary" || !initialized) return { diagnostics: "xai-stream-invalid-order" };
-else if (frameIdentityMismatch(record, modelId, frameIdentitySchemas["compact-boundary"])) return { diagnostics: "xai-stream-model-mismatch" };
+    if (typeof record.type !== "string" || lifecycle === "completed") return { diagnostics: "xai-stream-invalid-order" };
+
+    if (lifecycle === "awaiting-result") {
+      if (record.type !== "result") return { diagnostics: "xai-stream-invalid-order" };
+      if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.result)) return { diagnostics: "xai-stream-model-mismatch" };
+      resultRecord = record;
+      lifecycle = "completed";
       continue;
     }
-    if (!initialized) return { diagnostics: "xai-stream-invalid-order" };
+
+    if (record.type === "system") {
+      if (record.subtype === "init") {
+        if (lifecycle !== "uninitialized") return { diagnostics: "xai-stream-invalid-order" };
+        if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.init)) return { diagnostics: "xai-stream-model-mismatch" };
+        lifecycle = "pre-terminal";
+      } else if (record.subtype !== "compact_boundary" || lifecycle !== "pre-terminal") return { diagnostics: "xai-stream-invalid-order" };
+      else if (frameIdentityMismatch(record, modelId, frameIdentitySchemas["compact-boundary"])) return { diagnostics: "xai-stream-model-mismatch" };
+      continue;
+    }
+    if (lifecycle !== "pre-terminal") return { diagnostics: "xai-stream-invalid-order" };
     if (record.type === "assistant") {
       if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.assistant)) return { diagnostics: "xai-stream-model-mismatch" };
       const assistant = textFromAssistant(record, modelId);
       if ("diagnostics" in assistant) return assistant;
       if (assistant.terminal) {
-        if (terminalAssistantText !== undefined) return { diagnostics: "xai-stream-terminal-invalid" };
         terminalAssistantText = assistant.text;
+        lifecycle = "awaiting-result";
       }
       continue;
     }
-if (record.type === "user") {
-if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.user)) return { diagnostics: "xai-stream-model-mismatch" };
-continue;
-}
-    if (record.type === "result") {
-      if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.result)) return { diagnostics: "xai-stream-model-mismatch" };
-      resultRecord = record;
+    if (record.type === "user") {
+      if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.user)) return { diagnostics: "xai-stream-model-mismatch" };
       continue;
+    }
+    if (record.type === "result") {
+      return { diagnostics: "xai-stream-invalid-order" };
     }
     return { diagnostics: "xai-stream-invalid-order" };
   }

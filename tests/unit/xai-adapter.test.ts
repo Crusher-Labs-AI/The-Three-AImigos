@@ -77,6 +77,36 @@ function grokStreamWithNonterminalFrame(type: "user" | "compact-boundary", model
   });
 }
 
+function grokStreamWithAssistantToolUse(): Record<string, unknown> {
+  return {
+    type: "assistant",
+    message: {
+      model: "grok-4.6",
+      content: [{ type: "tool_use", id: "tool", name: "read_file", input: {} }],
+      stop_reason: "tool_use"
+    }
+  };
+}
+
+function grokStreamWithPostTerminalFrame(type: "user" | "compact-boundary" | "assistant-tool-use" | "second-init" | "unknown"): string {
+  return mutateGrokStream(records => {
+    const frame: Record<string, unknown> = type === "user"
+      ? { type: "user", model: "grok-4.6" }
+      : type === "compact-boundary"
+        ? { type: "system", subtype: "compact_boundary", model: "grok-4.6" }
+        : type === "assistant-tool-use"
+          ? grokStreamWithAssistantToolUse()
+          : type === "second-init"
+            ? { type: "system", subtype: "init", model: "grok-4.6" }
+            : { type: "progress" };
+    records.splice(2, 0, frame);
+  });
+}
+
+function grokStreamWithPreTerminalAssistantToolUse(): string {
+  return mutateGrokStream(records => { records.splice(1, 0, grokStreamWithAssistantToolUse()); });
+}
+
 describe("xAI adapter and default registry", () => {
   it("reports missing xAI as optional-unavailable", async () => {
     const h = harness([{ ...ok(), exitCode: 1 }]);
@@ -351,6 +381,23 @@ describe("xAI adapter and default registry", () => {
 
   it("accepts the live selected-alias and build-identity stream", async () => {
     const h = harness([ok(grokHelp), ok(grokLiveMixedIdentityStream())]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it.each(["user", "compact-boundary", "assistant-tool-use", "second-init", "unknown"] as const)("rejects an identity-valid post-terminal %s frame", async type => {
+    const h = harness([ok(grokHelp), ok(grokStreamWithPostTerminalFrame(type))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-invalid-order" });
+  });
+
+  it.each(["user", "compact-boundary", "assistant-tool-use"] as const)("preserves a valid pre-terminal %s frame", async type => {
+    const stdout = type === "assistant-tool-use"
+      ? grokStreamWithPreTerminalAssistantToolUse()
+      : grokStreamWithNonterminalFrame(type, "grok-4.6");
+    const h = harness([ok(grokHelp), ok(stdout)]);
 
     await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
       .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });

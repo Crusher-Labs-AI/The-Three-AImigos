@@ -165,6 +165,10 @@ function isNonBlankString(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
+function hasOwn(record: Record<string, unknown>, property: "error" | "errors"): boolean {
+  return Object.prototype.hasOwnProperty.call(record, property);
+}
+
 function validWebSearchResultContent(value: unknown): boolean {
   if (Array.isArray(value)) {
     return value.every(entry => isPlainRecord(entry)
@@ -181,6 +185,7 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): As
   const message = record.message;
   if (!isPlainRecord(message)) return { diagnostics: "xai-stream-terminal-invalid" };
   const messageRecord = message;
+  if (hasOwn(messageRecord, "error")) return { diagnostics: "xai-stream-terminal-invalid" };
   if (!isSelectedOrBuildModel(messageRecord.model, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
   if (!Array.isArray(messageRecord.content)) return { diagnostics: "xai-stream-terminal-invalid" };
   if (messageRecord.stop_reason !== "tool_use" && messageRecord.stop_reason !== "end_turn") return { diagnostics: "xai-stream-terminal-invalid" };
@@ -295,6 +300,7 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
     if (lifecycle === "awaiting-result") {
       if (record.type !== "result") return { diagnostics: "xai-stream-invalid-order" };
       if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.result)) return { diagnostics: "xai-stream-model-mismatch" };
+      if (hasOwn(record, "error") || hasOwn(record, "errors")) return { diagnostics: "xai-stream-terminal-invalid" };
       resultRecord = record;
       lifecycle = "completed";
       continue;
@@ -304,6 +310,7 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
       if (record.subtype === "init") {
         if (lifecycle !== "uninitialized") return { diagnostics: "xai-stream-invalid-order" };
         if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.init)) return { diagnostics: "xai-stream-model-mismatch" };
+        if (hasOwn(record, "error")) return { diagnostics: "xai-stream-terminal-invalid" };
         lifecycle = "pre-terminal";
       } else if (record.subtype !== "compact_boundary" || lifecycle !== "pre-terminal") return { diagnostics: "xai-stream-invalid-order" };
       else if (frameIdentityMismatch(record, modelId, frameIdentitySchemas["compact-boundary"])) return { diagnostics: "xai-stream-model-mismatch" };
@@ -312,6 +319,7 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
     if (lifecycle !== "pre-terminal") return { diagnostics: "xai-stream-invalid-order" };
     if (record.type === "assistant") {
       if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.assistant)) return { diagnostics: "xai-stream-model-mismatch" };
+      if (hasOwn(record, "error")) return { diagnostics: "xai-stream-terminal-invalid" };
       const assistant = textFromAssistant(record, modelId);
       if ("diagnostics" in assistant) return assistant;
       if (assistant.terminal) {

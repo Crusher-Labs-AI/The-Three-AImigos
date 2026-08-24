@@ -148,7 +148,7 @@ function contentWithOwnedError(
   return content;
 }
 
-async function withObjectPrototypeProperty(name: "signature" | "error", value: unknown, action: () => Promise<void>): Promise<void> {
+async function withObjectPrototypeProperty(name: "signature" | "error" | "errors", value: unknown, action: () => Promise<void>): Promise<void> {
   const previous = Object.getOwnPropertyDescriptor(Object.prototype, name);
   Object.defineProperty(Object.prototype, name, { configurable: true, writable: true, value });
   try {
@@ -553,6 +553,80 @@ describe("xAI adapter and default registry", () => {
     expect(result).toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
     expect(JSON.stringify(result)).not.toContain(sensitiveError);
   });
+
+  const owningErrorLocations: readonly [string, (records: Record<string, unknown>[], error: unknown) => void][] = [
+    ["initialization", (records, error) => { requiredGrokRecord(records, 0).error = error; }],
+    ["assistant frame", (records, error) => { requiredGrokRecord(records, 1).error = error; }],
+    ["assistant message", (records, error) => {
+      const message = requiredGrokRecord(records, 1).message;
+      if (message === null || typeof message !== "object" || Array.isArray(message)) throw new Error("missing assistant message");
+      (message as Record<string, unknown>).error = error;
+    }],
+    ["result", (records, error) => { requiredGrokRecord(records, 2).error = error; }]
+  ];
+
+  for (const [location, addError] of owningErrorLocations) {
+    it.each([
+      ["null", null],
+      ["structured", { message: `secret-${location}` }]
+    ] as const)(`rejects an owned %s error on the ${location}`, async (_case, error) => {
+      const stdout = mutateGrokStream(records => { addError(records, error); });
+      const h = harness([ok(grokHelp), ok(stdout)]);
+
+      const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+      expect(result).toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
+      expect(JSON.stringify(result)).not.toContain(`secret-${location}`);
+    });
+  }
+
+  it.each([
+    ["empty", []],
+    ["populated", ["result-errors-secret"]],
+    ["malformed", null]
+  ] as const)("rejects an owned %s errors field on a claimed successful result", async (_case, errors) => {
+    const stdout = mutateGrokStream(records => { requiredGrokRecord(records, 2).errors = errors; });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
+    expect(JSON.stringify(result)).not.toContain("result-errors-secret");
+  });
+
+  it.each(["error", "errors"] as const)("ignores an inherited ambient %s field on otherwise valid owning surfaces", async field => {
+    const ambientSecret = `ambient-${field}-secret`;
+    const inheritedValue = field === "error" ? { message: ambientSecret } : [ambientSecret];
+    await withObjectPrototypeProperty(field, inheritedValue, async () => {
+      const h = harness([ok(grokHelp), ok(grokStream())]);
+
+      const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+      expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+      expect(JSON.stringify(result)).not.toContain(ambientSecret);
+    });
+  });
+
+  for (const [location, addError] of owningErrorLocations) {
+    it(`preserves model-identity diagnostic causality when the ${location} also owns error evidence`, async () => {
+      const sensitiveError = `identity-${location}-secret`;
+      const stdout = mutateGrokStream(records => {
+        addError(records, { message: sensitiveError });
+        if (location === "initialization") requiredGrokRecord(records, 0).model = "grok-4.3";
+        else if (location === "assistant frame") requiredGrokRecord(records, 1).model = "grok-4.3";
+        else if (location === "assistant message") {
+          const message = requiredGrokRecord(records, 1).message as Record<string, unknown>;
+          message.model = "grok-4.3";
+        } else requiredGrokRecord(records, 2).modelUsage = { "grok-4.3": { inputTokens: 10, outputTokens: 4 } };
+      });
+      const h = harness([ok(grokHelp), ok(stdout)]);
+
+      const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+      expect(result).toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+      expect(JSON.stringify(result)).not.toContain(sensitiveError);
+    });
+  }
 
   it("does not accept an inherited nonblank thinking signature", async () => {
     await withObjectPrototypeProperty("signature", "ambient-signature", async () => {

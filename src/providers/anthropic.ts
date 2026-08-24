@@ -37,14 +37,17 @@ function anthropicAuth(value: string): ProviderAuthentication {
 }
 
 function observedAnthropicModel(envelope: Record<string, unknown>, requestedModelId: string): string | undefined {
-  if (typeof envelope.model === "string" && envelope.model.trim() !== "") return envelope.model;
-  const modelUsage = envelope.modelUsage;
-  if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return undefined;
-  const modelIds = Object.entries(modelUsage)
-    .filter(([modelId, usage]) => modelId.trim() !== "" && usage !== null && typeof usage === "object" && !Array.isArray(usage))
-    .map(([modelId]) => modelId);
-  if (modelIds.includes(requestedModelId)) return requestedModelId;
-  return modelIds.length === 1 ? modelIds[0] : undefined;
+  const hasModel = Object.prototype.hasOwnProperty.call(envelope, "model");
+  const hasModelUsage = Object.prototype.hasOwnProperty.call(envelope, "modelUsage");
+  if (!hasModel && !hasModelUsage) return undefined;
+  if (hasModel && (typeof envelope.model !== "string" || envelope.model.trim() === "" || envelope.model !== requestedModelId)) return undefined;
+  if (hasModelUsage) {
+    const modelUsage = envelope.modelUsage;
+    if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return undefined;
+    const requestedUsage = (modelUsage as Record<string, unknown>)[requestedModelId];
+    if (requestedUsage === null || typeof requestedUsage !== "object" || Array.isArray(requestedUsage)) return undefined;
+  }
+  return requestedModelId;
 }
 
 function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderInvocationResult["state"] | undefined {

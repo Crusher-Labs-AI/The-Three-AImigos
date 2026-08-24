@@ -440,3 +440,74 @@ The Task 24 documentation review found that the catalog now states the intended 
 - Regenerate the full `origin/main..HEAD` package and obtain another independent whole-branch review.
 - Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
 - All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.
+
+## Whole-Branch Review Round 6 Remediation Addendum
+
+The sixth whole-branch review at `59e8878` confirmed every prior finding was addressed and found three additional Important fail-open parser-shape gaps plus one Minor interruption-recovery defect. The controlled live smoke remains blocked.
+
+### Task 28: OpenAI Nested Item Shape Validation
+
+**Files:**
+- Modify: `src/providers/openai.ts`
+- Modify: `tests/unit/openai-adapter.test.ts`
+
+**Behavior:**
+- Validate every `item.completed` payload before interpreting or ignoring it.
+- Reject a missing, null, primitive, array, or otherwise unrecognized/invalid item instead of allowing another valid message in the stream to mask it.
+- Preserve documented valid progress and agent-message events and return a narrow safe stream diagnostic without retaining raw content.
+
+**Tests:**
+- First witness a malformed nested item followed by a valid message and completed turn being accepted.
+- Cover mixed streams containing missing, null, primitive, array, unknown, and malformed recognized item payloads, while preserving known valid item types.
+
+### Task 29: Anthropic Contradictory Error Envelope
+
+**Files:**
+- Modify: `src/providers/anthropic.ts`
+- Modify: `tests/unit/anthropic-adapter.test.ts`
+
+**Behavior:**
+- Treat a present provider error field as incompatible with a success envelope even when success subtype and `is_error:false` are present.
+- Return `malformed-response` with `provider-output-invalid` and never retain error content.
+- Preserve valid prose and structured-output success envelopes.
+
+**Tests:**
+- First witness a success envelope carrying `error:{message:"denied"}` being accepted.
+- Cover contradictory prose and structured-output envelopes plus ordinary successes and non-leakage.
+
+### Task 30: xAI Assistant Content-Block Contract
+
+**Files:**
+- Modify: `src/providers/xai.ts`
+- Modify: `tests/unit/xai-adapter.test.ts`
+
+**Behavior:**
+- Define and enforce the allowed assistant content-block shapes for pre-terminal and terminal lifecycle states.
+- Preserve verified valid pre-terminal text/thinking/tool-use behavior.
+- Reject error, unknown, malformed, and terminal tool-use/inconsistent blocks with `xai-stream-terminal-invalid` when they contradict terminal completion.
+- Never retain raw block contents.
+
+**Tests:**
+- First witness an error block plus matching text under `end_turn` being accepted.
+- Cover error, unknown, malformed, and tool-use blocks across pre-terminal and terminal stop reasons, preserving only documented valid combinations.
+
+### Task 31: Gemini Interrupted Access Recovery
+
+**Files:**
+- Modify: `src/providers/google-gemini.ts`
+- Modify: `tests/unit/google-adapters.test.ts`
+
+**Behavior:**
+- Return retry recovery for timed-out or canceled Gemini access probes.
+- Preserve authentication recovery for ordinary probe rejection where it remains causal.
+
+**Tests:**
+- First witness timeout and cancellation returning authenticate recovery.
+- Add exact timeout, cancellation, and ordinary nonzero recovery assertions.
+
+### Task 32: Final Verification, Review, and Controlled Smoke
+
+- Run focused provider/orchestration/recorder/documentation suites, standalone `npm run verify`, and dashboard browser verification.
+- Regenerate the full `origin/main..HEAD` package and obtain another independent whole-branch review that re-verdicts every prior finding and performs a fresh adversarial pass.
+- Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
+- All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

@@ -9,6 +9,15 @@ import type { ProviderInvocation, ProviderProcessRunner } from "../../src/provid
 import { createProcessRunner, type ProcessRequest, type ProcessResult } from "../../src/runtime/process-runner.js";
 
 const ok = (stdout = ""): ProcessResult => ({ exitCode: 0, stdout, stderr: "", timedOut: false, canceled: false });
+const codexUsage = {
+  input_tokens: 10,
+  cached_input_tokens: 2,
+  cache_write_input_tokens: 1,
+  output_tokens: 4,
+  reasoning_output_tokens: 3
+} as const;
+const validTurnCompleted = JSON.stringify({ type: "turn.completed", usage: codexUsage });
+
 function harness(results: ProcessResult[]) {
   const requests: ProcessRequest[] = [];
   const run: ProviderProcessRunner = request => { requests.push(request); return Promise.resolve(results.shift() ?? ok()); };
@@ -64,11 +73,121 @@ describe("OpenAI adapter", () => {
   });
 
   it("keeps a successful OpenAI result diagnostic-free", async () => {
-    const result = await harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}')]).adapter.invoke({
+    const result = await harness([ok(`{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n${validTurnCompleted}`)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
     });
     expect(result).toMatchObject({ state: "completed", output: "answer" });
     expect(result).not.toHaveProperty("diagnostics");
+  });
+
+  it.each([
+    ["missing usage", undefined],
+    ["null usage", null],
+    ["primitive usage", "tokens"],
+    ["array usage", []],
+    ["empty usage", {}],
+    ["partial usage", { input_tokens: 10, cached_input_tokens: 2, cache_write_input_tokens: 1, output_tokens: 4 }]
+  ])("rejects turn.completed with %s instead of estimating provider accounting", async (_label, usage) => {
+    const terminal: Record<string, unknown> = { type: "turn.completed" };
+    if (usage !== undefined) terminal.usage = usage;
+    const stdout = [
+      '{"type":"item.completed","item":{"type":"agent_message","text":"sensitive-answer"}}',
+      JSON.stringify(terminal)
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toContain("sensitive-answer");
+  });
+
+  it.each([
+    "input_tokens",
+    "cached_input_tokens",
+    "cache_write_input_tokens",
+    "output_tokens",
+    "reasoning_output_tokens"
+  ] as const)("rejects turn.completed when required usage counter %s is missing", async field => {
+    const usage: Record<string, number> = { ...codexUsage };
+    Reflect.deleteProperty(usage, field);
+    const stdout = [
+      '{"type":"item.completed","item":{"type":"agent_message","text":"sensitive-answer"}}',
+      JSON.stringify({ type: "turn.completed", usage })
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toContain("sensitive-answer");
+  });
+
+  it.each([
+    ["negative", -1],
+    ["non-finite", "1e400"],
+    ["non-integer", 0.5],
+    ["unsafe integer", Number.MAX_SAFE_INTEGER + 1]
+  ] as const)("rejects %s values for every required turn.completed usage counter", async (_label, invalid) => {
+    for (const field of Object.keys(codexUsage)) {
+      const usage: Record<string, number> = { ...codexUsage, [field]: typeof invalid === "string" ? 0 : invalid };
+      const serializedUsage = JSON.stringify(usage);
+      const encodedUsage = typeof invalid === "string"
+        ? serializedUsage.replace(`"${field}":0`, `"${field}":${invalid}`)
+        : serializedUsage;
+      const stdout = [
+        '{"type":"item.completed","item":{"type":"agent_message","text":"sensitive-answer"}}',
+        `{"type":"turn.completed","usage":${encodedUsage}}`
+      ].join("\n");
+      const result = await harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      });
+      expect(result, field).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+      expect(JSON.stringify(result), field).not.toContain("sensitive-answer");
+    }
+  });
+
+  it("rejects inherited terminal usage and inherited required counters, then restores prototype descriptors", async () => {
+    const properties = ["usage", ...Object.keys(codexUsage)];
+    for (const property of properties) {
+      const previous = Object.getOwnPropertyDescriptor(Object.prototype, property);
+      const inheritedValue = property === "usage" ? codexUsage : codexUsage[property as keyof typeof codexUsage];
+      Object.defineProperty(Object.prototype, property, { configurable: true, value: inheritedValue, writable: true });
+      try {
+        const usage = property === "usage"
+          ? undefined
+          : Object.fromEntries(Object.entries(codexUsage).filter(([field]) => field !== property));
+        const terminal = usage === undefined ? { type: "turn.completed" } : { type: "turn.completed", usage };
+        const stdout = [
+          '{"type":"item.completed","item":{"type":"agent_message","text":"sensitive-answer"}}',
+          JSON.stringify(terminal)
+        ].join("\n");
+        const result = await harness([ok(stdout)]).adapter.invoke({
+          role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+        });
+        expect(result, property).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+        expect(JSON.stringify(result), property).not.toContain("sensitive-answer");
+      } finally {
+        if (previous === undefined) Reflect.deleteProperty(Object.prototype, property);
+        else Object.defineProperty(Object.prototype, property, previous);
+      }
+      expect(Object.getOwnPropertyDescriptor(Object.prototype, property)).toEqual(previous);
+    }
+  });
+
+  it("maps a complete v0.148 usage record exactly without retaining validation-only counters or metadata", async () => {
+    const stdout = [
+      '{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}',
+      JSON.stringify({ type: "turn.completed", usage: { ...codexUsage, metadata: "must-not-leak" } })
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({
+      state: "completed",
+      usage: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 4, reporting: "exact" }
+    });
+    expect(result.usage).not.toHaveProperty("cacheWriteInputTokens");
+    expect(result.usage).not.toHaveProperty("reasoningOutputTokens");
+    expect(JSON.stringify(result)).not.toMatch(/metadata|must-not-leak/);
   });
 
   it.each([
@@ -166,7 +285,7 @@ describe("OpenAI adapter", () => {
     const previous = Object.getOwnPropertyDescriptor(Object.prototype, property);
     Object.defineProperty(Object.prototype, property, { configurable: true, value, writable: true });
     try {
-      const stdout = '{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","usage":{}}';
+      const stdout = `{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n${validTurnCompleted}`;
       await expect(harness([ok(stdout)]).adapter.invoke({
         role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
       })).resolves.toMatchObject({ state: "completed", output: "answer" });
@@ -179,7 +298,7 @@ describe("OpenAI adapter", () => {
   it("preserves harmless own metadata on agent-message and completed-turn success records", async () => {
     const stdout = [
       JSON.stringify({ type: "item.completed", item: { id: "item_message", type: "agent_message", text: "answer", status: "completed", metadata: { sequence: 1 } }, status: "completed", metadata: { sequence: 2 } }),
-      JSON.stringify({ type: "turn.completed", usage: {}, status: "completed", metadata: { sequence: 3 } })
+      JSON.stringify({ type: "turn.completed", usage: codexUsage, status: "completed", metadata: { sequence: 3 } })
     ].join("\n");
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
@@ -196,7 +315,7 @@ describe("OpenAI adapter", () => {
     ];
     const stdout = [
       ...completedItems.map(item => JSON.stringify({ type: "item.completed", item })),
-      '{"type":"turn.completed","usage":{}}'
+      validTurnCompleted
     ].join("\n");
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
@@ -251,7 +370,7 @@ describe("OpenAI adapter", () => {
     const stdout = [
       malformedItem,
       '{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}',
-      '{"type":"turn.completed"}'
+      validTurnCompleted
     ].join("\n");
     const result = await harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
@@ -272,7 +391,7 @@ describe("OpenAI adapter", () => {
     ];
     const stdout = [
       ...completedItems.map(item => JSON.stringify({ type: "item.completed", item })),
-      '{"type":"turn.completed"}'
+      validTurnCompleted
     ].join("\n");
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
@@ -302,7 +421,7 @@ describe("OpenAI adapter", () => {
   });
 
   it("retains the repository's legacy id-less agent-message compatibility only", async () => {
-    const stdout = '{"type":"item.completed","item":{"type":"agent_message","text":"legacy answer"}}\n{"type":"turn.completed"}';
+    const stdout = `{"type":"item.completed","item":{"type":"agent_message","text":"legacy answer"}}\n${validTurnCompleted}`;
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
     })).resolves.toMatchObject({ state: "completed", output: "legacy answer" });
@@ -315,7 +434,7 @@ describe("OpenAI adapter", () => {
     const stdout = [
       JSON.stringify({ type: "item.completed", item }),
       '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
-      '{"type":"turn.completed"}'
+      validTurnCompleted
     ].join("\n");
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
@@ -330,11 +449,56 @@ describe("OpenAI adapter", () => {
     const stdout = [
       JSON.stringify({ type: "item.completed", item: { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, ...arm } }),
       '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
-      '{"type":"turn.completed","usage":{}}'
+      validTurnCompleted
     ].join("\n");
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
     })).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each([
+    ["missing result content", { result: { structured_content: null }, error: null, status: "completed" }],
+    ["null result content", { result: { content: null, structured_content: null }, error: null, status: "completed" }],
+    ["primitive result content", { result: { content: "sensitive-content", structured_content: null }, error: null, status: "completed" }],
+    ["object result content", { result: { content: { type: "text" }, structured_content: null }, error: null, status: "completed" }],
+    ["missing transport message", { result: null, error: {}, status: "failed" }],
+    ["null transport message", { result: null, error: { message: null }, status: "failed" }],
+    ["non-string transport message", { result: null, error: { message: 42 }, status: "failed" }]
+  ])("rejects an MCP producer arm with %s without retaining nested or answer payloads", async (_label, arm) => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item: { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, ...arm } }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"sensitive-answer"}}',
+      validTurnCompleted
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/sensitive-content|sensitive-answer/);
+  });
+
+  it.each([
+    ["content", { result: { structured_content: null }, error: null, status: "completed" }, []],
+    ["message", { result: null, error: {}, status: "failed" }, "sensitive-inherited-message"]
+  ] as const)("rejects an MCP producer arm whose nested %s field is inherited and restores its descriptor", async (property, arm, inheritedValue) => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, property);
+    Object.defineProperty(Object.prototype, property, { configurable: true, value: inheritedValue, writable: true });
+    try {
+      const stdout = [
+        JSON.stringify({ type: "item.completed", item: { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, ...arm } }),
+        '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"sensitive-answer"}}',
+        validTurnCompleted
+      ].join("\n");
+      const result = await harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      });
+      expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+      expect(JSON.stringify(result)).not.toMatch(/sensitive-inherited-message|sensitive-answer/);
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, property);
+      else Object.defineProperty(Object.prototype, property, previous);
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, property)).toEqual(previous);
   });
 
   it.each([
@@ -414,7 +578,7 @@ describe("OpenAI adapter", () => {
     const stdout = [
       JSON.stringify({ type: "item.completed", item: { id: "item_search", type: "web_search", query: "query", action } }),
       '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
-      '{"type":"turn.completed"}'
+      validTurnCompleted
     ].join("\n");
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
@@ -445,7 +609,7 @@ describe("OpenAI adapter", () => {
     const stdout = [
       JSON.stringify({ type: "item.completed", item: collabItem }),
       '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
-      '{"type":"turn.completed"}'
+      validTurnCompleted
     ].join("\n");
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
@@ -534,7 +698,7 @@ describe("OpenAI adapter", () => {
       return ok([
         '{"type":"item.completed","item":{"type":"agent_message","text":"progress"}}',
         JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: finalOutput } }),
-        '{"type":"turn.completed","model":"gpt-explicit","usage":{}}'
+        JSON.stringify({ type: "turn.completed", model: "gpt-explicit", usage: codexUsage })
       ].join("\n"));
     };
     const invocation = {
@@ -606,7 +770,7 @@ describe("OpenAI adapter", () => {
   });
 
   it("verifies the supported model only through an explicitly approved read-only probe", async () => {
-    const h = harness([ok("2.0.0"), ok("Logged in"), ok('{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}')]);
+    const h = harness([ok("2.0.0"), ok("Logged in"), ok(`{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`)]);
     await expect(h.adapter.validateModel("gpt-5.5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gpt-5.5", availability: "verified", recovery: [] });
     expect(h.requests.map(request => request.args)).toEqual([["--version"], ["login", "status"], ["exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--output-last-message", expect.stringMatching(/three-aimigos-codex-probe-[0-9a-f-]+\.txt$/i), "--model", "gpt-5.5", "--sandbox", "read-only", "--json", "-"]]);
@@ -614,7 +778,7 @@ describe("OpenAI adapter", () => {
   });
 
   it("verifies another documented OpenAI version with the exact selected model", async () => {
-    const h = harness([ok("2.0.0"), ok("Logged in"), ok('{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}')]);
+    const h = harness([ok("2.0.0"), ok("Logged in"), ok(`{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`)]);
     await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
     expect(h.requests.at(-1)?.args).toEqual(["exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--output-last-message", expect.stringMatching(/three-aimigos-codex-probe-[0-9a-f-]+\.txt$/i), "--model", "gpt-5.6-sol", "--sandbox", "read-only", "--json", "-"]);
@@ -622,7 +786,7 @@ describe("OpenAI adapter", () => {
   });
 
   it("verifies a completed Codex turn after a Windows cleanup timeout only when the exact receipt agrees", async () => withTempDirectory(async cwd => {
-    const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
+    const completedTurn = `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`;
     let receiptPath: string | undefined;
     const run: ProviderProcessRunner = async request => {
       if (request.args[0] === "--version") return ok("0.147.0");
@@ -639,7 +803,7 @@ describe("OpenAI adapter", () => {
   }));
 
   it("does not verify a completed Codex turn after a timeout when its receipt is missing", async () => withTempDirectory(async cwd => {
-    const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
+    const completedTurn = `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`;
     const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(completedTurn), exitCode: 1, timedOut: true }]);
 
     await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: h.run } }))
@@ -647,7 +811,7 @@ describe("OpenAI adapter", () => {
   }));
 
   it("does not let an agreeing receipt override an ordinary nonzero Codex exit", async () => withTempDirectory(async cwd => {
-    const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
+    const completedTurn = `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`;
     let receiptPath: string | undefined;
     const run: ProviderProcessRunner = async request => {
       if (request.args[0] === "--version") return ok("0.147.0");
@@ -719,8 +883,8 @@ describe("OpenAI adapter", () => {
     ["a fatal event", '{"type":"error","message":"unavailable"}', {}, ["retry"]],
     ["malformed JSON", "{broken", {}, ["retry"]],
     ["a conflicting partial assistant response", '{"type":"thread.started","thread_id":"probe"}\n{"type":"turn.started"}\n{"type":"item.completed","item":{"type":"agent_message","text":"NOT OK"}}', {}, ["retry"]],
-    ["duplicate messages", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', {}, ["retry"]],
-    ["an observed-model mismatch", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","model":"gpt-5.5","usage":{}}', {}, ["choose-model"]]
+    ["duplicate messages", `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`, {}, ["retry"]],
+    ["an observed-model mismatch", `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${JSON.stringify({ type: "turn.completed", model: "gpt-5.5", usage: codexUsage })}`, {}, ["choose-model"]]
   ] as const)("does not let an exact final-message receipt override %s", async (_label, stdout, flags, recovery) => withTempDirectory(async cwd => {
     const run: ProviderProcessRunner = async request => {
       if (request.args[0] === "--version") return ok("codex-cli 0.147.0");
@@ -750,7 +914,7 @@ describe("OpenAI adapter", () => {
   }));
 
   it("does not verify when complete JSONL and the final-message receipt disagree", async () => withTempDirectory(async cwd => {
-    const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
+    const completedTurn = `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`;
     const run: ProviderProcessRunner = async request => {
       if (request.args[0] === "--version") return ok("codex-cli 0.147.0");
       if (request.args[0] === "login") return ok("Logged in using ChatGPT");
@@ -765,7 +929,7 @@ describe("OpenAI adapter", () => {
   }));
 
   it.each(["NOT OK", "OK extra", "\u200bOK", " OK", "OK ", "\tOK", "OK\r\n"])('does not verify a clean isolated turn whose response is not exactly OK: "%s"', async output => {
-    const completedTurn = `${JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: output } })}\n{"type":"turn.completed","usage":{}}`;
+    const completedTurn = `${JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: output } })}\n${validTurnCompleted}`;
     const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(completedTurn), exitCode: 1 }]);
 
     await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
@@ -777,7 +941,7 @@ describe("OpenAI adapter", () => {
     ["an error event", '{"type":"error","message":"unavailable"}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', ["retry"]],
     ["a reroute event", '{"type":"model.rerouted"}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', ["retry"]],
     ["an incomplete turn", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}', ["retry"]],
-    ["an observed-model mismatch", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","model":"gpt-5.5","usage":{}}', ["retry"]]
+    ["an observed-model mismatch", `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${JSON.stringify({ type: "turn.completed", model: "gpt-5.5", usage: codexUsage })}`, ["retry"]]
   ] as const)("does not verify %s after a nonzero isolated-probe exit", async (_label, stdout, recovery) => {
     const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(stdout), exitCode: 1 }]);
 
@@ -786,7 +950,7 @@ describe("OpenAI adapter", () => {
   });
 
   it("does not verify a canceled isolated turn even when Codex emitted a clean completion", async () => {
-    const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
+    const completedTurn = `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`;
     const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(completedTurn), exitCode: 1, canceled: true }]);
 
     await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
@@ -800,9 +964,9 @@ describe("OpenAI adapter", () => {
     ["an empty event type", '{"type":""}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
     ["malformed JSON", '{broken\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
     ["a provider error", '{"type":"error","message":"unavailable"}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
-    ["a canceled process", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: true, canceled: true }, "canceled"],
+    ["a canceled process", `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`, { exitCode: 1, timedOut: true, canceled: true }, "canceled"],
     ["an incomplete turn", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}', { exitCode: 1, timedOut: true, canceled: false }, "timed-out"],
-    ["an ordinary nonzero exit", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', { exitCode: 1, timedOut: false, canceled: false }, "failed"]
+    ["an ordinary nonzero exit", `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`, { exitCode: 1, timedOut: false, canceled: false }, "failed"]
   ] as const)("does not accept %s as a completed lingering Codex process", async (_label, stdout, flags, expectedState) => {
     const h = harness([{ ...ok(stdout), ...flags }]);
 
@@ -921,22 +1085,23 @@ describe("OpenAI adapter", () => {
   });
 
   it("permits normal lifecycle and progress items before a terminal event", async () => {
-    const h = harness([ok('{"type":"thread.started"}\n{"type":"turn.started"}\n{"type":"item.started","item":{"type":"reasoning"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","usage":{}}')]);
+    const h = harness([ok(`{"type":"thread.started"}\n{"type":"turn.started"}\n{"type":"item.started","item":{"type":"reasoning"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n${validTurnCompleted}`)]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "completed", output: "answer", usage: { inputTokens: 2, outputTokens: 2, totalTokens: 4, reporting: "partial-estimate" }, recovery: [] });
+      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "completed", output: "answer", usage: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 4, reporting: "exact" }, recovery: [] });
   });
 
   it("maps usage from Codex's completed turn without retaining its event payload", async () => {
-    const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":2,"output_tokens":4,"total_tokens":14,"api_key":"must-not-leak"}}')]);
+    const h = harness([ok(`{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n${JSON.stringify({ type: "turn.completed", usage: { ...codexUsage, api_key: "must-not-leak" } })}`)]);
     const result = await h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
-    expect(result).toMatchObject({ state: "completed", usage: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 4, totalTokens: 14, reporting: "exact" } });
+    expect(result).toMatchObject({ state: "completed", usage: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 4, reporting: "exact" } });
+    expect(result.usage).not.toHaveProperty("totalTokens");
     expect(JSON.stringify(result)).not.toMatch(/api_key|must-not-leak/);
   });
 
   it("accepts the documented no-model terminal and preserves an observed substitute for orchestration to reject", async () => {
     const h = harness([
-      ok('{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}'),
-      ok('{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","model":"gpt-substitute"}')
+      ok(`{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n${validTurnCompleted}`),
+      ok(`{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n${JSON.stringify({ type: "turn.completed", model: "gpt-substitute", usage: codexUsage })}`)
     ]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
       .resolves.toMatchObject({ state: "completed", output: "answer" });

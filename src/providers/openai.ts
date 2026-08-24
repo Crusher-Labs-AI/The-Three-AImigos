@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
 import { isOfficialModel } from "../catalog/official-models.js";
 import type { ProviderDiagnosticCode } from "./diagnostics.js";
-import { estimateVisibleTextUsage, parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
+import { parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
 import type {
   ModelAccess,
   ProviderAdapter,
@@ -37,7 +37,7 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
 }
 
 type CodexOutput =
-  | { state: "completed"; output: string; observedModelId?: string; usage?: ProviderTokenUsage }
+  | { state: "completed"; output: string; observedModelId?: string; usage: ProviderTokenUsage }
   | { state: "failed"; diagnostics: ProviderDiagnosticCode }
   | { state: "malformed-response"; diagnostics: ProviderDiagnosticCode; output?: string; observedModelId?: string; usage?: ProviderTokenUsage };
 
@@ -104,6 +104,30 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const hasOwn = (record: Record<string, unknown>, property: string): boolean =>
   Object.prototype.hasOwnProperty.call(record, property);
 
+const codexUsageFields = [
+  "input_tokens",
+  "cached_input_tokens",
+  "cache_write_input_tokens",
+  "output_tokens",
+  "reasoning_output_tokens"
+] as const;
+
+const exactCodexCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+function parseCodexUsage(event: Record<string, unknown>): ProviderTokenUsage | undefined {
+  if (!hasOwn(event, "usage") || !isRecord(event.usage)) return undefined;
+  const usage = event.usage;
+  // Codex serializes i64 counters. Restrict the JS boundary to safe integers so
+  // the normalized accounting cannot silently round an otherwise valid i64.
+  if (!codexUsageFields.every(field => hasOwn(usage, field) && exactCodexCount(usage[field]))) return undefined;
+  return parseTokenUsage({
+    input_tokens: usage.input_tokens,
+    cached_input_tokens: usage.cached_input_tokens,
+    output_tokens: usage.output_tokens
+  });
+}
+
 const contradictoryItemFailureEvidence = (item: Record<string, unknown>): boolean =>
   (item.type !== "error" && item.type !== "mcp_tool_call" && hasOwn(item, "error"))
   || (item.status === "failed"
@@ -155,9 +179,12 @@ const validCollabToolCall = (item: Record<string, unknown>): boolean =>
 
 const validMcpToolCall = (item: Record<string, unknown>): boolean => {
   const validResult = isRecord(item.result)
+    && hasOwn(item.result, "content")
     && Array.isArray(item.result.content)
     && hasOwn(item.result, "structured_content");
-  const validError = isRecord(item.error) && typeof item.error.message === "string";
+  const validError = isRecord(item.error)
+    && hasOwn(item.error, "message")
+    && typeof item.error.message === "string";
   const validCompletedArm = item.status === "completed" && validResult && item.error === null;
   const validFailedResultArm = item.status === "failed" && validResult && item.error === null;
   const validFailedErrorArm = item.status === "failed" && item.result === null && validError;
@@ -215,6 +242,7 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
   let turnCompleted = false;
   let turnFailed = false;
   let invalidOrder = false;
+  let terminalUsageInvalid = false;
   let usage: ProviderTokenUsage | undefined;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
     let parsed: unknown;
@@ -228,7 +256,9 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
       if (turnCompleted || turnFailed) invalidOrder = true;
       turnCompleted = true;
       if (typeof event.model === "string" && event.model.trim() !== "") observedModelId = event.model;
-      usage = parseTokenUsage(event.usage);
+      const parsedUsage = parseCodexUsage(event);
+      if (parsedUsage === undefined) terminalUsageInvalid = true;
+      else usage = parsedUsage;
       if (contradictorySuccessEventEvidence(event)) turnFailed = true;
     }
     if (event.type === "turn.failed" || event.type === "turn.cancelled" || event.type === "turn.canceled" || event.type === "error") {
@@ -265,7 +295,8 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
   if (output !== undefined && output.trim() === "") return malformedCodexOutput("openai-stream-message-blank", observedModelId, usage);
   if (!turnCompleted) return malformedCodexOutput("openai-stream-terminal-missing", observedModelId, usage, output);
   if (messageCount < 1 || output === undefined) return malformedCodexOutput("openai-stream-message-missing", observedModelId, usage, output);
-  return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }), ...(usage === undefined ? {} : { usage }) };
+  if (terminalUsageInvalid || usage === undefined) return malformedCodexOutput("openai-stream-invalid-event", observedModelId, undefined, output);
+  return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }), usage };
 }
 
 async function readProbeReceipt(path: string | undefined): Promise<string | undefined> {
@@ -333,7 +364,7 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
           return { ...base, state: "malformed-response", diagnostics: "openai-receipt-mismatch", recovery: ["retry"] };
         }
         if (parsed.state !== "completed") return { ...base, state: parsed.state, diagnostics: parsed.diagnostics, recovery: ["retry"] };
-        return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage ?? estimateVisibleTextUsage(request.prompt, parsed.output), recovery: [] };
+        return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage, recovery: [] };
       } catch {
         return { ...base, state: "failed", recovery: ["retry"] };
       } finally {

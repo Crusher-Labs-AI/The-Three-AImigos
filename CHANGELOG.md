@@ -4,7 +4,9 @@ All notable project changes will be recorded here.
 
 ## [Unreleased]
 
-No changes recorded after the `1.1.0-beta.16` release preparation.
+- Added allowlisted, privacy-safe provider diagnostics with deterministic persistence for actionable recovery.
+- Hardened OpenAI, Anthropic, Gemini, and xAI adapter and prerequisite validation.
+- These are unreleased source changes after the already-published `1.1.0-beta.16` asset; that asset and its checksum are unchanged and are not altered or relabeled.
 
 ## [1.1.0-beta.16] - 2026-08-18
 

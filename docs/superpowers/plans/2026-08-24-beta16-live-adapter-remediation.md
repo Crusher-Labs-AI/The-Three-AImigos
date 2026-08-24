@@ -412,3 +412,31 @@ The fifth whole-branch review at `fa37a1a` confirmed all prior findings were add
 - Regenerate the full branch package and obtain another independent whole-branch review.
 - Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
 - All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.
+
+## Task 24 Review Remediation Addendum
+
+The Task 24 documentation review found that the catalog now states the intended fail-closed receipt contract, but the isolated Codex probe still accepts completed JSONL after any non-canceled process failure and does not require the receipt to exist. The controlled live smoke remains blocked.
+
+### Task 26: Enforce the Codex Receipt Contract
+
+**Files:**
+- Modify: `src/providers/openai.ts`
+- Modify: `tests/unit/openai-adapter.test.ts`
+- Modify Task 24 documentation only if the enforced wording needs precision
+
+**Behavior:**
+- Preserve ordinary successful completed JSONL without requiring a receipt.
+- Override a failed process state only for a post-turn timeout whose JSONL is complete and whose exact per-run receipt exists and agrees with the completed output.
+- Missing or incomplete JSONL, a missing or mismatched receipt after timeout, ordinary nonzero exit, and cancellation all fail closed with the existing safe process or receipt diagnostic/recovery contract.
+- Preserve receipt cleanup and never persist receipt or provider output text in diagnostics.
+
+**Tests:**
+- First witness timed-out completed JSONL without a receipt and ordinary nonzero completed JSONL being accepted.
+- Cover exact-receipt timeout success, missing-receipt timeout failure, mismatched-receipt timeout failure, ordinary nonzero failure even when a receipt agrees, cancellation failure, and ordinary successful completed JSONL.
+
+### Task 27: Final Verification, Review, and Controlled Smoke
+
+- Run focused xAI, Anthropic, OpenAI, prerequisites, orchestration, and documentation suites; combined high-risk suite; standalone `npm run verify`.
+- Regenerate the full `origin/main..HEAD` package and obtain another independent whole-branch review.
+- Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
+- All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

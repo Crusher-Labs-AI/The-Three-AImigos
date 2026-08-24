@@ -15,6 +15,10 @@ const isStatNumber = (value: unknown): value is number => typeof value === "numb
 const modelStreamStatFields = ["total_tokens", "input_tokens", "output_tokens", "cached", "input"] as const;
 const modelMetricApiFields = ["totalRequests", "totalErrors", "totalLatencyMs"] as const;
 const modelMetricTokenFields = ["input", "prompt", "candidates", "total", "cached", "thoughts", "tool"] as const;
+const toolMetricFields = ["count", "success", "fail", "durationMs"] as const;
+const toolAggregateFields = ["totalCalls", "totalSuccess", "totalFail", "totalDurationMs"] as const;
+const toolDecisionFields = ["accept", "reject", "modify", "auto_accept"] as const;
+const fileMetricFields = ["totalLinesAdded", "totalLinesRemoved"] as const;
 const geminiLlmRoles: ReadonlySet<string> = new Set([
   "main",
   "subagent",
@@ -31,6 +35,7 @@ const geminiLlmRoles: ReadonlySet<string> = new Set([
 ]);
 type GeminiIdentityInspection = "absent" | "invalid" | "selected" | "contradiction";
 type GeminiModelMetrics = Record<string, unknown> & { tokens: Record<string, unknown> };
+type GeminiInvocationStats = Record<string, unknown> & { models: Record<string, unknown> };
 
 function hasStatNumbers(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
   return isPlainRecord(value) && fields.every(field => hasOwn(value, field) && isStatNumber(value[field]));
@@ -47,11 +52,41 @@ function isGeminiRoleMetrics(value: unknown): boolean {
     && hasStatNumbers(value.tokens, modelMetricTokenFields);
 }
 
+function isGeminiStatMap(value: unknown): boolean {
+  return isPlainRecord(value) && Object.values(value).every(isStatNumber);
+}
+
+function isGeminiToolMetrics(value: unknown): boolean {
+  return hasStatNumbers(value, toolMetricFields)
+    && hasOwn(value, "decisions")
+    && hasStatNumbers(value.decisions, toolDecisionFields);
+}
+
+function isGeminiToolAggregate(value: unknown): boolean {
+  return hasStatNumbers(value, toolAggregateFields)
+    && hasOwn(value, "totalDecisions")
+    && hasStatNumbers(value.totalDecisions, toolDecisionFields)
+    && hasOwn(value, "byName")
+    && isPlainRecord(value.byName)
+    && Object.values(value.byName).every(isGeminiToolMetrics);
+}
+
+function isGeminiInvocationStats(value: unknown): value is GeminiInvocationStats {
+  return isPlainRecord(value)
+    && hasOwn(value, "models")
+    && isPlainRecord(value.models)
+    && hasOwn(value, "tools")
+    && isGeminiToolAggregate(value.tools)
+    && hasOwn(value, "files")
+    && hasStatNumbers(value.files, fileMetricFields);
+}
+
 function isGeminiModelMetrics(value: unknown): value is GeminiModelMetrics {
   if (
     !isPlainRecord(value)
     || !hasOwn(value, "api")
     || !hasStatNumbers(value.api, modelMetricApiFields)
+    || (hasOwn(value.api, "errorsByType") && !isGeminiStatMap(value.api.errorsByType))
     || !hasOwn(value, "tokens")
     || !hasStatNumbers(value.tokens, modelMetricTokenFields)
     || !hasOwn(value, "roles")
@@ -85,7 +120,7 @@ function isGeminiStreamStats(value: unknown, modelId: string): boolean {
 }
 
 function geminiUsage(value: unknown, modelId: string): ProviderTokenUsage | undefined {
-  if (!isPlainRecord(value) || !isPlainRecord(value.stats) || !isPlainRecord(value.stats.models)) return undefined;
+  if (!isPlainRecord(value) || !hasOwn(value, "stats") || !isGeminiInvocationStats(value.stats)) return undefined;
   const model = value.stats.models[modelId];
   if (!isGeminiModelMetrics(model)) return undefined;
   return parseTokenUsage({ input_tokens: model.tokens.prompt, cached_input_tokens: model.tokens.cached, output_tokens: model.tokens.candidates, total_tokens: model.tokens.total });
@@ -96,8 +131,9 @@ function inspectGeminiIdentity(value: Record<string, unknown>, modelId: string):
     ? value.model === modelId ? "selected" : "contradiction"
     : "absent";
   if (topLevelIdentity === "contradiction") return "contradiction";
+  if (!hasOwn(value, "stats")) return topLevelIdentity;
   const stats = value.stats;
-  if (!isPlainRecord(stats) || !hasOwn(stats, "models")) return topLevelIdentity;
+  if (!isGeminiInvocationStats(stats)) return "invalid";
   const usageIdentity = inspectGeminiModelMap(stats.models, modelId, isGeminiModelMetrics);
   if (usageIdentity === "contradiction") return "contradiction";
   if (usageIdentity === "invalid") return "invalid";
@@ -144,17 +180,18 @@ function isGeminiToolUseEvent(event: Record<string, unknown>, modelId: string): 
 }
 
 function isGeminiToolResultEvent(event: Record<string, unknown>, modelId: string): boolean {
-  return isGeminiAccessBase(event, "tool_result")
-    && hasOwnString(event, "tool_id")
-    && hasOwn(event, "status")
-    && (event.status === "success" || event.status === "error")
-    && (!hasOwn(event, "output") || typeof event.output === "string")
-    && (!hasOwn(event, "error") || (
-      isPlainRecord(event.error)
-      && hasOwnString(event.error, "type")
-      && hasOwnString(event.error, "message")
-    ))
-    && hasMatchingOptionalModel(event, modelId);
+  if (!isGeminiAccessBase(event, "tool_result") || !hasOwnString(event, "tool_id")) return false;
+  if (
+    !hasOwn(event, "status")
+    || (event.status !== "success" && event.status !== "error")
+    || (hasOwn(event, "output") && typeof event.output !== "string")
+    || !hasMatchingOptionalModel(event, modelId)
+  ) return false;
+  if (event.status === "success") return !hasOwn(event, "error");
+  return hasOwn(event, "error")
+    && isPlainRecord(event.error)
+    && hasOwnString(event.error, "type")
+    && hasOwnString(event.error, "message");
 }
 
 function isGeminiResultEvent(event: Record<string, unknown>, modelId: string): boolean {

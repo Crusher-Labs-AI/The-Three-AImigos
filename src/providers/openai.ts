@@ -175,8 +175,15 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
         const state = processState(result);
         const receipt = await readProbeReceipt(receiptPath);
         const parsed = codexOutput(result.stdout, request.outputSchema !== undefined);
-        const completedIsAuthoritative = options.isolatedProbe === true && state !== "canceled" && parsed.state === "completed";
-        if (state !== undefined && !completedIsAuthoritative) {
+        const completedTimeoutIsAuthoritative = options.isolatedProbe === true
+          && state === "timed-out"
+          && parsed.state === "completed"
+          && receipt !== undefined
+          && parsed.output === receipt;
+        if (state === "timed-out" && options.isolatedProbe === true && parsed.state === "completed" && receipt !== undefined && parsed.output !== receipt) {
+          return { ...base, state: "malformed-response", diagnostics: "openai-receipt-mismatch", recovery: ["retry"] };
+        }
+        if (state !== undefined && !completedTimeoutIsAuthoritative) {
           return { ...base, state, recovery: ["retry"] };
         }
         if (receipt !== undefined && "output" in parsed && parsed.output !== receipt) {

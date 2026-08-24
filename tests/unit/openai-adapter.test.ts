@@ -198,23 +198,49 @@ describe("OpenAI adapter", () => {
     expect(h.requests.at(-1)?.timeoutMs).toBe(120_000);
   });
 
-  it("verifies a completed Codex turn when Windows process cleanup exceeds the timeout", async () => {
+  it("verifies a completed Codex turn after a Windows cleanup timeout only when the exact receipt agrees", async () => withTempDirectory(async cwd => {
+    const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
+    let receiptPath: string | undefined;
+    const run: ProviderProcessRunner = async request => {
+      if (request.args[0] === "--version") return ok("0.147.0");
+      if (request.args[0] === "login") return ok("Logged in using ChatGPT");
+      const receiptIndex = request.args.indexOf("--output-last-message");
+      receiptPath = receiptIndex < 0 ? undefined : request.args[receiptIndex + 1];
+      if (receiptPath !== undefined) await writeFile(receiptPath, "OK", "utf8");
+      return { ...ok(completedTurn), exitCode: 1, timedOut: true };
+    };
+
+    await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+    await expect(readFile(receiptPath ?? "", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  }));
+
+  it("does not verify a completed Codex turn after a timeout when its receipt is missing", async () => withTempDirectory(async cwd => {
     const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
     const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(completedTurn), exitCode: 1, timedOut: true }]);
 
-    await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
-      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
-  });
+    await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery: ["retry"] });
+  }));
 
-  it("verifies a clean isolated turn when Codex exits nonzero during post-turn cleanup", async () => {
+  it("does not let an agreeing receipt override an ordinary nonzero Codex exit", async () => withTempDirectory(async cwd => {
     const completedTurn = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}';
-    const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(completedTurn), exitCode: 1 }]);
+    let receiptPath: string | undefined;
+    const run: ProviderProcessRunner = async request => {
+      if (request.args[0] === "--version") return ok("0.147.0");
+      if (request.args[0] === "login") return ok("Logged in using ChatGPT");
+      const receiptIndex = request.args.indexOf("--output-last-message");
+      receiptPath = receiptIndex < 0 ? undefined : request.args[receiptIndex + 1];
+      if (receiptPath !== undefined) await writeFile(receiptPath, "OK", "utf8");
+      return { ...ok(completedTurn), exitCode: 1 };
+    };
 
-    await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
-      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
-  });
+    await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd, runProcess: run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery: ["retry"] });
+    await expect(readFile(receiptPath ?? "", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  }));
 
-  it("accepts terminal JSONL flushed by a real child process before its nonzero exit", async () => {
+  it("does not accept terminal JSONL flushed by a real child process before its ordinary nonzero exit", async () => {
     const runChild = createProcessRunner();
     const run: ProviderProcessRunner = request => {
       if (request.args[0] === "--version") return Promise.resolve(ok("codex-cli 0.147.0"));
@@ -228,7 +254,7 @@ describe("OpenAI adapter", () => {
     };
 
     await expect(createOpenAIAdapter(run).validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: run } }))
-      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery: ["retry"] });
   });
 
   it("does not verify from a receipt when the completed JSONL stream is missing", async () => withTempDirectory(async cwd => {
@@ -328,7 +354,7 @@ describe("OpenAI adapter", () => {
     ["an error event", '{"type":"error","message":"unavailable"}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', ["retry"]],
     ["a reroute event", '{"type":"model.rerouted"}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","usage":{}}', ["retry"]],
     ["an incomplete turn", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}', ["retry"]],
-    ["an observed-model mismatch", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","model":"gpt-5.5","usage":{}}', ["choose-model"]]
+    ["an observed-model mismatch", '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed","model":"gpt-5.5","usage":{}}', ["retry"]]
   ] as const)("does not verify %s after a nonzero isolated-probe exit", async (_label, stdout, recovery) => {
     const h = harness([ok("0.147.0"), ok("Logged in using ChatGPT"), { ...ok(stdout), exitCode: 1 }]);
 

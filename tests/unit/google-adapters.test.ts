@@ -231,17 +231,44 @@ describe("Google adapters", () => {
 
   it("rejects Gemini error envelopes even when they contain a response", async () => {
     const h = harness([ok('{"response":"partial","error":{"message":"denied"}}')]);
-    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false })).resolves.toMatchObject({ state: "malformed-response", recovery: ["retry"] });
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false })).resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
+  });
+
+  it.each([
+    ["a primitive", '"not-an-envelope"'],
+    ["an array", '[]'],
+    ["an empty object", '{}']
+  ])("rejects Gemini %s envelopes with an output diagnostic", async (_description, stdout) => {
+    const h = harness([ok(stdout)]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
+  });
+
+  it("retains an identity mismatch only for a contradictory Gemini identity", async () => {
+    const h = harness([ok('{"response":"answer","model":"gemini-substituted"}')]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
+  });
+
+  it("accepts a Gemini response with an explicit selected identity", async () => {
+    const h = harness([ok('{"response":"answer","model":"gemini-explicit"}')]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state: "completed", output: "answer", usage: { inputTokens: 2, outputTokens: 2, totalTokens: 4, reporting: "partial-estimate" }, recovery: [] });
   });
 
   it.each([
     [{ ...ok(), timedOut: true }, "timed-out"],
     [{ ...ok(), canceled: true }, "canceled"],
-    [{ ...ok(), exitCode: 2 }, "failed"],
-    [ok("not-json"), "malformed-response"]
+    [{ ...ok(), exitCode: 2 }, "failed"]
   ] as const)("normalizes Gemini failures without leaking output", async (processResult, state) => {
     const h = harness([processResult]);
     const result = await createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true });
     expect(result).toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state, recovery: ["retry"] });
+  });
+
+  it("maps invalid Gemini JSON to the safe output diagnostic without raw text", async () => {
+    const h = harness([ok("not-json")]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
   });
 });

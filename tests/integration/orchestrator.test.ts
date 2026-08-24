@@ -25,6 +25,7 @@ import type {
 } from "../../src/orchestration/contracts.js";
 import { WorkflowResultSchema } from "../../src/orchestration/contracts.js";
 import { createDashboardEventEmitter, runWorkflow } from "../../src/orchestration/orchestrator.js";
+import { createGoogleGeminiAdapter } from "../../src/providers/google-gemini.js";
 import { createOpenAIAdapter } from "../../src/providers/openai.js";
 import { createProviderRegistry, type ProviderRegistry } from "../../src/providers/registry.js";
 import type {
@@ -428,6 +429,48 @@ describe("workflow orchestration", () => {
       })]
     })]);
     expect(JSON.stringify({ snapshot, summaries })).not.toContain("must-not-persist");
+  });
+
+  it("persists the safe output diagnostic for a real Gemini error envelope without its message", async () => {
+    const deniedMessage = "denied Gemini provider detail";
+    const summaries: unknown[] = [];
+    const workflow = request(config("focused"), { focusedRole: "visionary" });
+    const observe = createDashboardObserver(workflow.projectRoot, workflow);
+    const gemini = createGoogleGeminiAdapter(() => Promise.resolve({
+      exitCode: 0,
+      stdout: JSON.stringify({ response: "partial", error: { message: deniedMessage } }),
+      stderr: "",
+      timedOut: false,
+      canceled: false
+    }));
+    const registry = registryFor((provider, invocation) => provider === "google-gemini"
+      ? gemini.invoke(invocation)
+      : Promise.resolve(completed(provider, invocation)));
+
+    const result = await runWorkflow(workflow, {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      },
+      onEvent: observe
+    });
+
+    expect(result).toMatchObject({ state: "malformed-response", responses: [] });
+    await waitForTerminalDashboard(workflow.projectRoot);
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(workflow.projectRoot), "utf8")
+    ) as unknown);
+    expect(snapshot.activity.filter(activity => activity.type === "provider-call-failed" || activity.type === "role-failed"))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "visionary", state: "malformed-response", diagnostic: "provider-output-invalid" }),
+        expect.objectContaining({ role: "visionary", state: "malformed-response", diagnostic: "provider-output-invalid" })
+      ]));
+    expect(summaries).toEqual([expect.objectContaining({
+      diagnostics: [expect.objectContaining({ role: "visionary", provider: "google-gemini", model: "gemini-3.5-flash", state: "malformed-response", code: "provider-output-invalid" })]
+    })]);
+    expect(JSON.stringify({ result, snapshot, summaries })).not.toContain(deniedMessage);
   });
 
   it("replaces arbitrary provider diagnostic text without persisting it", async () => {

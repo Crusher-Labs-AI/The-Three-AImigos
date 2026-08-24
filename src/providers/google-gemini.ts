@@ -77,7 +77,19 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
       const args = ["--prompt", "", "--model", request.modelId, "--output-format", "json", ...(request.readOnly ? ["--approval-mode", "plan"] : [])];
       const result = await invokeProcess({ command: "gemini", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = invocationState(result); if (state !== undefined) return { ...base, state, recovery: ["retry"] };
-      try { const parsed: unknown = JSON.parse(result.stdout); const record = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined; if (record === undefined || "error" in record || !geminiIdentityMatches(record, request.modelId)) return { ...base, state: "malformed-response" as const, diagnostics: "provider-identity-mismatch", recovery: ["retry"] }; const output = typeof record.response === "string" ? record.response : undefined; if (!output?.trim()) throw new Error(); return { ...base, state: "completed" as const, output, usage: geminiUsage(record, request.modelId) ?? estimateVisibleTextUsage(request.prompt, output), recovery: [] }; } catch { return { ...base, state: "malformed-response" as const, recovery: ["retry"] }; }
+      try {
+        const parsed: unknown = JSON.parse(result.stdout);
+        const record = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+          ? parsed as Record<string, unknown>
+          : undefined;
+        if (record === undefined || "error" in record) return { ...base, state: "malformed-response" as const, diagnostics: "provider-output-invalid", recovery: ["retry"] };
+        if (!geminiIdentityMatches(record, request.modelId)) return { ...base, state: "malformed-response" as const, diagnostics: "provider-identity-mismatch", recovery: ["retry"] };
+        const output = typeof record.response === "string" ? record.response : undefined;
+        if (!output?.trim()) return { ...base, state: "malformed-response" as const, diagnostics: "provider-output-invalid", recovery: ["retry"] };
+        return { ...base, state: "completed" as const, output, usage: geminiUsage(record, request.modelId) ?? estimateVisibleTextUsage(request.prompt, output), recovery: [] };
+      } catch {
+        return { ...base, state: "malformed-response" as const, diagnostics: "provider-output-invalid", recovery: ["retry"] };
+      }
   }
 
   async function validateModel(modelId: string, options: { allowBillableProbe: boolean; context: ProviderContext }): Promise<ModelAccess> {

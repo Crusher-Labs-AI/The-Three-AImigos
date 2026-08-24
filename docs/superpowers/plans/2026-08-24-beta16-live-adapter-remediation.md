@@ -1,0 +1,116 @@
+# Beta.16 Live Adapter Remediation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` and strict RED-GREEN-REFACTOR execution.
+
+**Goal:** Correct the live xAI model-identity incompatibility and make every provider/orchestrator rejection persist a safe, exact diagnostic code so the OpenAI failure can be reproduced and fixed without another opaque beta.
+
+**Architecture:** Provider adapters return only allowlisted diagnostic codes, never raw provider output. The orchestrator propagates those codes to dashboard activity and summary-retention records. xAI treats the CLI's selected `grok-X.Y` alias and its observed `grok-X.Y-build` execution identity as one explicitly verified model while continuing to reject every other substitution. OpenAI retains fail-closed behavior but names the precise failed check.
+
+**Tech Stack:** TypeScript, Zod, Vitest, tsup, the existing provider registry, dashboard snapshot store, and run recorder.
+
+## Global Constraints
+
+- Do not change `package.json` version, create a package/tarball, tag, push, publish, or create a beta artifact.
+- Do not change the configured model choices: Architect `openai/gpt-5.5`, Auditor `google-gemini/gemini-3.5-flash`, Visionary `openai/gpt-5.6-sol`.
+- Preserve fail-closed provider/model behavior and prohibit silent fallback.
+- An xAI alias is equivalent only when the reported identifier is exactly the selected identifier or exactly `${selectedIdentifier}-build`; `grok-4.3` must never satisfy selected `grok-4.6`.
+- Successful xAI alias normalization returns the selected configured identifier as `observedModelId`, after validating every identity-bearing stream frame.
+- Persist only allowlisted diagnostic codes and existing non-sensitive role/provider/model/phase/state fields. Never retain prompts, responses, tool output, stderr, credentials, session identifiers, absolute paths, or arbitrary adapter diagnostic text.
+- Existing summary files remain readable: new summary diagnostic fields must be optional.
+- Dashboard and summary diagnostic ordering must be deterministic despite parallel Full Council execution.
+- Every production behavior change follows RED-GREEN-REFACTOR and includes the witnessed failing test in its implementer report.
+- Run `npm run verify` after all task reviews. It is a non-billable compile/lint/test gate and must not be followed by packaging.
+- A single live Full Council smoke against the existing target configuration is allowed only after the non-billable suite and whole-branch review pass. Do not edit the target configuration.
+
+## Task 1: Safe Diagnostic Contract and Persistence
+
+**Files:**
+- Create: `src/providers/diagnostics.ts`
+- Modify: `src/providers/types.ts`
+- Modify: `src/orchestration/orchestrator.ts`
+- Modify: `src/runtime/run-recorder.ts`
+- Modify: `src/dashboard/contracts.ts`
+- Modify: `src/dashboard/snapshot-store.ts`
+- Modify focused unit/integration tests for these surfaces
+
+**Required diagnostic codes:**
+- `provider-result-invalid`
+- `provider-identity-mismatch`
+- `provider-invocation-failed`
+- `provider-output-invalid`
+- `role-response-invalid`
+- `openai-stream-invalid-json`
+- `openai-stream-invalid-event`
+- `openai-stream-invalid-order`
+- `openai-stream-unsafe`
+- `openai-stream-terminal-missing`
+- `openai-stream-message-missing`
+- `openai-stream-message-blank`
+- `openai-receipt-mismatch`
+- `xai-stream-invalid-json`
+- `xai-stream-invalid-order`
+- `xai-stream-model-mismatch`
+- `xai-stream-terminal-invalid`
+- `xai-stream-output-mismatch`
+- `xai-stream-usage-invalid`
+
+**Behavior:**
+- Export one Zod enum/schema and inferred type for the allowlist.
+- Replace arbitrary `diagnostics?: string` acceptance with the allowlisted type.
+- A malformed or arbitrary adapter result records `provider-result-invalid`; arbitrary text must never reach dashboard or summary files.
+- Provider call and role failure dashboard events carry optional `diagnostic`; dashboard activity retains `state` and `diagnostic` as structured fields.
+- Summary retention may include an optional bounded `diagnostics` array containing strict records with role, provider, model, phase, state, and code.
+- Record locally detected orchestrator failures with the required generic codes and adapter-specific failures with their allowlisted adapter code.
+- Sort retained diagnostics deterministically by role order (`architect`, `auditor`, `visionary`), then phase, state, and code.
+
+**Tests:**
+- First demonstrate that a failed provider diagnostic is currently lost from both dashboard activity and a retained summary.
+- Demonstrate arbitrary diagnostic text is rejected and replaced with `provider-result-invalid` without leaking the text.
+- Demonstrate deterministic diagnostic ordering for concurrently completed Full Council failures.
+- Demonstrate legacy summaries without diagnostics still parse.
+
+## Task 2: xAI Selected-Alias Compatibility
+
+**Files:**
+- Modify: `src/providers/xai.ts`
+- Modify: `tests/unit/xai-adapter.test.ts`
+
+**Behavior:**
+- Accept identity-bearing stream frames that report either selected `grok-4.6` or exact execution identity `grok-4.6-build`.
+- Permit a real mixed stream: initialization reports `grok-4.6`, terminal assistant reports `grok-4.6-build`, and result `modelUsage` reports `grok-4.6-build`.
+- Continue to reject `grok-4.3`, `grok-4.6-build-extra`, missing identities, and inconsistent identities.
+- Return `observedModelId: "grok-4.6"` only after the complete stream succeeds.
+- Return the narrowest xAI diagnostic code for every malformed parser branch.
+
+**Tests:**
+- First add a live-shaped mixed-identity stream fixture and witness current beta.16 return `malformed-response`.
+- Cover exact selected identity, exact `-build` identity, mixed alias/build identity, and substitution rejection.
+- Cover representative diagnostic codes without weakening the terminal, usage, or output-equality checks.
+
+## Task 3: OpenAI Adapter Diagnostic Precision
+
+**Files:**
+- Modify: `src/providers/openai.ts`
+- Modify: `tests/unit/openai-adapter.test.ts`
+
+**Behavior:**
+- Preserve all existing accept/reject decisions.
+- Attach the narrowest allowlisted OpenAI diagnostic code to malformed/unsafe stream results and receipt mismatches.
+- Never attach raw event messages, output, receipt content, stderr, paths, or provider metadata.
+- Keep successful responses free of diagnostics.
+
+**Tests:**
+- First demonstrate representative malformed and receipt-mismatch results currently omit a diagnostic.
+- Cover invalid JSON, invalid event shape, invalid ordering, unsafe event/item, missing terminal, missing message, blank message, and receipt mismatch.
+- Confirm no sensitive fixture text appears in serialized failures.
+
+## Task 4: Non-Billable Verification, Whole-Branch Review, and Controlled Smoke
+
+**Actions:**
+- Run the complete `npm run verify` gate and record exact counts/output.
+- Generate a whole-branch review package and obtain independent code review.
+- If review finds load-bearing defects, fix them through the bounded review loop and rerun the covering tests plus `npm run verify`.
+- Build normal `dist` output only as part of `npm run verify`; do not pack or create a release artifact.
+- From `C:\Projects\postcrisp-phase-0-containment`, invoke the reviewed local `dist/cli.js` for exactly one Full Council smoke using the existing configuration and objective focused on adapter health. Do not modify configuration or production data.
+- Inspect the resulting summary/dashboard diagnostics. If OpenAI still fails, stop release work and create a new TDD task from the exact code; do not build a beta.
+- Report the live result and remaining merge/release decisions. Do not push, publish, tag, merge into `main`, or version a beta.

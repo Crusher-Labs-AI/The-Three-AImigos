@@ -295,3 +295,49 @@ The third whole-branch review at `7885b76` confirmed every prior finding was add
 - Regenerate the full `origin/main..HEAD` package and obtain another independent whole-branch review.
 - Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
 - All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.
+
+## Whole-Branch Review Round 4 Remediation Addendum
+
+The fourth whole-branch review at `2031921` confirmed all previous findings were addressed and found two remaining Important diagnostic-contract gaps. The controlled live smoke remains blocked.
+
+### Task 18: Gemini Diagnostic Causality
+
+**Files:**
+- Modify: `src/providers/google-gemini.ts`
+- Modify: `tests/unit/google-adapters.test.ts`
+- Modify: `tests/integration/orchestrator.test.ts`
+
+**Behavior:**
+- Separate invalid JSON/envelope, explicit provider error, and model-identity contradiction.
+- Reserve `provider-identity-mismatch` only for actual present identity contradiction.
+- Explicit provider errors and invalid non-identity envelopes fail closed with `provider-output-invalid` and never retain error text.
+- Preserve valid identity-free and valid selected-identity responses.
+
+**Tests:**
+- First witness `{"response":"partial","error":{"message":"denied"}}` being labeled `provider-identity-mismatch`.
+- Add exact adapter assertions for error, primitive/array, invalid identity, and valid identity-free envelopes.
+- Add real-adapter orchestration persistence coverage proving `provider-output-invalid` and no raw message retention.
+
+### Task 19: State-Aware Provider Invocation Result Contract
+
+**Files:**
+- Modify: `src/orchestration/orchestrator.ts`
+- Modify: `tests/integration/orchestrator.test.ts`
+- Modify shared provider result typing only if required for an explicit state contract
+
+**Behavior:**
+- A completed result must have a valid output, empty recovery, and no diagnostic.
+- Any completed result carrying an allowlisted failure diagnostic is an invalid adapter result and becomes `provider-result-invalid`.
+- Invalid completed results must never emit a completion event or role output.
+- Preserve valid completed results and existing non-completed diagnostic precedence.
+
+**Tests:**
+- First witness a completed valid role response with `provider-invocation-failed` diagnostic completing successfully.
+- Cover every allowlisted diagnostic on a completed result and assert malformed workflow state, `provider-result-invalid` in dashboard/summary, and no completion event.
+
+### Task 20: Final Verification, Review, and Controlled Smoke
+
+- Run focused Gemini and orchestration suites, combined high-risk provider/orchestration suite, and standalone `npm run verify`.
+- Regenerate the entire `origin/main..HEAD` package and obtain another independent whole-branch review.
+- Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
+- All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

@@ -114,3 +114,65 @@
 - From `C:\Projects\postcrisp-phase-0-containment`, invoke the reviewed local `dist/cli.js` for exactly one Full Council smoke using the existing configuration and objective focused on adapter health. Do not modify configuration or production data.
 - Inspect the resulting summary/dashboard diagnostics. If OpenAI still fails, stop release work and create a new TDD task from the exact code; do not build a beta.
 - Report the live result and remaining merge/release decisions. Do not push, publish, tag, merge into `main`, or version a beta.
+
+## Whole-Branch Review Remediation Addendum
+
+The first whole-branch review at `f0a95cd` found three Important fail-closed gaps. The controlled live smoke remains blocked until all three are fixed through the same TDD and independent-review gates and a fresh whole-branch review passes.
+
+### Task 5: OpenAI Process-Failure Diagnostic Precedence
+
+**Files:**
+- Modify: `src/providers/openai.ts`
+- Modify: `tests/unit/openai-adapter.test.ts`
+- Modify: `tests/integration/orchestrator.test.ts`
+
+**Behavior:**
+- Preserve every existing OpenAI state and accept/reject decision.
+- A non-authoritative non-completed process result must not inherit a parser diagnostic from empty or partial stdout.
+- Ordinary nonzero exit, timeout, and cancellation must allow the orchestrator to persist `provider-invocation-failed`.
+- Completed processes rejected by stream or receipt validation retain their narrow OpenAI diagnostic.
+
+**Tests:**
+- First witness a nonzero/empty-output result carrying `openai-stream-terminal-missing` instead of the generic invocation code.
+- Add exact adapter assertions for ordinary nonzero, timeout, and cancellation results.
+- Add orchestration persistence coverage proving `provider-invocation-failed` reaches dashboard activity and retained summary diagnostics.
+
+### Task 6: Anthropic Identity-Evidence Agreement
+
+**Files:**
+- Modify: `src/providers/anthropic.ts`
+- Modify: `tests/unit/anthropic-adapter.test.ts`
+
+**Behavior:**
+- Treat top-level `model` and `modelUsage` as independent identity evidence rather than a fallback chain.
+- When top-level `model` exists, it must equal the requested model.
+- When `modelUsage` exists, it must include a valid requested-model entry while continuing to allow documented auxiliary entries.
+- Reject contradictory or missing required identity evidence before returning a completed invocation; preserve existing successful selected-plus-auxiliary behavior.
+
+**Tests:**
+- First witness matching top-level model plus substitute-only usage being accepted.
+- Cover matching top-level plus substitute-only usage rejection, substituted top-level plus selected usage rejection, and valid selected-plus-auxiliary success.
+
+### Task 7: Gemini Access-Probe Lifecycle Strictness
+
+**Files:**
+- Modify: `src/providers/google-gemini.ts`
+- Modify: `tests/unit/google-adapters.test.ts`
+
+**Behavior:**
+- Require a plain-object initialization exactly once and before any terminal result.
+- Permit only documented intermediate record types in valid lifecycle positions.
+- Require exactly one successful terminal result after initialization and reject every record after it.
+- Reject arrays, typeless or unknown records, duplicate or late initialization, and contradictory identity-bearing records.
+
+**Tests:**
+- First witness a result-before-init/post-result substituted-message stream being accepted.
+- Cover result before init, duplicate or late init, every post-result record, arrays, typeless or unknown records, substituted intermediate identity, and the valid documented stream.
+
+### Task 8: Reverification, Re-Review, and Controlled Smoke
+
+- Run the three focused provider suites and orchestration persistence tests.
+- Run a fresh standalone `npm run verify`.
+- Regenerate the whole-branch review package from `origin/main` and obtain a new independent review.
+- Only if that review passes may the one approved live Full Council smoke run under the unchanged target configuration.
+- All original no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

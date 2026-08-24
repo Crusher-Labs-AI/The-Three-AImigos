@@ -568,3 +568,36 @@ The seventh whole-branch review at `4143c4b` confirmed every prior Round 1-6 fin
 - Regenerate the full `origin/main..HEAD` package and obtain another independent whole-branch review that re-verdicts all findings and performs a fresh adversarial pass.
 - Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
 - All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.
+
+## Whole-Branch Review Round 8 Remediation Addendum
+
+The eighth whole-branch review at `d1699ed` confirmed every prior finding was addressed and found three additional Important pinned-schema ownership gaps. The controlled live smoke remains blocked.
+
+### Task 38: Gemini Access Record Shapes
+
+**Files:**
+- Modify: `src/providers/google-gemini.ts`
+- Modify: `tests/unit/google-adapters.test.ts`
+
+**Behavior:**
+- Validate required v0.51.0 schema-owned fields for every accepted access stream record: base timestamp; init session/model; message role/content; tool-use name/id/parameters; tool-result id/status/output; result status and the already-enforced terminal evidence.
+- Keep provider parameter/output payloads opaque while validating their owning container types.
+- Preserve lifecycle, identity, error/stats agreement, interruption recovery, and no-leak behavior.
+
+### Task 39: OpenAI Terminal Usage and Nested MCP Ownership
+
+**Files:**
+- Modify: `src/providers/openai.ts`
+- Modify: `tests/unit/openai-adapter.test.ts`
+
+**Behavior:**
+- Require `turn.completed` to own the complete v0.148.0 Usage shape with valid finite nonnegative numeric fields before accepting completion.
+- Require nested MCP result to own `content` and nested MCP error to own `message` before accepting their producer arms.
+- Preserve exact arm/status correlation, valid failed progress recovery, harmless metadata, and all existing process/identity/error/order causality.
+
+### Task 40: Final Verification, Review, and Controlled Smoke
+
+- Run focused provider/orchestration/recorder/documentation suites, standalone `npm run verify`, and dashboard browser verification.
+- Regenerate the full `origin/main..HEAD` package and obtain another independent whole-branch review that re-verdicts all findings and performs a schema-grounded fresh pass.
+- Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
+- All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

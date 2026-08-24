@@ -313,7 +313,10 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
         if (hasOwn(record, "error")) return { diagnostics: "xai-stream-terminal-invalid" };
         lifecycle = "pre-terminal";
       } else if (record.subtype !== "compact_boundary" || lifecycle !== "pre-terminal") return { diagnostics: "xai-stream-invalid-order" };
-      else if (frameIdentityMismatch(record, modelId, frameIdentitySchemas["compact-boundary"])) return { diagnostics: "xai-stream-model-mismatch" };
+      else {
+        if (frameIdentityMismatch(record, modelId, frameIdentitySchemas["compact-boundary"])) return { diagnostics: "xai-stream-model-mismatch" };
+        if (hasOwn(record, "error")) return { diagnostics: "xai-stream-terminal-invalid" };
+      }
       continue;
     }
     if (lifecycle !== "pre-terminal") return { diagnostics: "xai-stream-invalid-order" };
@@ -330,6 +333,12 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
     }
     if (record.type === "user") {
       if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.user)) return { diagnostics: "xai-stream-model-mismatch" };
+      const messageRecord = Object.prototype.hasOwnProperty.call(record, "message") && isPlainRecord(record.message)
+        ? record.message
+        : undefined;
+      if (hasOwn(record, "error") || (messageRecord !== undefined && hasOwn(messageRecord, "error"))) {
+        return { diagnostics: "xai-stream-terminal-invalid" };
+      }
       continue;
     }
     if (record.type === "result") {

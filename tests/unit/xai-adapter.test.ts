@@ -107,6 +107,20 @@ function grokStreamWithPreTerminalAssistantToolUse(): string {
   return mutateGrokStream(records => { records.splice(1, 0, grokStreamWithAssistantToolUse()); });
 }
 
+function insertUserToolResultFlow(records: Record<string, unknown>[], isError: boolean): void {
+  records.splice(1, 0, grokStreamWithAssistantToolUse(), {
+    type: "user",
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "tool", content: isError ? "recoverable failure" : "ok", is_error: isError }]
+    }
+  });
+}
+
+function grokStreamWithUserToolResult(isError: boolean): string {
+  return mutateGrokStream(records => { insertUserToolResultFlow(records, isError); });
+}
+
 function grokStreamWithAssistantContent(stopReason: "tool_use" | "end_turn", content: unknown[]): string {
   return mutateGrokStream(records => {
     const assistant: Record<string, unknown> = {
@@ -618,6 +632,77 @@ describe("xAI adapter and default registry", () => {
           const message = requiredGrokRecord(records, 1).message as Record<string, unknown>;
           message.model = "grok-4.3";
         } else requiredGrokRecord(records, 2).modelUsage = { "grok-4.3": { inputTokens: 10, outputTokens: 4 } };
+      });
+      const h = harness([ok(grokHelp), ok(stdout)]);
+
+      const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+      expect(result).toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+      expect(JSON.stringify(result)).not.toContain(sensitiveError);
+    });
+  }
+
+  const remainingOwningErrorLocations: readonly [string, (records: Record<string, unknown>[], error: unknown) => void][] = [
+    ["user frame", (records, error) => {
+      insertUserToolResultFlow(records, false);
+      requiredGrokRecord(records, 2).error = error;
+    }],
+    ["nested user message", (records, error) => {
+      insertUserToolResultFlow(records, false);
+      const message = requiredGrokRecord(records, 2).message;
+      if (message === null || typeof message !== "object" || Array.isArray(message)) throw new Error("missing user message");
+      (message as Record<string, unknown>).error = error;
+    }],
+    ["compact boundary", (records, error) => {
+      records.splice(1, 0, { type: "system", subtype: "compact_boundary", error });
+    }]
+  ];
+
+  it.each(remainingOwningErrorLocations)("rejects an owned error on the %s", async (location, addError) => {
+    const sensitiveError = `${location}-secret`;
+    const stdout = mutateGrokStream(records => { addError(records, { message: sensitiveError }); });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
+    expect(JSON.stringify(result)).not.toContain(sensitiveError);
+    expect(JSON.stringify(result)).not.toContain("answer");
+  });
+
+  it("ignores an inherited ambient error across user and compact-boundary owning surfaces", async () => {
+    const ambientSecret = "ambient-progress-frame-secret";
+    await withObjectPrototypeProperty("error", { message: ambientSecret }, async () => {
+      const stdout = mutateGrokStream(records => {
+        insertUserToolResultFlow(records, false);
+        records.splice(3, 0, { type: "system", subtype: "compact_boundary" });
+      });
+      const h = harness([ok(grokHelp), ok(stdout)]);
+
+      const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+      expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+      expect(JSON.stringify(result)).not.toContain(ambientSecret);
+    });
+  });
+
+  it.each([false, true])("preserves a documented user tool_result with is_error:%s as recoverable progress", async isError => {
+    const h = harness([ok(grokHelp), ok(grokStreamWithUserToolResult(isError))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  for (const [location, addError] of remainingOwningErrorLocations) {
+    it(`preserves model-identity diagnostic causality when the ${location} also owns error evidence`, async () => {
+      const sensitiveError = `identity-${location}-secret`;
+      const stdout = mutateGrokStream(records => {
+        addError(records, { message: sensitiveError });
+        if (location === "user frame") requiredGrokRecord(records, 2).model = "grok-4.3";
+        else if (location === "nested user message") {
+          const message = requiredGrokRecord(records, 2).message as Record<string, unknown>;
+          message.model = "grok-4.3";
+        } else requiredGrokRecord(records, 1).model = "grok-4.3";
       });
       const h = harness([ok(grokHelp), ok(stdout)]);
 

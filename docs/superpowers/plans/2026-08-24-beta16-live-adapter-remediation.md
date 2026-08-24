@@ -511,3 +511,60 @@ The sixth whole-branch review at `59e8878` confirmed every prior finding was add
 - Regenerate the full `origin/main..HEAD` package and obtain another independent whole-branch review that re-verdicts every prior finding and performs a fresh adversarial pass.
 - Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
 - All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.
+
+## Whole-Branch Review Round 7 Remediation Addendum
+
+The seventh whole-branch review at `4143c4b` confirmed every prior Round 1-6 finding was addressed and found four additional Important success/error and identity-evidence gaps. The controlled live smoke remains blocked.
+
+### Task 33: Gemini Access Terminal Agreement
+
+**Files:**
+- Modify: `src/providers/google-gemini.ts`
+- Modify: `tests/unit/google-adapters.test.ts`
+
+**Behavior:**
+- Validate the documented Gemini terminal success arm, including structurally valid `stats.models` identity evidence.
+- Reject substitute-only terminal stats, malformed selected/auxiliary stats, and a success result that owns error evidence.
+- Preserve valid selected and selected-plus-valid-auxiliary stats and Task 31 interruption recovery precedence.
+
+### Task 34: OpenAI Success-Record Failure Evidence
+
+**Files:**
+- Modify: `src/providers/openai.ts`
+- Modify: `tests/unit/openai-adapter.test.ts`
+
+**Behavior:**
+- Reject own failure-only `error` or impossible failed-status evidence on recognized success items and `turn.completed`.
+- Preserve harmless documented metadata, the exact 0.148.0 item shapes, and the narrow legacy ID-less agent-message exception.
+- Return a narrow safe diagnostic without retaining error or answer content.
+
+### Task 35: xAI Owning-Frame Error Agreement
+
+**Files:**
+- Modify: `src/providers/xai.ts`
+- Modify: `tests/unit/xai-adapter.test.ts`
+
+**Behavior:**
+- Reject own error evidence on accepted init, assistant frame, assistant message, and result surfaces.
+- Reject documented failure-only `errors[]` on a claimed successful result.
+- Preserve inherited-property safety, valid signed/error-free content blocks, nested web-search unavailable results, lifecycle, and identity diagnostic precedence.
+
+### Task 36: Anthropic and Gemini Usage Identity Shape
+
+**Files:**
+- Modify: `src/providers/anthropic.ts`
+- Modify: `src/providers/google-gemini.ts`
+- Modify focused Anthropic and Gemini tests
+
+**Behavior:**
+- Treat a model-usage entry as identity evidence only when its provider-specific minimum documented structure is valid.
+- Validate every auxiliary key/value entry instead of allowing malformed auxiliaries beside a selected placeholder.
+- Reject blank keys, empty/malformed selected values, substitute-only meaningful evidence, and malformed auxiliaries.
+- Preserve valid selected-only and selected-plus-valid-auxiliary usage and existing identity diagnostic causality.
+
+### Task 37: Final Verification, Review, and Controlled Smoke
+
+- Run focused provider/orchestration/recorder/documentation suites, standalone `npm run verify`, and dashboard browser verification.
+- Regenerate the full `origin/main..HEAD` package and obtain another independent whole-branch review that re-verdicts all findings and performs a fresh adversarial pass.
+- Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
+- All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

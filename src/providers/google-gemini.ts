@@ -25,25 +25,27 @@ function geminiUsage(value: unknown, modelId: string): ProviderTokenUsage | unde
 }
 
 function exactStreamProbe(stdout: string, modelId: string): boolean {
-  let initialized = false;
-  let completed = false;
+  let state: "awaiting-init" | "streaming" | "completed" = "awaiting-init";
   try {
     for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
       const parsed: unknown = JSON.parse(line);
-      if (!parsed || typeof parsed !== "object") return false;
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed) || Object.getPrototypeOf(parsed) !== Object.prototype) return false;
       const event = parsed as Record<string, unknown>;
-      if (event.type === "error") return false;
-      if (event.type === "init") {
-        if (initialized || event.model !== modelId) return false;
-        initialized = true;
+      if (typeof event.type !== "string" || state === "completed") return false;
+      if (state === "awaiting-init") {
+        if (event.type !== "init" || event.model !== modelId) return false;
+        state = "streaming";
+        continue;
       }
       if (event.type === "result") {
-        if (completed || event.status !== "success") return false;
-        completed = true;
+        if (event.status !== "success" || (event.model !== undefined && event.model !== modelId)) return false;
+        state = "completed";
+        continue;
       }
+      if ((event.type !== "message" && event.type !== "tool_use" && event.type !== "tool_result") || (event.model !== undefined && event.model !== modelId)) return false;
     }
   } catch { return false; }
-  return initialized && completed;
+  return state === "completed";
 }
 
 export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {

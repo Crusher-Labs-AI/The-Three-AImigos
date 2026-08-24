@@ -109,6 +109,52 @@ describe("Google adapters", () => {
     expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
   });
 
+  it("rejects a result before initialization followed by a substituted message", async () => {
+    const h = harness([ok("gemini 0.51.0"), ok('{"type":"result","status":"success"}\n{"type":"init","model":"gemini-3.5-flash"}\n{"type":"message","model":"gemini-2.5-flash"}')]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it("accepts the documented Gemini intermediate records after matching initialization", async () => {
+    const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-3.5-flash"}\n{"type":"message","model":"gemini-3.5-flash"}\n{"type":"tool_use"}\n{"type":"tool_result"}\n{"type":"result","status":"success"}')]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "verified", recovery: [] });
+  });
+
+  it.each([
+    ["an initialization", '{"type":"init","model":"gemini-3.5-flash"}'],
+    ["a message", '{"type":"message"}'],
+    ["a tool use", '{"type":"tool_use"}'],
+    ["a tool result", '{"type":"tool_result"}'],
+    ["an error", '{"type":"error"}'],
+    ["a second result", '{"type":"result","status":"success"}']
+  ])("rejects a post-result %s record", async (_description, postResult) => {
+    const h = harness([ok("gemini 0.51.0"), ok(`{"type":"init","model":"gemini-3.5-flash"}\n{"type":"result","status":"success"}\n${postResult}`)]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it.each([
+    ["an array", "[]"],
+    ["a typeless object", "{}"],
+    ["an unknown record", '{"type":"progress"}']
+  ])("rejects %s in a Gemini probe stream", async (_description, invalidRecord) => {
+    const h = harness([ok("gemini 0.51.0"), ok(`{"type":"init","model":"gemini-3.5-flash"}\n${invalidRecord}\n{"type":"result","status":"success"}`)]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it.each([
+    ["duplicate initialization", '{"type":"init","model":"gemini-3.5-flash"}\n{"type":"init","model":"gemini-3.5-flash"}\n{"type":"result","status":"success"}'],
+    ["late initialization", '{"type":"message"}\n{"type":"init","model":"gemini-3.5-flash"}\n{"type":"result","status":"success"}'],
+    ["an unsuccessful terminal result", '{"type":"init","model":"gemini-3.5-flash"}\n{"type":"result","status":"error"}'],
+    ["a substituted intermediate model", '{"type":"init","model":"gemini-3.5-flash"}\n{"type":"message","model":"gemini-2.5-flash"}\n{"type":"result","status":"success"}']
+  ])("rejects Gemini probe streams with %s", async (_description, stream) => {
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
   it("rejects blank Gemini models without running a process", async () => {
     const h = harness([]);
     await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "  ", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true })).resolves.toMatchObject({ state: "failed", recovery: ["choose-model"] });

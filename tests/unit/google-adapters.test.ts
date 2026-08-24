@@ -222,6 +222,15 @@ describe("Google adapters", () => {
   });
 
   it.each([
+    ["times out", { ...ok("must-not-leak"), stderr: "timeout-secret", exitCode: 1, timedOut: true }],
+    ["is canceled", { ...ok("must-not-leak"), stderr: "cancel-secret", exitCode: 1, canceled: true }]
+  ] as const)("prescribes retry when the Gemini access probe %s", async (_description, processResult) => {
+    const h = harness([ok("gemini 0.51.0"), processResult]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["retry"] });
+  });
+
+  it.each([
     [{ ...ok(), timedOut: true }, "timed-out"],
     [{ ...ok(), canceled: true }, "canceled"]
   ] as const)("normalizes interrupted Antigravity help as retryable", async (processResult, state) => {

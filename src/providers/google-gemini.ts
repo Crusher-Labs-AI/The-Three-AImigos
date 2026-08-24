@@ -101,6 +101,7 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
     if (!isOfficialModel("google-gemini", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     const result = await invokeProcess({ command: "gemini", args: ["--prompt", "", "--skip-trust", "--model", modelId, "--output-format", "stream-json", "--approval-mode", "plan"], cwd: options.context.cwd, input: verificationPrompt, timeoutMs: verificationTimeoutMs, ...(options.context.environment === undefined ? {} : { env: { ...options.context.environment } }) });
     const state = invocationState(result);
+    if (state === "timed-out" || state === "canceled") return { modelId, availability: "unavailable", recovery: ["retry"] };
     if (state !== undefined) return { modelId, availability: "unavailable", recovery: status.recovery.length === 0 ? ["retry"] : status.recovery };
     return exactStreamProbe(result.stdout, modelId)
       ? { modelId, availability: "verified", recovery: [] }

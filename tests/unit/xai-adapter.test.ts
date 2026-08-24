@@ -61,6 +61,16 @@ function mutateGrokStream(mutate: (records: Record<string, unknown>[]) => void):
   return records.map(record => JSON.stringify(record)).join("\n");
 }
 
+function grokStreamWithNonterminalFrame(type: "user" | "compact-boundary", model?: string): string {
+  return mutateGrokStream(records => {
+    const record: Record<string, unknown> = type === "user"
+      ? { type: "user" }
+      : { type: "system", subtype: "compact_boundary" };
+    if (model !== undefined) record.model = model;
+    records.splice(1, 0, record);
+  });
+}
+
 describe("xAI adapter and default registry", () => {
   it("reports missing xAI as optional-unavailable", async () => {
     const h = harness([{ ...ok(), exitCode: 1 }]);
@@ -403,6 +413,59 @@ describe("xAI adapter and default registry", () => {
     const h = harness([ok(grokHelp), ok(grokStream("grok-4.3"))]);
     await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
       .resolves.toMatchObject({ state: "malformed-response" });
+});
+
+  it("fails closed when a documented user frame reports a substitute model", async () => {
+    const h = harness([ok(grokHelp), ok(mutateGrokStream(records => {
+      records.splice(1, 0, { type: "user", model: "grok-4.3" });
+    }))]);
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+  });
+
+  it("fails closed when a documented compact-boundary frame reports a substitute model", async () => {
+    const h = harness([ok(grokHelp), ok(mutateGrokStream(records => {
+      records.splice(1, 0, { type: "system", subtype: "compact_boundary", model: "grok-4.3" });
+    }))]);
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+  });
+
+  it.each([
+    ["user", "selected", "grok-4.6", { state: "completed" }],
+    ["user", "exact build", "grok-4.6-build", { state: "completed" }],
+    ["user", "substitute", "grok-4.3", { state: "malformed-response", diagnostics: "xai-stream-model-mismatch" }],
+    ["user", "build extra", "grok-4.6-build-extra", { state: "malformed-response", diagnostics: "xai-stream-model-mismatch" }],
+    ["user", "identity-free", undefined, { state: "completed" }],
+    ["compact-boundary", "selected", "grok-4.6", { state: "completed" }],
+    ["compact-boundary", "exact build", "grok-4.6-build", { state: "completed" }],
+    ["compact-boundary", "substitute", "grok-4.3", { state: "malformed-response", diagnostics: "xai-stream-model-mismatch" }],
+    ["compact-boundary", "build extra", "grok-4.6-build-extra", { state: "malformed-response", diagnostics: "xai-stream-model-mismatch" }],
+    ["compact-boundary", "identity-free", undefined, { state: "completed" }]
+  ] as const)("validates the documented %s frame identity for %s", async (type, _case, model, expected) => {
+    const h = harness([ok(grokHelp), ok(grokStreamWithNonterminalFrame(type, model))]);
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject(expected);
+  });
+
+  it.each(["user", "compact-boundary"] as const)("rejects result-only modelUsage on a %s frame", async type => {
+    const h = harness([ok(grokHelp), ok(mutateGrokStream(records => {
+      records.splice(1, 0, type === "user"
+        ? { type: "user", modelUsage: { "grok-4.6": {} } }
+        : { type: "system", subtype: "compact_boundary", modelUsage: { "grok-4.6": {} } });
+    }))]);
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+  });
+
+  it.each(["user", "compact-boundary"] as const)("rejects assistant-only message.model on a %s frame", async type => {
+    const h = harness([ok(grokHelp), ok(mutateGrokStream(records => {
+      records.splice(1, 0, type === "user"
+        ? { type: "user", message: { model: "grok-4.6" } }
+        : { type: "system", subtype: "compact_boundary", message: { model: "grok-4.6" } });
+    }))]);
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
   });
 
   it("fails closed on duplicate terminal assistant frames", async () => {

@@ -175,6 +175,15 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): As
   return { text, terminal: messageRecord.stop_reason === "end_turn" };
 }
 
+function frameModelMismatch(record: Record<string, unknown>, modelId: string): boolean {
+const message = record.message;
+return (
+("model" in record && !isSelectedOrBuildModel(record.model, modelId))
+|| "modelUsage" in record
+|| (message !== null && typeof message === "object" && !Array.isArray(message) && "model" in message)
+);
+}
+
 function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
   const recordsResult = streamRecords(stdout);
   if ("diagnostics" in recordsResult) return recordsResult;
@@ -190,7 +199,8 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
         if (initialized) return { diagnostics: "xai-stream-invalid-order" };
         if (!isSelectedOrBuildModel(record.model, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
         initialized = true;
-      } else if (record.subtype !== "compact_boundary" || !initialized) return { diagnostics: "xai-stream-invalid-order" };
+} else if (record.subtype !== "compact_boundary" || !initialized) return { diagnostics: "xai-stream-invalid-order" };
+else if (frameModelMismatch(record, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
       continue;
     }
     if (!initialized) return { diagnostics: "xai-stream-invalid-order" };
@@ -203,7 +213,10 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
       }
       continue;
     }
-    if (record.type === "user") continue;
+if (record.type === "user") {
+if (frameModelMismatch(record, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
+continue;
+}
     if (record.type === "result") {
       resultRecord = record;
       continue;

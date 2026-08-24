@@ -97,7 +97,6 @@ const geminiAccessRequiredFields = [
   ["tool_result", "timestamp", probeTimestamp],
   ["tool_result", "tool_id", "call-1"],
   ["tool_result", "status", "success"],
-  ["tool_result", "output", "contents"],
   ["result", "type", "result"],
   ["result", "timestamp", probeTimestamp],
   ["result", "status", "success"]
@@ -431,14 +430,107 @@ describe("Google adapters", () => {
 
   it("accepts a real Gemini 0.51 message and tool lifecycle with opaque provider payloads", async () => {
     const records = validGeminiAccessRecords("gemini-3.5-flash");
+    records.message.delta = true;
+    records.message.provider_extension = { opaque: [1, true, null] };
     records.tool_use.parameters = { path: "README.md", provider_extension: { nested: [1, true, null] } };
     records.tool_result.output = "opaque provider output";
+    records.tool_result.provider_extension = { opaque: { nested: true } };
     const stream = [records.init, records.message, records.tool_use, records.tool_result, records.result]
       .map(record => JSON.stringify(record))
       .join("\n");
     const h = harness([ok("gemini 0.51.0"), ok(stream)]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "verified", recovery: [] });
+  });
+
+  it.each([
+    ["success", undefined],
+    ["error", { type: "ProviderError", message: "opaque provider error" }]
+  ] as const)("accepts a Gemini 0.51 %s tool result without optional output", async (status, error) => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const toolResult = withoutOwn({ ...records.tool_result, status, ...(error === undefined ? {} : { error }) }, "output");
+    const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", "tool_result", toolResult);
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+    const result = await createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } });
+    expect(result).toEqual({ modelId: "gemini-3.5-flash", availability: "verified", recovery: [] });
+    expect(JSON.stringify(result)).not.toContain("opaque provider error");
+  });
+
+  it.each([true, false])("accepts an owned boolean Gemini message delta:%s", async delta => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", "message", { ...records.message, delta });
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "verified", recovery: [] });
+  });
+
+  it.each([null, "yes", 1, []])("rejects malformed owned Gemini message delta %#", async delta => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", "message", { ...records.message, delta });
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it.each([null, 7, [], {}])("rejects malformed owned Gemini tool-result output %#", async output => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", "tool_result", { ...records.tool_result, output });
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it("accepts an owned Gemini tool-result error with own opaque string fields", async () => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", "tool_result", {
+      ...records.tool_result,
+      status: "error",
+      error: { type: "OpaqueProviderError", message: "opaque provider message", provider_extension: { nested: true } }
+    });
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+    const result = await createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } });
+    expect(result).toEqual({ modelId: "gemini-3.5-flash", availability: "verified", recovery: [] });
+    expect(JSON.stringify(result)).not.toMatch(/OpaqueProviderError|opaque provider message/);
+  });
+
+  it.each([
+    ["null", null],
+    ["primitive", 7],
+    ["array", []],
+    ["missing nested fields", {}],
+    ["missing nested type", { message: "provider message" }],
+    ["missing nested message", { type: "ProviderError" }],
+    ["non-string nested type", { type: 7, message: "provider message" }],
+    ["non-string nested message", { type: "ProviderError", message: [] }]
+  ])("rejects a Gemini tool-result error with %s", async (_description, error) => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", "tool_result", { ...records.tool_result, status: "error", error });
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it.each([["type", "ProviderError"], ["message", "provider message"]] as const)("rejects a Gemini tool-result error whose nested %s is inherited", async (field, inheritedValue) => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const error = withoutOwn({ type: "ProviderError", message: "provider message" }, field);
+    const result = await withPollutedObjectPrototype({ [field]: inheritedValue }, () => {
+      const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", "tool_result", { ...records.tool_result, status: "error", error });
+      const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+      return createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } });
+    });
+    expect(result).toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it("ignores inherited optional message and tool-result fields", async () => {
+    const result = await withPollutedObjectPrototype({ delta: "invalid", output: 7, error: 7 }, () => {
+      const records = validGeminiAccessRecords("gemini-3.5-flash");
+      const message = withoutOwn(records.message, "delta");
+      const toolResult = withoutOwn(withoutOwn(records.tool_result, "output"), "error");
+      const stream = [records.init, message, toolResult, records.result].map(record => JSON.stringify(record)).join("\n");
+      const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+      return createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } });
+    });
+    expect(result).toEqual({ modelId: "gemini-3.5-flash", availability: "verified", recovery: [] });
   });
 
   it.each(geminiAccessRequiredFields)("rejects a %s record missing own %s", async (kind, field) => {

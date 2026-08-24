@@ -130,6 +130,7 @@ function isGeminiMessageEvent(event: Record<string, unknown>, modelId: string): 
     && hasOwn(event, "role")
     && (event.role === "user" || event.role === "assistant")
     && hasOwnString(event, "content")
+    && (!hasOwn(event, "delta") || typeof event.delta === "boolean")
     && hasMatchingOptionalModel(event, modelId);
 }
 
@@ -147,7 +148,12 @@ function isGeminiToolResultEvent(event: Record<string, unknown>, modelId: string
     && hasOwnString(event, "tool_id")
     && hasOwn(event, "status")
     && (event.status === "success" || event.status === "error")
-    && hasOwnString(event, "output")
+    && (!hasOwn(event, "output") || typeof event.output === "string")
+    && (!hasOwn(event, "error") || (
+      isPlainRecord(event.error)
+      && hasOwnString(event.error, "type")
+      && hasOwnString(event.error, "message")
+    ))
     && hasMatchingOptionalModel(event, modelId);
 }
 

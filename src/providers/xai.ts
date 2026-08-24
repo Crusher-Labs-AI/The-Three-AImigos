@@ -38,7 +38,14 @@ interface ParsedStream {
 
 type StreamParseResult = { parsed: ParsedStream } | { diagnostics: ProviderDiagnosticCode };
 type StreamRecordsResult = { records: Record<string, unknown>[] } | { diagnostics: ProviderDiagnosticCode };
-type AssistantTextResult = { text: string; terminal: boolean } | { diagnostics: ProviderDiagnosticCode };
+type AssistantStopReason = "tool_use" | "end_turn" | "stop_sequence";
+type TerminalStopReason = Exclude<AssistantStopReason, "tool_use">;
+type AssistantTextResult = {
+  text: string;
+  terminal: boolean;
+  stopReason: AssistantStopReason;
+  clientToolUseIds: string[];
+} | { diagnostics: ProviderDiagnosticCode };
 type StreamLifecycle = "uninitialized" | "pre-terminal" | "awaiting-result" | "completed";
 
 function versionFrom(value: string): string | undefined {
@@ -173,12 +180,51 @@ function isNonNegativeFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-function isNonNegativeInteger(value: unknown): value is number {
-  return isNonNegativeFiniteNumber(value) && Number.isInteger(value);
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return isNonNegativeFiniteNumber(value) && Number.isSafeInteger(value);
 }
 
-function validUserToolResults(record: Record<string, unknown>): boolean {
-  if (!hasOwn(record, "message") || !isPlainRecord(record.message)) return false;
+function validMessagesUsage(value: unknown): value is Record<string, unknown> {
+  if (!isPlainRecord(value)) return false;
+  if (
+    !hasOwn(value, "input_tokens")
+    || !isNonNegativeSafeInteger(value.input_tokens)
+    || !hasOwn(value, "output_tokens")
+    || !isNonNegativeSafeInteger(value.output_tokens)
+    || !hasOwn(value, "cache_read_input_tokens")
+    || !isNonNegativeSafeInteger(value.cache_read_input_tokens)
+    || !hasOwn(value, "cache_creation_input_tokens")
+    || !isNonNegativeSafeInteger(value.cache_creation_input_tokens)
+    || !hasOwn(value, "server_tool_use")
+    || !isPlainRecord(value.server_tool_use)
+  ) return false;
+  return hasOwn(value.server_tool_use, "web_search_requests")
+    && isNonNegativeSafeInteger(value.server_tool_use.web_search_requests);
+}
+
+function validModelUsageRow(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  const integerFields = [
+    "inputTokens",
+    "outputTokens",
+    "cacheReadInputTokens",
+    "cacheCreationInputTokens",
+    "modelCalls",
+    "webSearchRequests"
+  ];
+  if (integerFields.some(field => !hasOwn(value, field) || !isNonNegativeSafeInteger(value[field]))) return false;
+  if (!hasOwn(value, "costUSD") || !isNonNegativeFiniteNumber(value.costUSD)) return false;
+  return !hasOwn(value, "contextWindow")
+    || (isNonNegativeSafeInteger(value.contextWindow) && value.contextWindow > 0);
+}
+
+function userToolResultIds(record: Record<string, unknown>, sessionId: string): string[] | undefined {
+  if (
+    !hasOwn(record, "session_id")
+    || record.session_id !== sessionId
+    || !hasOwn(record, "message")
+    || !isPlainRecord(record.message)
+  ) return undefined;
   const message = record.message;
   if (
     hasOwn(message, "error")
@@ -187,17 +233,25 @@ function validUserToolResults(record: Record<string, unknown>): boolean {
     || !hasOwn(message, "content")
     || !Array.isArray(message.content)
     || message.content.length === 0
-  ) return false;
-  return message.content.every(block => isPlainRecord(block)
-    && !hasOwn(block, "error")
-    && hasOwn(block, "type")
-    && block.type === "tool_result"
-    && hasOwn(block, "tool_use_id")
-    && isNonBlankString(block.tool_use_id)
-    && hasOwn(block, "content")
-    && (typeof block.content === "string" || Array.isArray(block.content))
-    && hasOwn(block, "is_error")
-    && typeof block.is_error === "boolean");
+  ) return undefined;
+  const ids: string[] = [];
+  for (const block of message.content) {
+    if (
+      !isPlainRecord(block)
+      || hasOwn(block, "error")
+      || !hasOwn(block, "type")
+      || block.type !== "tool_result"
+      || !hasOwn(block, "tool_use_id")
+      || !isNonBlankString(block.tool_use_id)
+      || !hasOwn(block, "content")
+      || !(typeof block.content === "string" || Array.isArray(block.content))
+      || !hasOwn(block, "is_error")
+      || typeof block.is_error !== "boolean"
+      || ids.includes(block.tool_use_id)
+    ) return undefined;
+    ids.push(block.tool_use_id);
+  }
+  return ids;
 }
 
 function validWebSearchResultContent(value: unknown): boolean {
@@ -217,13 +271,13 @@ function validWebSearchResultContent(value: unknown): boolean {
     && value.error_code === "unavailable";
 }
 
-function textFromAssistant(record: Record<string, unknown>, modelId: string): AssistantTextResult {
+function textFromAssistant(record: Record<string, unknown>, modelId: string, sessionId: string): AssistantTextResult {
   if (
     !hasOwn(record, "message")
     || !hasOwn(record, "parent_tool_use_id")
     || !(record.parent_tool_use_id === null || isNonBlankString(record.parent_tool_use_id))
     || !hasOwn(record, "session_id")
-    || !isNonBlankString(record.session_id)
+    || record.session_id !== sessionId
     || !hasOwn(record, "uuid")
     || !isNonBlankString(record.uuid)
   ) return { diagnostics: "xai-stream-terminal-invalid" };
@@ -242,16 +296,18 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): As
     || !hasOwn(messageRecord, "content")
     || !Array.isArray(messageRecord.content)
     || !hasOwn(messageRecord, "stop_reason")
-    || (messageRecord.stop_reason !== "tool_use" && messageRecord.stop_reason !== "end_turn")
+    || (messageRecord.stop_reason !== "tool_use" && messageRecord.stop_reason !== "end_turn" && messageRecord.stop_reason !== "stop_sequence")
     || !hasOwn(messageRecord, "stop_sequence")
-    || messageRecord.stop_sequence !== null
+    || (messageRecord.stop_reason === "stop_sequence"
+      ? !isNonBlankString(messageRecord.stop_sequence)
+      : messageRecord.stop_sequence !== null)
     || !hasOwn(messageRecord, "usage")
-    || parseTokenUsage(messageRecord.usage) === undefined
+    || !validMessagesUsage(messageRecord.usage)
   ) return { diagnostics: "xai-stream-terminal-invalid" };
   if (messageRecord.content.length === 0) return { diagnostics: "xai-stream-terminal-invalid" };
   let text = "";
   let hasTextBlock = false;
-  let hasClientToolUse = false;
+  const clientToolUseIds: string[] = [];
   let pendingServerToolUseId: string | undefined;
   for (const block of messageRecord.content) {
     if (!isPlainRecord(block)) return { diagnostics: "xai-stream-terminal-invalid" };
@@ -283,10 +339,11 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): As
           || !isNonBlankString(block.name)
           || !hasOwn(block, "input")
           || !isPlainRecord(block.input)
+          || clientToolUseIds.includes(block.id)
         ) {
           return { diagnostics: "xai-stream-terminal-invalid" };
         }
-        hasClientToolUse = true;
+        clientToolUseIds.push(block.id);
         break;
       case "server_tool_use":
         if (
@@ -316,9 +373,17 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): As
     }
   }
   if (pendingServerToolUseId !== undefined) return { diagnostics: "xai-stream-terminal-invalid" };
-  if (messageRecord.stop_reason === "end_turn" && (hasClientToolUse || !hasTextBlock)) return { diagnostics: "xai-stream-terminal-invalid" };
-  if (messageRecord.stop_reason === "tool_use" && !hasClientToolUse) return { diagnostics: "xai-stream-terminal-invalid" };
-  return { text, terminal: messageRecord.stop_reason === "end_turn" };
+  if (
+    (messageRecord.stop_reason === "end_turn" || messageRecord.stop_reason === "stop_sequence")
+    && (clientToolUseIds.length > 0 || !hasTextBlock)
+  ) return { diagnostics: "xai-stream-terminal-invalid" };
+  if (messageRecord.stop_reason === "tool_use" && clientToolUseIds.length === 0) return { diagnostics: "xai-stream-terminal-invalid" };
+  return {
+    text,
+    terminal: messageRecord.stop_reason !== "tool_use",
+    stopReason: messageRecord.stop_reason,
+    clientToolUseIds
+  };
 }
 
 type IdentityFieldExpectation = "required" | "optional" | "forbidden";
@@ -360,7 +425,7 @@ function frameIdentityMismatch(record: Record<string, unknown>, modelId: string,
     || identityModelUsageMismatch(hasOwn(record, "modelUsage"), record.modelUsage, schema.modelUsage, modelId);
 }
 
-function validSuccessfulResultEnvelope(record: Record<string, unknown>): boolean {
+function validSuccessfulResultEnvelope(record: Record<string, unknown>, sessionId: string, stopReason: TerminalStopReason): boolean {
   return hasOwn(record, "subtype")
     && record.subtype === "success"
     && hasOwn(record, "is_error")
@@ -370,13 +435,14 @@ function validSuccessfulResultEnvelope(record: Record<string, unknown>): boolean
     && hasOwn(record, "duration_api_ms")
     && isNonNegativeFiniteNumber(record.duration_api_ms)
     && hasOwn(record, "num_turns")
-    && isNonNegativeInteger(record.num_turns)
+    && isNonNegativeSafeInteger(record.num_turns)
+    && record.num_turns > 0
     && hasOwn(record, "stop_reason")
-    && record.stop_reason === "end_turn"
+    && record.stop_reason === stopReason
     && hasOwn(record, "total_cost_usd")
     && isNonNegativeFiniteNumber(record.total_cost_usd)
     && hasOwn(record, "session_id")
-    && isNonBlankString(record.session_id)
+    && record.session_id === sessionId
     && hasOwn(record, "uuid")
     && isNonBlankString(record.uuid);
 }
@@ -386,7 +452,10 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
   if ("diagnostics" in recordsResult) return recordsResult;
   const { records } = recordsResult;
   let lifecycle: StreamLifecycle = "uninitialized";
+  let sessionId: string | undefined;
+  let pendingClientToolUseIds: Set<string> | undefined;
   let terminalAssistantText: string | undefined;
+  let terminalStopReason: TerminalStopReason | undefined;
   let resultRecord: Record<string, unknown> | undefined;
 
   for (const record of records) {
@@ -406,6 +475,8 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
         if (lifecycle !== "uninitialized") return { diagnostics: "xai-stream-invalid-order" };
         if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.init)) return { diagnostics: "xai-stream-model-mismatch" };
         if (hasOwn(record, "error")) return { diagnostics: "xai-stream-terminal-invalid" };
+        if (!hasOwn(record, "session_id") || !isNonBlankString(record.session_id)) return { diagnostics: "xai-stream-terminal-invalid" };
+        sessionId = record.session_id;
         lifecycle = "pre-terminal";
       } else if (record.subtype !== "compact_boundary" || lifecycle !== "pre-terminal") return { diagnostics: "xai-stream-invalid-order" };
       else {
@@ -418,19 +489,30 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
     if (record.type === "assistant") {
       if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.assistant)) return { diagnostics: "xai-stream-model-mismatch" };
       if (hasOwn(record, "error")) return { diagnostics: "xai-stream-terminal-invalid" };
-      const assistant = textFromAssistant(record, modelId);
+      if (sessionId === undefined || pendingClientToolUseIds !== undefined) return { diagnostics: "xai-stream-terminal-invalid" };
+      const assistant = textFromAssistant(record, modelId, sessionId);
       if ("diagnostics" in assistant) return assistant;
+      if (assistant.clientToolUseIds.length > 0) pendingClientToolUseIds = new Set(assistant.clientToolUseIds);
       if (assistant.terminal) {
         terminalAssistantText = assistant.text;
+        terminalStopReason = assistant.stopReason as TerminalStopReason;
         lifecycle = "awaiting-result";
       }
       continue;
     }
     if (record.type === "user") {
       if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.user)) return { diagnostics: "xai-stream-model-mismatch" };
-      if (hasOwn(record, "error") || !validUserToolResults(record)) {
+      const toolResultIds = sessionId === undefined ? undefined : userToolResultIds(record, sessionId);
+      if (
+        hasOwn(record, "error")
+        || toolResultIds === undefined
+        || pendingClientToolUseIds === undefined
+        || toolResultIds.length !== pendingClientToolUseIds.size
+        || toolResultIds.some(id => !pendingClientToolUseIds?.has(id))
+      ) {
         return { diagnostics: "xai-stream-terminal-invalid" };
       }
+      pendingClientToolUseIds = undefined;
       continue;
     }
     if (record.type === "result") {
@@ -441,7 +523,9 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
 
   if (
     resultRecord === undefined
-    || !validSuccessfulResultEnvelope(resultRecord)
+    || sessionId === undefined
+    || terminalStopReason === undefined
+    || !validSuccessfulResultEnvelope(resultRecord, sessionId, terminalStopReason)
   ) return { diagnostics: "xai-stream-terminal-invalid" };
   if (terminalAssistantText === undefined) return { diagnostics: "xai-stream-terminal-invalid" };
   const modelUsage = resultRecord.modelUsage;
@@ -450,12 +534,12 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
   if (modelUsageEntries.length > 0) {
     if (modelUsageEntries.length !== 1 || !isSelectedOrBuildModel(modelUsageEntries[0]?.[0], modelId)) return { diagnostics: "xai-stream-model-mismatch" };
     const usageDetails = modelUsageEntries[0]?.[1];
-    if (usageDetails === null || typeof usageDetails !== "object" || Array.isArray(usageDetails)) return { diagnostics: "xai-stream-usage-invalid" };
+    if (!validModelUsageRow(usageDetails)) return { diagnostics: "xai-stream-usage-invalid" };
   }
   if (!hasOwn(resultRecord, "result") || typeof resultRecord.result !== "string" || resultRecord.result.trim() === "" || terminalAssistantText !== resultRecord.result) {
     return { diagnostics: "xai-stream-output-mismatch" };
   }
-  if (!hasOwn(resultRecord, "usage")) return { diagnostics: "xai-stream-usage-invalid" };
+  if (!hasOwn(resultRecord, "usage") || !validMessagesUsage(resultRecord.usage)) return { diagnostics: "xai-stream-usage-invalid" };
   const usage = parseTokenUsage(resultRecord.usage);
   if (usage === undefined) return { diagnostics: "xai-stream-usage-invalid" };
   return { parsed: { output: resultRecord.result, observedModelId: modelId, usage } };

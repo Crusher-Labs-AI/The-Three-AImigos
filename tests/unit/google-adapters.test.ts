@@ -43,10 +43,65 @@ const streamStats = (models: Record<string, unknown>) => ({
   tool_calls: 0,
   models
 });
+const probeTimestamp = "2026-08-24T12:00:00.000Z";
+const geminiInitEvent = (modelId: string): Record<string, unknown> => ({
+  type: "init",
+  timestamp: probeTimestamp,
+  session_id: "probe-session",
+  model: modelId
+});
+const geminiResultEvent = (result: Record<string, unknown>): Record<string, unknown> => ({
+  type: "result",
+  timestamp: probeTimestamp,
+  ...result
+});
 const geminiProbeStream = (modelId: string, result: Record<string, unknown>) => [
-  JSON.stringify({ type: "init", model: modelId }),
-  JSON.stringify({ type: "result", ...result })
+  JSON.stringify(geminiInitEvent(modelId)),
+  JSON.stringify(geminiResultEvent(result))
 ].join("\n");
+type GeminiAccessRecordKind = "init" | "message" | "tool_use" | "tool_result" | "result";
+const validGeminiAccessRecords = (modelId: string): Record<GeminiAccessRecordKind, Record<string, unknown>> => ({
+  init: geminiInitEvent(modelId),
+  message: { type: "message", timestamp: probeTimestamp, role: "assistant", content: "OK" },
+  tool_use: { type: "tool_use", timestamp: probeTimestamp, tool_name: "read_file", tool_id: "call-1", parameters: { path: "README.md" } },
+  tool_result: { type: "tool_result", timestamp: probeTimestamp, tool_id: "call-1", status: "success", output: "contents" },
+  result: geminiResultEvent({ status: "success" })
+});
+const geminiProbeStreamWithRecord = (modelId: string, kind: GeminiAccessRecordKind, record: Record<string, unknown>): string => {
+  const valid = validGeminiAccessRecords(modelId);
+  const events = kind === "init"
+    ? [record, valid.result]
+    : kind === "result"
+      ? [valid.init, record]
+      : [valid.init, record, valid.result];
+  return events.map(event => JSON.stringify(event)).join("\n");
+};
+const withoutOwn = (record: Record<string, unknown>, field: string): Record<string, unknown> => Object.fromEntries(
+  Object.entries(record).filter(([key]) => key !== field)
+);
+const geminiAccessRequiredFields = [
+  ["init", "type", "init"],
+  ["init", "timestamp", probeTimestamp],
+  ["init", "session_id", "probe-session"],
+  ["init", "model", "gemini-3.5-flash"],
+  ["message", "type", "message"],
+  ["message", "timestamp", probeTimestamp],
+  ["message", "role", "assistant"],
+  ["message", "content", "OK"],
+  ["tool_use", "type", "tool_use"],
+  ["tool_use", "timestamp", probeTimestamp],
+  ["tool_use", "tool_name", "read_file"],
+  ["tool_use", "tool_id", "call-1"],
+  ["tool_use", "parameters", { path: "README.md" }],
+  ["tool_result", "type", "tool_result"],
+  ["tool_result", "timestamp", probeTimestamp],
+  ["tool_result", "tool_id", "call-1"],
+  ["tool_result", "status", "success"],
+  ["tool_result", "output", "contents"],
+  ["result", "type", "result"],
+  ["result", "timestamp", probeTimestamp],
+  ["result", "status", "success"]
+] as const satisfies readonly (readonly [GeminiAccessRecordKind, string, unknown])[];
 function harness(results: ProcessResult[]) {
   const requests: ProcessRequest[] = [];
   const run: ProviderProcessRunner = request => { requests.push(request); return Promise.resolve(results.shift() ?? ok()); };
@@ -359,26 +414,105 @@ describe("Google adapters", () => {
   });
 
   it("rejects a result before initialization followed by a substituted message", async () => {
-    const h = harness([ok("gemini 0.51.0"), ok('{"type":"result","status":"success"}\n{"type":"init","model":"gemini-3.5-flash"}\n{"type":"message","model":"gemini-2.5-flash"}')]);
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = [records.result, records.init, { ...records.message, model: "gemini-2.5-flash" }]
+      .map(record => JSON.stringify(record))
+      .join("\n");
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
   });
 
-  it("accepts the documented Gemini intermediate records after matching initialization", async () => {
+  it("rejects the previously accepted truncated Gemini intermediate stream", async () => {
     const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-3.5-flash"}\n{"type":"message","model":"gemini-3.5-flash"}\n{"type":"tool_use"}\n{"type":"tool_result"}\n{"type":"result","status":"success"}')]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it("accepts a real Gemini 0.51 message and tool lifecycle with opaque provider payloads", async () => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    records.tool_use.parameters = { path: "README.md", provider_extension: { nested: [1, true, null] } };
+    records.tool_result.output = "opaque provider output";
+    const stream = [records.init, records.message, records.tool_use, records.tool_result, records.result]
+      .map(record => JSON.stringify(record))
+      .join("\n");
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "verified", recovery: [] });
   });
 
+  it.each(geminiAccessRequiredFields)("rejects a %s record missing own %s", async (kind, field) => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", kind, withoutOwn(records[kind], field));
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  for (const [description, invalidValue] of [["null", null], ["primitive", 7], ["wrong-container", []]] as const) {
+    it.each(geminiAccessRequiredFields)(`rejects a %s record with ${description} %s`, async (kind, field) => {
+      const records = validGeminiAccessRecords("gemini-3.5-flash");
+      const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", kind, { ...records[kind], [field]: invalidValue });
+      const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+      await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+        .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+    });
+  }
+
+  it.each(geminiAccessRequiredFields)("rejects a %s record whose required %s is inherited", async (kind, field, inheritedValue) => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const record = withoutOwn(records[kind], field);
+    const result = await withPollutedObjectPrototype({ [field]: inheritedValue }, () => {
+      const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", kind, record);
+      const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+      return createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } });
+    });
+    expect(result).toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
   it.each([
-    ["an initialization", '{"type":"init","model":"gemini-3.5-flash"}'],
-    ["a message", '{"type":"message"}'],
-    ["a tool use", '{"type":"tool_use"}'],
-    ["a tool result", '{"type":"tool_result"}'],
-    ["an error", '{"type":"error"}'],
-    ["a second result", '{"type":"result","status":"success"}']
+    ["message role", "message", { role: "system" }],
+    ["tool-result status", "tool_result", { status: "pending" }],
+    ["result status", "result", { status: "pending" }]
+  ] as const)("rejects an out-of-domain Gemini %s", async (_description, kind, replacement) => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", kind, { ...records[kind], ...replacement });
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+  });
+
+  it("ignores inherited optional model evidence on valid post-init records", async () => {
+    const result = await withPollutedObjectPrototype({ model: "gemini-substitute-secret" }, () => {
+      const records = validGeminiAccessRecords("gemini-3.5-flash");
+      const stream = [records.init, records.message, records.result].map(record => JSON.stringify(record)).join("\n");
+      const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+      return createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } });
+    });
+    expect(result).toEqual({ modelId: "gemini-3.5-flash", availability: "verified", recovery: [] });
+    expect(JSON.stringify(result)).not.toContain("substitute-secret");
+  });
+
+  it.each(["message", "tool_use", "tool_result", "result"] as const)("rejects substituted own model evidence on a %s record without leaking it", async kind => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = geminiProbeStreamWithRecord("gemini-3.5-flash", kind, { ...records[kind], model: "gemini-substitute-secret" });
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
+    const result = await createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } });
+    expect(result).toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
+    expect(JSON.stringify(result)).not.toContain("substitute-secret");
+  });
+
+  it.each([
+    ["an initialization", validGeminiAccessRecords("gemini-3.5-flash").init],
+    ["a message", validGeminiAccessRecords("gemini-3.5-flash").message],
+    ["a tool use", validGeminiAccessRecords("gemini-3.5-flash").tool_use],
+    ["a tool result", validGeminiAccessRecords("gemini-3.5-flash").tool_result],
+    ["an error", { type: "error", timestamp: probeTimestamp, severity: "error", message: "denied" }],
+    ["a second result", validGeminiAccessRecords("gemini-3.5-flash").result]
   ])("rejects a post-result %s record", async (_description, postResult) => {
-    const h = harness([ok("gemini 0.51.0"), ok(`{"type":"init","model":"gemini-3.5-flash"}\n{"type":"result","status":"success"}\n${postResult}`)]);
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = [records.init, records.result, postResult].map(record => JSON.stringify(record)).join("\n");
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
   });
@@ -388,17 +522,23 @@ describe("Google adapters", () => {
     ["a typeless object", "{}"],
     ["an unknown record", '{"type":"progress"}']
   ])("rejects %s in a Gemini probe stream", async (_description, invalidRecord) => {
-    const h = harness([ok("gemini 0.51.0"), ok(`{"type":"init","model":"gemini-3.5-flash"}\n${invalidRecord}\n{"type":"result","status":"success"}`)]);
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const stream = [JSON.stringify(records.init), invalidRecord, JSON.stringify(records.result)].join("\n");
+    const h = harness([ok("gemini 0.51.0"), ok(stream)]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
   });
 
-  it.each([
-    ["duplicate initialization", '{"type":"init","model":"gemini-3.5-flash"}\n{"type":"init","model":"gemini-3.5-flash"}\n{"type":"result","status":"success"}'],
-    ["late initialization", '{"type":"message"}\n{"type":"init","model":"gemini-3.5-flash"}\n{"type":"result","status":"success"}'],
-    ["an unsuccessful terminal result", '{"type":"init","model":"gemini-3.5-flash"}\n{"type":"result","status":"error"}'],
-    ["a substituted intermediate model", '{"type":"init","model":"gemini-3.5-flash"}\n{"type":"message","model":"gemini-2.5-flash"}\n{"type":"result","status":"success"}']
-  ])("rejects Gemini probe streams with %s", async (_description, stream) => {
+  it.each(["duplicate initialization", "late initialization", "an unsuccessful terminal result", "a substituted intermediate model"])("rejects Gemini probe streams with %s", async description => {
+    const records = validGeminiAccessRecords("gemini-3.5-flash");
+    const events = description === "duplicate initialization"
+      ? [records.init, records.init, records.result]
+      : description === "late initialization"
+        ? [records.message, records.init, records.result]
+        : description === "an unsuccessful terminal result"
+          ? [records.init, { ...records.result, status: "error", error: { type: "Denied", message: "denied-secret" } }]
+          : [records.init, { ...records.message, model: "gemini-2.5-flash" }, records.result];
+    const stream = events.map(record => JSON.stringify(record)).join("\n");
     const h = harness([ok("gemini 0.51.0"), ok(stream)]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
@@ -429,7 +569,7 @@ describe("Google adapters", () => {
   });
 
   it("rejects a Gemini probe when stream metadata reports a different model", async () => {
-    const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-2.5-flash"}\n{"type":"result","status":"success"}')]);
+    const h = harness([ok("gemini 0.51.0"), ok(geminiProbeStream("gemini-2.5-flash", { status: "success" }))]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
   });

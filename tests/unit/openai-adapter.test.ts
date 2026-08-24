@@ -72,6 +72,129 @@ describe("OpenAI adapter", () => {
   });
 
   it.each([
+    ["an agent message with an own error", { agent: { error: { message: "sensitive-agent-error" } }, turn: {} }],
+    ["an agent message with an own failed status", { agent: { status: "failed" }, turn: {} }],
+    ["a completed turn with an own error", { agent: {}, turn: { error: { message: "sensitive-turn-error" } } }],
+    ["a completed turn with an own failed status", { agent: {}, turn: { status: "failed" } }]
+  ])("rejects %s as contradictory success evidence without retaining payloads", async (_label, additions) => {
+    const stdout = [
+      JSON.stringify({
+        type: "item.completed",
+        item: { id: "item_message", type: "agent_message", text: "sensitive-answer", ...additions.agent }
+      }),
+      JSON.stringify({ type: "turn.completed", usage: {}, ...additions.turn })
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "failed", diagnostics: "openai-stream-unsafe", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/sensitive-agent-error|sensitive-turn-error|sensitive-answer/);
+  });
+
+  it.each([
+    ["reasoning", { id: "item_reasoning", type: "reasoning", text: "summary", error: null }],
+    ["successful command", { id: "item_command", type: "command_execution", command: "pwd", aggregated_output: "C:/repo", exit_code: 0, status: "completed", error: null }],
+    ["successful file change", { id: "item_file", type: "file_change", changes: [{ path: "README.md", kind: "update" }], status: "completed", error: null }],
+    ["successful collaboration call", { id: "item_collab", type: "collab_tool_call", tool: "wait", sender_thread_id: "thread_0", receiver_thread_ids: ["thread_1"], prompt: null, agents_states: {}, status: "completed", error: null }],
+    ["web search", { id: "item_search", type: "web_search", query: "query", action: { type: "other" }, error: null }],
+    ["todo list", { id: "item_todo", type: "todo_list", items: [{ text: "inspect", completed: true }], error: null }]
+  ])("rejects an own error field on a recognized %s success item", async (_label, item) => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
+      '{"type":"turn.completed","usage":{}}'
+    ].join("\n");
+    await expect(harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toMatchObject({ state: "failed", diagnostics: "openai-stream-unsafe", recovery: ["retry"] });
+  });
+
+  it.each([
+    ["reasoning", { id: "item_reasoning", type: "reasoning", text: "summary", status: "failed" }],
+    ["web search", { id: "item_search", type: "web_search", query: "query", action: { type: "other" }, status: "failed" }],
+    ["todo list", { id: "item_todo", type: "todo_list", items: [{ text: "inspect", completed: true }], status: "failed" }]
+  ])("rejects an impossible own failed status on a recognized %s item", async (_label, item) => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
+      '{"type":"turn.completed","usage":{}}'
+    ].join("\n");
+    await expect(harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toMatchObject({ state: "failed", diagnostics: "openai-stream-unsafe", recovery: ["retry"] });
+  });
+
+  it.each([
+    ["error", { message: "inherited-error-must-not-control-the-wire" }],
+    ["status", "failed"]
+  ] as const)("ignores inherited %s evidence on recognized success records", async (property, value) => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, property);
+    Object.defineProperty(Object.prototype, property, { configurable: true, value, writable: true });
+    try {
+      const stdout = '{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed","usage":{}}';
+      await expect(harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      })).resolves.toMatchObject({ state: "completed", output: "answer" });
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, property);
+      else Object.defineProperty(Object.prototype, property, previous);
+    }
+  });
+
+  it("preserves harmless own metadata on agent-message and completed-turn success records", async () => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item: { id: "item_message", type: "agent_message", text: "answer", status: "completed", metadata: { sequence: 1 } } }),
+      JSON.stringify({ type: "turn.completed", usage: {}, status: "completed", metadata: { sequence: 2 } })
+    ].join("\n");
+    await expect(harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it("preserves documented failed terminal states on command, file, MCP, and collaboration progress items", async () => {
+    const completedItems = [
+      { id: "item_command", type: "command_execution", command: "missing", aggregated_output: "", exit_code: 1, status: "failed" },
+      { id: "item_file", type: "file_change", changes: [{ path: "README.md", kind: "update" }], status: "failed" },
+      { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: null, error: { message: "unavailable" }, status: "failed" },
+      { id: "item_collab", type: "collab_tool_call", tool: "wait", sender_thread_id: "thread_0", receiver_thread_ids: ["thread_1"], prompt: null, agents_states: {}, status: "failed" },
+      { id: "item_message", type: "agent_message", text: "answer" }
+    ];
+    const stdout = [
+      ...completedItems.map(item => JSON.stringify({ type: "item.completed", item })),
+      '{"type":"turn.completed","usage":{}}'
+    ].join("\n");
+    await expect(harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it("preserves invalid-shape precedence when a recognized item also owns failure evidence", async () => {
+    const stdout = [
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","error":{"message":"sensitive-error"}}}',
+      '{"type":"item.completed","item":{"id":"item_valid","type":"agent_message","text":"sensitive-answer"}}',
+      '{"type":"turn.completed","usage":{}}'
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/sensitive-error|sensitive-answer/);
+  });
+
+  it("preserves unsafe precedence over ordering and observed-model evidence", async () => {
+    const stdout = [
+      '{"type":"item.completed","item":{"id":"item_first","type":"agent_message","text":"first","error":{"message":"sensitive-error"}}}',
+      '{"type":"item.completed","item":{"id":"item_second","type":"agent_message","text":"sensitive-answer"}}',
+      '{"type":"turn.completed","model":"gpt-substitute","usage":{}}'
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "failed", diagnostics: "openai-stream-unsafe", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/sensitive-error|sensitive-answer|gpt-substitute/);
+  });
+
+  it.each([
     ["a missing item", '{"type":"item.completed"}'],
     ["a null item", '{"type":"item.completed","item":null}'],
     ["a primitive item", '{"type":"item.completed","item":"sensitive-primitive-item"}'],

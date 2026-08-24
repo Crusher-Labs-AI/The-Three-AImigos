@@ -91,11 +91,27 @@ const completedItemTypes = new Set([
   "error"
 ]);
 
+const itemTypesWithFailureStatus = new Set([
+  "command_execution",
+  "file_change",
+  "mcp_tool_call",
+  "collab_tool_call"
+]);
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 const hasOwn = (record: Record<string, unknown>, property: string): boolean =>
   Object.prototype.hasOwnProperty.call(record, property);
+
+const contradictoryItemFailureEvidence = (item: Record<string, unknown>): boolean =>
+  (item.type !== "error" && item.type !== "mcp_tool_call" && hasOwn(item, "error"))
+  || (item.status === "failed"
+    && hasOwn(item, "status")
+    && !itemTypesWithFailureStatus.has(typeof item.type === "string" ? item.type : ""));
+
+const contradictoryTurnCompletionEvidence = (event: Record<string, unknown>): boolean =>
+  hasOwn(event, "error") || (hasOwn(event, "status") && event.status === "failed");
 
 const isOneOf = (value: unknown, options: readonly string[]): boolean =>
   typeof value === "string" && options.includes(value);
@@ -210,6 +226,7 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
       turnCompleted = true;
       if (typeof event.model === "string" && event.model.trim() !== "") observedModelId = event.model;
       usage = parseTokenUsage(event.usage);
+      if (contradictoryTurnCompletionEvidence(event)) turnFailed = true;
     }
     if (event.type === "turn.failed" || event.type === "turn.cancelled" || event.type === "turn.canceled" || event.type === "error") {
       if (turnCompleted || turnFailed) invalidOrder = true;
@@ -226,7 +243,7 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
         }
         return malformedCodexOutput("openai-stream-invalid-event");
       }
-      if (unsafeItem(event.type, item)) turnFailed = true;
+      if (unsafeItem(event.type, item) || contradictoryItemFailureEvidence(item)) turnFailed = true;
       const itemRecord = item;
       if (itemRecord.type === "agent_message" && typeof itemRecord.text === "string") {
         if (turnCompleted || turnFailed) invalidOrder = true;

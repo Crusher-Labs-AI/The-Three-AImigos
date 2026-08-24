@@ -2,7 +2,7 @@
 
 All notable project changes will be recorded here.
 
-## [Unreleased]
+## Unreleased
 
 - Added allowlisted, privacy-safe provider diagnostics with deterministic persistence for actionable recovery.
 - Hardened OpenAI, Anthropic, Gemini, and xAI adapter and prerequisite validation.
@@ -311,7 +311,7 @@ All notable project changes will be recorded here.
 - No live provider calls were used to prepare the documentation or package contract.
 - See [release notes](docs/release-notes-v1.1.0-beta.1.md) and the [Quick Install](docs/quick-install.md).
 
-[Unreleased]: https://github.com/iambigd60/The-Three-AImigos/commits/codex/three-aimigos-v1
+[1.1.0-beta.16]: https://github.com/Three-AImigos/the-three-aimigos/releases/tag/v1.1.0-beta.16
 [1.1.0-beta.15]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.15
 [1.1.0-beta.14]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.14
 [1.1.0-beta.13]: https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.13

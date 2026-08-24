@@ -52,7 +52,6 @@ const grokModelUsageRow = {
   outputTokens: 4,
   cacheReadInputTokens: 2,
   cacheCreationInputTokens: 0,
-  modelCalls: 1,
   costUSD: 0,
   webSearchRequests: 0
 };
@@ -483,7 +482,6 @@ const modelUsageOwnedFieldCases: readonly OwnedFieldCase[] = [
   { name: "outputTokens", stream: () => grokStream(), lineIndex: 2, ownerPath: ["modelUsage", "grok-4.6"], field: "outputTokens", inheritedValue: 4, diagnostics: "xai-stream-usage-invalid" },
   { name: "cacheReadInputTokens", stream: () => grokStream(), lineIndex: 2, ownerPath: ["modelUsage", "grok-4.6"], field: "cacheReadInputTokens", inheritedValue: 2, diagnostics: "xai-stream-usage-invalid" },
   { name: "cacheCreationInputTokens", stream: () => grokStream(), lineIndex: 2, ownerPath: ["modelUsage", "grok-4.6"], field: "cacheCreationInputTokens", inheritedValue: 0, diagnostics: "xai-stream-usage-invalid" },
-  { name: "modelCalls", stream: () => grokStream(), lineIndex: 2, ownerPath: ["modelUsage", "grok-4.6"], field: "modelCalls", inheritedValue: 1, diagnostics: "xai-stream-usage-invalid" },
   { name: "costUSD", stream: () => grokStream(), lineIndex: 2, ownerPath: ["modelUsage", "grok-4.6"], field: "costUSD", inheritedValue: 0, diagnostics: "xai-stream-usage-invalid" },
   { name: "webSearchRequests", stream: () => grokStream(), lineIndex: 2, ownerPath: ["modelUsage", "grok-4.6"], field: "webSearchRequests", inheritedValue: 0, diagnostics: "xai-stream-usage-invalid" }
 ];
@@ -1074,13 +1072,66 @@ describe("xAI adapter and default registry", () => {
           outputTokens: 4,
           cacheReadInputTokens: 2,
           cacheCreationInputTokens: 0,
-          modelCalls: 1,
           costUSD: 0.001,
           webSearchRequests: 0,
           contextWindow: 131_072,
           futureUsage: { marker }
         }
       };
+    });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+    expect(result).toMatchObject({ state: "completed", output: "answer" });
+    expect(JSON.stringify(result)).not.toContain(marker);
+  });
+
+  it("accepts the exact compiled streaming-messages modelUsage row without modelCalls", async () => {
+    const stdout = mutateGrokStream(records => {
+      requiredGrokRecord(records, 2).modelUsage = {
+        "grok-4.6": {
+          inputTokens: 10,
+          outputTokens: 4,
+          cacheReadInputTokens: 2,
+          cacheCreationInputTokens: 0,
+          webSearchRequests: 0,
+          costUSD: 0.001,
+          contextWindow: 131_072
+        }
+      };
+    });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it("ignores inherited modelCalls outside the compiled streaming-messages row schema", async () => {
+    const stdout = mutateGrokStream(records => {
+      Reflect.deleteProperty(recordAtPath(requiredGrokRecord(records, 2), ["modelUsage", "grok-4.6"]), "modelCalls");
+    });
+    const testCase: OwnedFieldCase = {
+      name: "modelCalls",
+      stream: () => stdout,
+      lineIndex: 2,
+      ownerPath: ["modelUsage", "grok-4.6"],
+      field: "modelCalls",
+      inheritedValue: { future: "opaque" },
+      diagnostics: "xai-stream-usage-invalid"
+    };
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await withParsedInheritedField(testCase, stdout, async () => {
+      await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+        .resolves.toMatchObject({ state: "completed", output: "answer" });
+    });
+  });
+
+  it("keeps an owned unknown modelCalls value opaque when a future stream adds it", async () => {
+    const marker = "opaque-model-calls-marker";
+    const stdout = mutateGrokStream(records => {
+      recordAtPath(requiredGrokRecord(records, 2), ["modelUsage", "grok-4.6"]).modelCalls = { marker };
     });
     const h = harness([ok(grokHelp), ok(stdout)]);
 
@@ -1107,7 +1158,7 @@ describe("xAI adapter and default registry", () => {
     });
   });
 
-  it.each(["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "modelCalls", "webSearchRequests"] as const)(
+  it.each(["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "webSearchRequests"] as const)(
     "rejects every invalid safe-integer domain for modelUsage.%s",
     async field => {
       for (const value of ["7", -1, 1.5, Number.MAX_SAFE_INTEGER + 1] as const) {
@@ -1120,7 +1171,7 @@ describe("xAI adapter and default registry", () => {
     }
   );
 
-  it.each(["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "modelCalls", "webSearchRequests", "costUSD"] as const)(
+  it.each(["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "webSearchRequests", "costUSD"] as const)(
     "rejects nonfinite modelUsage.%s",
     async field => {
       const h = harness([ok(grokHelp), ok(withRawNumericField(grokStream(), 2, field, "1e309"))]);

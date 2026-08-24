@@ -209,7 +209,6 @@ function validModelUsageRow(value: unknown): boolean {
     "outputTokens",
     "cacheReadInputTokens",
     "cacheCreationInputTokens",
-    "modelCalls",
     "webSearchRequests"
   ];
   if (integerFields.some(field => !hasOwn(value, field) || !isNonNegativeSafeInteger(value[field]))) return false;

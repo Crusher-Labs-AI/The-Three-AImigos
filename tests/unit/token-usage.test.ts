@@ -7,6 +7,25 @@ import {
   parseTokenUsage
 } from "../../src/providers/token-usage.js";
 
+const acceptedTokenAliases = [
+  "input_tokens",
+  "cached_input_tokens",
+  "cache_read_input_tokens",
+  "output_tokens",
+  "total_tokens"
+] as const;
+
+function withObjectPrototypeProperty<T>(name: string, value: unknown, action: () => T): T {
+  const previous = Object.getOwnPropertyDescriptor(Object.prototype, name);
+  Object.defineProperty(Object.prototype, name, { configurable: true, writable: true, value });
+  try {
+    return action();
+  } finally {
+    if (previous === undefined) Reflect.deleteProperty(Object.prototype, name);
+    else Object.defineProperty(Object.prototype, name, previous);
+  }
+}
+
 describe("provider token usage", () => {
   it("normalizes known exact structured token counts", () => {
     expect(parseTokenUsage({ input_tokens: 10, cached_input_tokens: 3, output_tokens: 4, total_tokens: 14 })).toEqual({
@@ -16,6 +35,59 @@ describe("provider token usage", () => {
       totalTokens: 14,
       reporting: "exact"
     });
+  });
+
+  it.each([
+    ["input_tokens", "inputTokens"],
+    ["cached_input_tokens", "cachedInputTokens"],
+    ["cache_read_input_tokens", "cachedInputTokens"],
+    ["output_tokens", "outputTokens"],
+    ["total_tokens", "totalTokens"]
+  ] as const)("accepts an owned zero-valued %s counter", (alias, normalizedField) => {
+    expect(parseTokenUsage({ [alias]: 0 })).toEqual({
+      [normalizedField]: 0,
+      reporting: "exact"
+    });
+  });
+
+  it.each(acceptedTokenAliases)("ignores an inherited-only %s counter and restores its prototype descriptor", alias => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, alias);
+
+    const usage = withObjectPrototypeProperty(alias, 0, () => parseTokenUsage({}));
+
+    expect(usage).toBeUndefined();
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, alias)).toEqual(previous);
+  });
+
+  it.each([
+    ["cached_input_tokens", "cache_read_input_tokens"],
+    ["cache_read_input_tokens", "cached_input_tokens"]
+  ] as const)("uses owned %s instead of an inherited %s alias", (ownedAlias, inheritedAlias) => {
+    const usage = withObjectPrototypeProperty(inheritedAlias, 9, () => parseTokenUsage({ [ownedAlias]: 0 }));
+
+    expect(usage).toEqual({ cachedInputTokens: 0, reporting: "exact" });
+  });
+
+  it.each(acceptedTokenAliases)("rejects a malformed owned %s counter even when its prototype value is valid", alias => {
+    const usage = withObjectPrototypeProperty(alias, 0, () => parseTokenUsage({ [alias]: -1 }));
+
+    expect(usage).toBeUndefined();
+  });
+
+  it("preserves the owned cached alias agreement rule", () => {
+    expect(parseTokenUsage({ cached_input_tokens: 3, cache_read_input_tokens: 3 })).toEqual({
+      cachedInputTokens: 3,
+      reporting: "exact"
+    });
+    expect(parseTokenUsage({ cached_input_tokens: 3, cache_read_input_tokens: 4 })).toBeUndefined();
+  });
+
+  it("ignores unknown owned usage fields without retaining their payload", () => {
+    const marker = "must-not-leak";
+    const usage = parseTokenUsage({ input_tokens: 0, future_usage: { marker } });
+
+    expect(usage).toEqual({ inputTokens: 0, reporting: "exact" });
+    expect(JSON.stringify(usage)).not.toContain(marker);
   });
 
   it.each([

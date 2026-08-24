@@ -779,6 +779,27 @@ describe("xAI adapter and default registry", () => {
     expect(JSON.stringify(result)).not.toMatch(/api_key|must-not-leak|session|uuid/);
   });
 
+  it("does not report an inherited total_tokens alias from xAI terminal usage", async () => {
+    const stdout = grokStream();
+    const testCase: OwnedFieldCase = {
+      name: "result.usage.total_tokens",
+      stream: () => stdout,
+      lineIndex: 2,
+      ownerPath: ["usage"],
+      field: "total_tokens",
+      inheritedValue: 14,
+      diagnostics: "xai-stream-usage-invalid"
+    };
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await withParsedInheritedField(testCase, stdout, async () => {
+      const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+      expect(result).toMatchObject({ state: "completed", usage: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 4, reporting: "exact" } });
+      expect(result.usage).not.toHaveProperty("totalTokens");
+    });
+  });
+
   it("omits usage from failed xAI invocations", async () => {
     const h = harness([ok(grokHelp), { ...ok(), exitCode: 1 }]);
     const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });

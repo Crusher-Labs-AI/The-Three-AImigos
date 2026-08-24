@@ -154,6 +154,7 @@ export function aggregateProviderTokenUsage(values: readonly ProviderTokenUsage[
 }
 
 function readCount(record: Record<string, unknown>, key: string): number | undefined | null {
+  if (!Object.prototype.hasOwnProperty.call(record, key)) return undefined;
   const value = record[key];
   if (value === undefined) return undefined;
   return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0 ? value : null;

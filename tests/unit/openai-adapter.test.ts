@@ -203,6 +203,58 @@ describe("OpenAI adapter", () => {
     expect(JSON.stringify(result)).not.toMatch(/metadata|must-not-leak/);
   });
 
+  it("ignores an inherited terminal model during invocation and restores its descriptor", async () => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, "model");
+    Object.defineProperty(Object.prototype, "model", { configurable: true, value: "gpt-substitute", writable: true });
+    try {
+      const stdout = `{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n${validTurnCompleted}`;
+      const result = await harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      });
+      expect(result).toMatchObject({ state: "completed", output: "answer" });
+      expect(result).not.toHaveProperty("observedModelId");
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, "model");
+      else Object.defineProperty(Object.prototype, "model", previous);
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "model")).toEqual(previous);
+  });
+
+  it("does not let an inherited terminal model reject model validation and restores its descriptor", async () => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, "model");
+    Object.defineProperty(Object.prototype, "model", { configurable: true, value: "gpt-substitute", writable: true });
+    try {
+      const completedTurn = `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n${validTurnCompleted}`;
+      const h = harness([ok("codex-cli 0.148.0"), ok("Logged in using ChatGPT"), ok(completedTurn)]);
+      await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+        .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "verified", recovery: [] });
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, "model");
+      else Object.defineProperty(Object.prototype, "model", previous);
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "model")).toEqual(previous);
+  });
+
+  it.each([
+    ["blank", ""],
+    ["whitespace", "  "],
+    ["null", null],
+    ["numeric", 424242],
+    ["array", ["sensitive-model-payload"]],
+    ["object", { id: "sensitive-model-payload" }]
+  ])("rejects an own %s terminal model without retaining identity or answer payloads", async (_label, model) => {
+    const stdout = [
+      '{"type":"item.completed","item":{"type":"agent_message","text":"sensitive-answer"}}',
+      JSON.stringify({ type: "turn.completed", model, usage: codexUsage })
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(result).not.toHaveProperty("observedModelId");
+    expect(JSON.stringify(result)).not.toMatch(/sensitive-answer|sensitive-model-payload|424242/);
+  });
+
   it.each(recognizedCompletedItems.slice(1))("rejects an inherited common id on a non-legacy %s item", async (_label, fixture) => {
     const previous = Object.getOwnPropertyDescriptor(Object.prototype, "id");
     Object.defineProperty(Object.prototype, "id", { configurable: true, value: fixture.id, writable: true });
@@ -599,6 +651,44 @@ describe("OpenAI adapter", () => {
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
     })).resolves.toMatchObject({ state: "completed", output: "legacy answer" });
+  });
+
+  it.each([
+    ["minimum", -2_147_483_648],
+    ["maximum", 2_147_483_647]
+  ] as const)("accepts the inclusive signed-i32 %s command exit code", async (_label, exit_code) => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item: { id: "item_command", type: "command_execution", command: "probe", aggregated_output: "", exit_code, status: "failed" } }),
+      '{"type":"item.completed","item":{"id":"item_final","type":"agent_message","text":"answer"}}',
+      validTurnCompleted
+    ].join("\n");
+    await expect(harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each([
+    ["below signed-i32", -2_147_483_649],
+    ["above signed-i32", 2_147_483_648],
+    ["unsafe integer", Number.MAX_SAFE_INTEGER],
+    ["fractional", 0.5],
+    ["non-finite", "1e400"]
+  ] as const)("rejects a %s command exit code without retaining progress or answer payloads", async (_label, exitCode) => {
+    const command = { id: "item_command", type: "command_execution", command: "sensitive-command", aggregated_output: "sensitive-output", exit_code: typeof exitCode === "string" ? 0 : exitCode, status: "failed" };
+    const serializedCommand = JSON.stringify(command);
+    const encodedCommand = typeof exitCode === "string"
+      ? serializedCommand.replace('"exit_code":0', `"exit_code":${exitCode}`)
+      : serializedCommand;
+    const stdout = [
+      `{"type":"item.completed","item":${encodedCommand}}`,
+      '{"type":"item.completed","item":{"id":"item_final","type":"agent_message","text":"sensitive-answer"}}',
+      validTurnCompleted
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/sensitive-command|sensitive-output|sensitive-answer/);
   });
 
   it.each([

@@ -143,6 +143,13 @@ const contradictorySuccessEventEvidence = (event: Record<string, unknown>): bool
 const isOneOf = (value: unknown, options: readonly string[]): boolean =>
   typeof value === "string" && options.includes(value);
 
+const validCommandExitCode = (value: unknown): boolean =>
+  value === null
+  || (typeof value === "number"
+    && Number.isSafeInteger(value)
+    && value >= -2_147_483_648
+    && value <= 2_147_483_647);
+
 const optionalOwnedString = (record: Record<string, unknown>, property: string): boolean =>
   !hasOwn(record, property) || typeof record[property] === "string";
 
@@ -214,7 +221,7 @@ const validCompletedItem = (item: Record<string, unknown>): boolean => {
         && typeof item.command === "string"
         && typeof item.aggregated_output === "string"
         && isOneOf(item.status, ["completed", "failed", "declined"])
-        && (item.exit_code === null || (typeof item.exit_code === "number" && Number.isInteger(item.exit_code)));
+        && validCommandExitCode(item.exit_code);
     case "file_change":
       return hasOwnAll(item, ["changes", "status"])
         && Array.isArray(item.changes)
@@ -252,6 +259,7 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
   let turnCompleted = false;
   let turnFailed = false;
   let invalidOrder = false;
+  let terminalModelInvalid = false;
   let terminalUsageInvalid = false;
   let usage: ProviderTokenUsage | undefined;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
@@ -265,7 +273,10 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
     if (event.type === "turn.completed") {
       if (turnCompleted || turnFailed) invalidOrder = true;
       turnCompleted = true;
-      if (typeof event.model === "string" && event.model.trim() !== "") observedModelId = event.model;
+      if (hasOwn(event, "model")) {
+        if (typeof event.model === "string" && event.model.trim() !== "") observedModelId = event.model;
+        else terminalModelInvalid = true;
+      }
       const parsedUsage = parseCodexUsage(event);
       if (parsedUsage === undefined) terminalUsageInvalid = true;
       else usage = parsedUsage;
@@ -305,7 +316,7 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
   if (output !== undefined && output.trim() === "") return malformedCodexOutput("openai-stream-message-blank", observedModelId, usage);
   if (!turnCompleted) return malformedCodexOutput("openai-stream-terminal-missing", observedModelId, usage, output);
   if (messageCount < 1 || output === undefined) return malformedCodexOutput("openai-stream-message-missing", observedModelId, usage, output);
-  if (terminalUsageInvalid || usage === undefined) return malformedCodexOutput("openai-stream-invalid-event", observedModelId, undefined, output);
+  if (terminalModelInvalid || terminalUsageInvalid || usage === undefined) return malformedCodexOutput("openai-stream-invalid-event", observedModelId, undefined, output);
   return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }), usage };
 }
 

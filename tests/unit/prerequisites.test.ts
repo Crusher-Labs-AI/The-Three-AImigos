@@ -105,6 +105,44 @@ describe("prerequisites", () => {
     expect(report.checks.find(check => check.id === "xai")).toMatchObject({ status: "install-required", required: true });
   });
 
+  it("provides Grok installation recovery when configured xAI is genuinely missing", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      loadConfig: () => Promise.resolve(xaiLineup),
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve(provider === "xai"
+        ? { provider, installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["install-provider"] }
+        : providerStatus(provider, true, "authenticated"))
+    });
+
+    expect(report).toMatchObject({ overall: "action-required", exitCode: 1, providerRequirement: { mode: "configured", providers: ["anthropic", "openai", "xai"] } });
+    expect(report.checks.find(check => check.id === "xai")).toMatchObject({
+      status: "install-required",
+      required: true,
+      action: "Install Grok Build from https://x.ai/cli, reopen the terminal, then run grok --version."
+    });
+  });
+
+  it("provides Grok installation recovery with two usable bootstrap providers", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve(provider === "google-gemini"
+        ? { provider, installed: false, auth: "unknown", health: "unavailable", recovery: ["install-provider"] }
+        : provider === "xai"
+          ? { provider, installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["install-provider"] }
+          : providerStatus(provider, true, "authenticated"))
+    });
+
+    expect(report).toMatchObject({ overall: "action-required", exitCode: 1, providerRequirement: { mode: "bootstrap", minimum: 3, total: 4 } });
+    expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({ status: "install-required", required: false });
+    expect(report.checks.find(check => check.id === "xai")).toMatchObject({
+      status: "install-required",
+      required: false,
+      action: "Install Grok Build from https://x.ai/cli, reopen the terminal, then run grok --version."
+    });
+  });
+
   it("provides installation recovery when configured Gemini is genuinely missing", async () => {
     const report = await runPrerequisites({
       nodeVersion: "22.1.0",

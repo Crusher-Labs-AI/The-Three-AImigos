@@ -236,6 +236,13 @@ describe("xAI adapter and default registry", () => {
       .resolves.toEqual({ modelId: "grok-4.6", availability: "unavailable", recovery: ["install-provider"] });
   });
 
+  it("reports an ordinary missing Grok CLI as installable", async () => {
+    const h = harness([{ ...ok(), exitCode: 1 }]);
+    await expect(createXAIAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run }))
+      .resolves.toEqual({ provider: "xai", installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["install-provider"] });
+    expect(h.requests.map(request => request.args)).toEqual([["--version"]]);
+  });
+
   it.each([
     [{ ...ok(), timedOut: true }, "timed-out"],
     [{ ...ok(), canceled: true }, "canceled"]

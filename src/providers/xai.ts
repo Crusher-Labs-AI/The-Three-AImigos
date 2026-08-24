@@ -260,7 +260,7 @@ export function createXAIAdapter(invokeProcess: ProviderProcessRunner = defaultR
       return { status: { provider: "xai", installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["retry"] } };
     }
     if (versionResult.exitCode !== 0) {
-      return { status: { provider: "xai", installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["continue-without-role"] } };
+      return { status: { provider: "xai", installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["install-provider"] } };
     }
     const version = versionFrom(`${versionResult.stdout}\n${versionResult.stderr}`);
     const modelsResult = await context.runProcess({ command: "grok", args: ["models"], ...requestOptions(context) });

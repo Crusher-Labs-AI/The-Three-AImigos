@@ -341,3 +341,74 @@ The fourth whole-branch review at `2031921` confirmed all previous findings were
 - Regenerate the entire `origin/main..HEAD` package and obtain another independent whole-branch review.
 - Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
 - All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.
+
+## Whole-Branch Review Round 5 Remediation Addendum
+
+The fifth whole-branch review at `fa37a1a` confirmed all prior findings were addressed and found three additional Important lifecycle/diagnostic/recovery gaps plus one Minor catalog mismatch. The controlled live smoke remains blocked.
+
+### Task 21: xAI Post-Terminal Lifecycle
+
+**Files:**
+- Modify: `src/providers/xai.ts`
+- Modify: `tests/unit/xai-adapter.test.ts`
+
+**Behavior:**
+- Model the stream as explicit lifecycle states.
+- After the first terminal assistant `end_turn`, accept exactly one following result and reject every other record.
+- Preserve valid pre-terminal user, compact-boundary, and assistant tool-use sequences and ordinary terminal-plus-result completion.
+
+**Tests:**
+- First witness identity-valid user, compact-boundary, and assistant/tool-use records after `end_turn` being accepted.
+- Cover post-terminal user, compact-boundary, assistant/tool-use, second init, and unknown record rejection independently.
+
+### Task 22: Anthropic Identity Diagnostic Causality
+
+**Files:**
+- Modify: `src/providers/anthropic.ts`
+- Modify: `tests/unit/anthropic-adapter.test.ts`
+- Modify: `tests/integration/orchestrator.test.ts`
+
+**Behavior:**
+- Distinguish selected identity, absent/invalid identity evidence, and explicit contradiction.
+- Explicit contradiction returns allowlisted `provider-identity-mismatch`.
+- Invalid envelope/output or unusable absent identity returns `provider-output-invalid`.
+- Never retain raw model/envelope text.
+
+**Tests:**
+- First witness substituted Anthropic identity persisting as `provider-output-invalid`.
+- Add exact adapter tests and real-adapter orchestration persistence coverage for contradiction versus invalid/absent evidence with no leakage.
+
+### Task 23: Interrupted Version-Probe Recovery Consistency
+
+**Files:**
+- Modify: `src/providers/anthropic.ts`
+- Modify: `src/providers/openai.ts`
+- Modify: `src/providers/xai.ts`
+- Modify focused provider and prerequisite tests
+
+**Behavior:**
+- Anthropic and OpenAI version-probe timeout/cancellation return retry recovery; only ordinary nonzero/missing executable returns install-provider.
+- Anthropic, OpenAI, and xAI validation preserve the detector's recovery when installed is false instead of manufacturing install-provider.
+- Required transient provider status stays unknown/unsafe with no install guidance; ordinary missing remains install-required/action-required.
+
+**Tests:**
+- First witness Anthropic/OpenAI version timeout/cancel becoming install-required and affected validators overwriting retry.
+- Add detection and validation timeout/cancel/nonzero cases for every affected provider and production-shaped prerequisite composition for Anthropic/OpenAI.
+
+### Task 24: Codex Receipt Documentation Contract
+
+**Files:**
+- Modify: `docs/model-catalog.md`
+- Modify: focused documentation tests
+
+**Behavior:**
+- State the real contract: a completed JSONL turn may remain authoritative across post-turn Windows cleanup timeout only when the exact receipt agrees.
+- Missing or incomplete JSONL always fails closed; a receipt cannot replace it.
+- Do not change release notes or runtime behavior.
+
+### Task 25: Final Verification, Review, and Controlled Smoke
+
+- Run focused xAI, Anthropic, OpenAI, prerequisites, orchestration, and documentation suites; combined high-risk suite; standalone `npm run verify`.
+- Regenerate the full branch package and obtain another independent whole-branch review.
+- Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
+- All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

@@ -206,6 +206,14 @@ describe("public documentation", () => {
     expect(all).toMatch(/two audit rounds/i);
   });
 
+  it("documents that a Codex receipt corroborates completed JSONL instead of replacing it", async () => {
+    const catalog = await readFile("docs/model-catalog.md", "utf8");
+
+    expect(catalog).toMatch(/completed JSONL turn[^.]*post-turn Windows cleanup timeout[^.]*exact per-run[^.]*receipt[^.]*agrees/i);
+    expect(catalog).toMatch(/missing or incomplete JSONL[^.]*always fails closed/i);
+    expect(catalog).toMatch(/receipt[^.]*never replaces (?:the )?JSONL/i);
+  });
+
   it("states the privacy, record, cost, security, and provider boundaries", async () => {
     const { all } = await readPublicDocs();
     expect(all).toMatch(/receipt-backed/i);

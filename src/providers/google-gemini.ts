@@ -13,41 +13,73 @@ const hasOwn = (value: object, key: PropertyKey): boolean => Object.prototype.ha
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
 const isStatNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const modelStreamStatFields = ["total_tokens", "input_tokens", "output_tokens", "cached", "input"] as const;
+const modelMetricApiFields = ["totalRequests", "totalErrors", "totalLatencyMs"] as const;
+const modelMetricTokenFields = ["input", "prompt", "candidates", "total", "cached", "thoughts", "tool"] as const;
+type GeminiIdentityInspection = "absent" | "invalid" | "selected" | "contradiction";
+type GeminiModelMetrics = Record<string, unknown> & { tokens: Record<string, unknown> };
+
+function hasStatNumbers(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
+  return isPlainRecord(value) && fields.every(field => isStatNumber(value[field]));
+}
 
 function isGeminiModelStreamStats(value: unknown): boolean {
-  return isPlainRecord(value) && modelStreamStatFields.every(field => isStatNumber(value[field]));
+  return hasStatNumbers(value, modelStreamStatFields);
+}
+
+function isGeminiRoleMetrics(value: unknown): boolean {
+  return isPlainRecord(value)
+    && hasStatNumbers(value, modelMetricApiFields)
+    && hasStatNumbers(value.tokens, modelMetricTokenFields);
+}
+
+function isGeminiModelMetrics(value: unknown): value is GeminiModelMetrics {
+  if (!isPlainRecord(value) || !hasStatNumbers(value.api, modelMetricApiFields) || !hasStatNumbers(value.tokens, modelMetricTokenFields) || !isPlainRecord(value.roles)) return false;
+  return Object.entries(value.roles).every(([role, metrics]) => role.trim() !== "" && isGeminiRoleMetrics(metrics));
+}
+
+function inspectGeminiModelMap(value: unknown, modelId: string, isModelStats: (candidate: unknown) => boolean): GeminiIdentityInspection {
+  if (!isPlainRecord(value)) return "invalid";
+  const entries = Object.entries(value);
+  let selected = false;
+  let validSubstitute = false;
+  let invalid = entries.length === 0;
+  for (const [key, stats] of entries) {
+    if (key.trim() === "" || !isModelStats(stats)) {
+      invalid = true;
+      continue;
+    }
+    if (key === modelId) selected = true;
+    else validSubstitute = true;
+  }
+  if (validSubstitute && !selected) return "contradiction";
+  if (invalid) return "invalid";
+  return selected ? "selected" : "invalid";
 }
 
 function isGeminiStreamStats(value: unknown, modelId: string): boolean {
   if (!isPlainRecord(value)) return false;
   if (![...modelStreamStatFields, "duration_ms", "tool_calls"].every(field => isStatNumber(value[field]))) return false;
-  const models = value.models;
-  if (!isPlainRecord(models) || !hasOwn(models, modelId)) return false;
-  return Object.entries(models).every(([key, stats]) => key.trim() !== "" && isGeminiModelStreamStats(stats));
+  return inspectGeminiModelMap(value.models, modelId, isGeminiModelStreamStats) === "selected";
 }
 
 function geminiUsage(value: unknown, modelId: string): ProviderTokenUsage | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const stats = (value as Record<string, unknown>).stats;
-  if (!stats || typeof stats !== "object") return undefined;
-  const models = (stats as Record<string, unknown>).models;
-  if (!models || typeof models !== "object" || !Object.prototype.hasOwnProperty.call(models, modelId)) return undefined;
-  const model = (models as Record<string, unknown>)[modelId];
-  if (!model || typeof model !== "object") return undefined;
-  const tokens = (model as Record<string, unknown>).tokens;
-  if (!tokens || typeof tokens !== "object") return undefined;
-  const record = tokens as Record<string, unknown>;
-  return parseTokenUsage({ input_tokens: record.input, cached_input_tokens: record.cached, output_tokens: record.output, total_tokens: record.total });
+  if (!isPlainRecord(value) || !isPlainRecord(value.stats) || !isPlainRecord(value.stats.models)) return undefined;
+  const model = value.stats.models[modelId];
+  if (!isGeminiModelMetrics(model)) return undefined;
+  return parseTokenUsage({ input_tokens: model.tokens.prompt, cached_input_tokens: model.tokens.cached, output_tokens: model.tokens.candidates, total_tokens: model.tokens.total });
 }
 
-function geminiIdentityMatches(value: Record<string, unknown>, modelId: string): boolean {
-  if (Object.prototype.hasOwnProperty.call(value, "model") && value.model !== modelId) return false;
+function inspectGeminiIdentity(value: Record<string, unknown>, modelId: string): GeminiIdentityInspection {
+  const topLevelIdentity = hasOwn(value, "model")
+    ? value.model === modelId ? "selected" : "contradiction"
+    : "absent";
+  if (topLevelIdentity === "contradiction") return "contradiction";
   const stats = value.stats;
-  if (!stats || typeof stats !== "object" || !Object.prototype.hasOwnProperty.call(stats, "models")) return true;
-  const models = (stats as Record<string, unknown>).models;
-  if (!models || typeof models !== "object" || Array.isArray(models) || !Object.prototype.hasOwnProperty.call(models, modelId)) return false;
-  const selected = (models as Record<string, unknown>)[modelId];
-  return selected !== null && typeof selected === "object" && !Array.isArray(selected);
+  if (!isPlainRecord(stats) || !hasOwn(stats, "models")) return topLevelIdentity;
+  const usageIdentity = inspectGeminiModelMap(stats.models, modelId, isGeminiModelMetrics);
+  if (usageIdentity === "contradiction") return "contradiction";
+  if (usageIdentity === "invalid") return "invalid";
+  return usageIdentity === "selected" || topLevelIdentity === "selected" ? "selected" : "absent";
 }
 
 function exactStreamProbe(stdout: string, modelId: string): boolean {
@@ -104,7 +136,9 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
           ? parsed as Record<string, unknown>
           : undefined;
         if (record === undefined || "error" in record) return { ...base, state: "malformed-response" as const, diagnostics: "provider-output-invalid", recovery: ["retry"] };
-        if (!geminiIdentityMatches(record, request.modelId)) return { ...base, state: "malformed-response" as const, diagnostics: "provider-identity-mismatch", recovery: ["retry"] };
+        const identity = inspectGeminiIdentity(record, request.modelId);
+        if (identity === "contradiction") return { ...base, state: "malformed-response" as const, diagnostics: "provider-identity-mismatch", recovery: ["retry"] };
+        if (identity === "invalid") return { ...base, state: "malformed-response" as const, diagnostics: "provider-output-invalid", recovery: ["retry"] };
         const output = typeof record.response === "string" ? record.response : undefined;
         if (!output?.trim()) return { ...base, state: "malformed-response" as const, diagnostics: "provider-output-invalid", recovery: ["retry"] };
         return { ...base, state: "completed" as const, output, usage: geminiUsage(record, request.modelId) ?? estimateVisibleTextUsage(request.prompt, output), recovery: [] };

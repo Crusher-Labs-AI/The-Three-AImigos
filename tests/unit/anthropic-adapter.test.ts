@@ -12,6 +12,17 @@ function harness(results: ProcessResult[]) {
   return { adapter: createAnthropicAdapter(run), requests, run };
 }
 
+const claudeModelUsage = {
+  inputTokens: 11,
+  outputTokens: 1,
+  cacheReadInputTokens: 0,
+  cacheCreationInputTokens: 0,
+  webSearchRequests: 0,
+  costUSD: 0.0009,
+  contextWindow: 200_000,
+  maxOutputTokens: 64_000
+};
+
 // The exact field set Claude Code emits for `--print --output-format json`, taken from the CLI's
 // own result schema. It reports the model only through `modelUsage` keys, never as a top-level
 // `model` field, so an adapter that requires `model` can never verify a real Claude response.
@@ -26,7 +37,7 @@ const claudeCodeResult = (result: string, extra: Record<string, unknown> = {}): 
   stop_reason: "end_turn",
   total_cost_usd: 0.0009,
   usage: { input_tokens: 11, cache_read_input_tokens: 0, output_tokens: 1 },
-  modelUsage: { "claude-fable-5": { inputTokens: 11, outputTokens: 1 } },
+  modelUsage: { "claude-fable-5": claudeModelUsage },
   permission_denials: [],
   uuid: "6c9d1f6e-63ec-4b2e-93a2-9d1a2fd4d1bb",
   session_id: "a0f1c8f4-0a2f-4c53-9f4c-2c0a1f7b6d31",
@@ -174,8 +185,8 @@ describe("Anthropic adapter", () => {
     const h = harness([ok(claudeCodeResult("normalized answer", {
       model: "claude-fable-5",
       modelUsage: {
-        "claude-fable-5": { inputTokens: 11, outputTokens: 1 },
-        "claude-haiku-4-5-20251001": { inputTokens: 2, outputTokens: 1 }
+        "claude-fable-5": { ...claudeModelUsage, canonicalModel: "claude-fable-5", provider: "firstParty" },
+        "claude-haiku-4-5-20251001": { ...claudeModelUsage, inputTokens: 2, canonicalModel: "claude-haiku-4-5", provider: "firstParty" }
       }
     }))]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-fable-5", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
@@ -191,7 +202,7 @@ describe("Anthropic adapter", () => {
   it("rejects matching top-level model when modelUsage contains only a substitute", async () => {
     const h = harness([ok("2.1.232"), ok('{"loggedIn":true}'), ok(claudeCodeResult("OK", {
       model: "claude-fable-5",
-      modelUsage: { "claude-haiku-4-5-20251001": { inputTokens: 11, outputTokens: 1 } }
+      modelUsage: { "claude-haiku-4-5-20251001": claudeModelUsage }
     }))]);
     await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-fable-5", availability: "unavailable", recovery: ["retry"] });
@@ -199,7 +210,7 @@ describe("Anthropic adapter", () => {
 
   it("fails closed when modelUsage contains only a substitute model", async () => {
     const h = harness([ok("2.1.232"), ok('{"loggedIn":true}'), ok(claudeCodeResult("OK", {
-      modelUsage: { "claude-haiku-4-5-20251001": { inputTokens: 11, outputTokens: 1 } }
+      modelUsage: { "claude-haiku-4-5-20251001": claudeModelUsage }
     }))]);
     await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-fable-5", availability: "unavailable", recovery: ["retry"] });
@@ -301,7 +312,7 @@ describe("Anthropic adapter", () => {
     const substitute = "claude-substitute-identity-secret";
     const h = harness([ok(JSON.stringify({
       type: "result", subtype: "success", is_error: false, model: substitute, result: "answer",
-      modelUsage: { "claude-explicit": { inputTokens: 1, outputTokens: 1 } }
+      modelUsage: { "claude-explicit": claudeModelUsage }
     }))]);
     const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
     expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
@@ -310,7 +321,7 @@ describe("Anthropic adapter", () => {
 
   it("reports substitute-only Anthropic model usage as an identity mismatch", async () => {
     const h = harness([ok(claudeCodeResult("answer", {
-      modelUsage: { "claude-substitute": { inputTokens: 1, outputTokens: 1 } }
+      modelUsage: { "claude-substitute": claudeModelUsage }
     }))]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
       .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
@@ -319,10 +330,81 @@ describe("Anthropic adapter", () => {
   it("reports selected top-level identity with substitute-only Anthropic usage as an identity mismatch", async () => {
     const h = harness([ok(claudeCodeResult("answer", {
       model: "claude-explicit",
-      modelUsage: { "claude-substitute": { inputTokens: 1, outputTokens: 1 } }
+      modelUsage: { "claude-substitute": claudeModelUsage }
     }))]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
       .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
+  });
+
+  it.each([
+    ["null", null],
+    ["a primitive", "selected-primitive-secret"],
+    ["an array", []],
+    ["an empty object", {}],
+    ["a record missing maxOutputTokens", {
+      inputTokens: 11,
+      outputTokens: 1,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      webSearchRequests: 0,
+      costUSD: 0.0009,
+      contextWindow: 200_000
+    }]
+  ])("rejects %s as the selected Anthropic ModelUsage value", async (_description, selectedUsage) => {
+    const h = harness([ok(claudeCodeResult("answer", { modelUsage: { "claude-explicit": selectedUsage } }))]);
+
+    const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+
+    expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toContain("selected-primitive-secret");
+  });
+
+  it.each([
+    ["a blank key", "  ", claudeModelUsage],
+    ["null", "claude-null-aux", null],
+    ["a primitive", "claude-primitive-aux", "auxiliary-primitive-secret"],
+    ["an array", "claude-array-aux", []],
+    ["an empty object", "claude-empty-aux", {}],
+    ["a record missing contextWindow", "claude-incomplete-aux", {
+      inputTokens: 2,
+      outputTokens: 1,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      webSearchRequests: 0,
+      costUSD: 0.0001,
+      maxOutputTokens: 64_000
+    }]
+  ])("rejects Anthropic modelUsage containing auxiliary %s", async (_description, auxiliaryKey, auxiliaryUsage) => {
+    const h = harness([ok(claudeCodeResult("answer", {
+      modelUsage: { "claude-explicit": claudeModelUsage, [auxiliaryKey]: auxiliaryUsage }
+    }))]);
+
+    const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+
+    expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/auxiliary-primitive-secret|claude-(null|primitive|array|empty|incomplete)-aux/);
+  });
+
+  it("rejects an empty selected Anthropic placeholder masking a primitive substitute", async () => {
+    const h = harness([ok(claudeCodeResult("answer", {
+      modelUsage: { "claude-explicit": {}, "claude-substitute-secret": "substitute-primitive-secret" }
+    }))]);
+
+    const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+
+    expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/substitute-secret|primitive-secret/);
+  });
+
+  it("keeps a valid substitute causal when an empty selected Anthropic placeholder tries to mask it", async () => {
+    const h = harness([ok(claudeCodeResult("answer", {
+      modelUsage: { "claude-explicit": {}, "claude-substitute-secret": claudeModelUsage }
+    }))]);
+
+    const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+
+    expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toContain("substitute-secret");
   });
 
   it.each([

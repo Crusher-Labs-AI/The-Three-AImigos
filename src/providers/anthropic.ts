@@ -39,6 +39,49 @@ function anthropicAuth(value: string): ProviderAuthentication {
 type AnthropicIdentityInspection = "selected" | "absent-or-invalid" | "contradiction";
 type AnthropicIdentityEvidence = "absent" | "invalid" | "selected" | "contradiction";
 
+const anthropicModelUsageFields = [
+  "inputTokens",
+  "outputTokens",
+  "cacheReadInputTokens",
+  "cacheCreationInputTokens",
+  "webSearchRequests",
+  "costUSD",
+  "contextWindow",
+  "maxOutputTokens"
+] as const;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+function isAnthropicModelUsage(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  if (!anthropicModelUsageFields.every(field => typeof value[field] === "number" && Number.isFinite(value[field]) && value[field] >= 0)) return false;
+  return ["canonicalModel", "provider"].every(field => (
+    !Object.prototype.hasOwnProperty.call(value, field)
+    || (typeof value[field] === "string" && value[field].trim() !== "")
+  ));
+}
+
+function inspectAnthropicModelUsage(value: unknown, requestedModelId: string): AnthropicIdentityEvidence {
+  if (!isPlainRecord(value)) return "invalid";
+  const entries = Object.entries(value);
+  let selected = false;
+  let validSubstitute = false;
+  let invalid = entries.length === 0;
+  for (const [modelId, usage] of entries) {
+    if (modelId.trim() === "" || !isAnthropicModelUsage(usage)) {
+      invalid = true;
+      continue;
+    }
+    if (modelId === requestedModelId) selected = true;
+    else validSubstitute = true;
+  }
+  if (validSubstitute && !selected) return "contradiction";
+  if (invalid) return "invalid";
+  return selected ? "selected" : "invalid";
+}
+
 function observedAnthropicModel(envelope: Record<string, unknown>, requestedModelId: string): AnthropicIdentityInspection {
   const hasModel = Object.prototype.hasOwnProperty.call(envelope, "model");
   const hasModelUsage = Object.prototype.hasOwnProperty.call(envelope, "modelUsage");
@@ -51,17 +94,7 @@ function observedAnthropicModel(envelope: Record<string, unknown>, requestedMode
 
   let modelUsage: AnthropicIdentityEvidence = "absent";
   if (hasModelUsage) {
-    const usage = envelope.modelUsage;
-    modelUsage = "invalid";
-    if (usage && typeof usage === "object" && !Array.isArray(usage)) {
-      const entries = Object.entries(usage as Record<string, unknown>);
-      const requestedUsage = (usage as Record<string, unknown>)[requestedModelId];
-      if (requestedUsage !== null && typeof requestedUsage === "object" && !Array.isArray(requestedUsage)) {
-        modelUsage = "selected";
-      } else if (entries.length > 0 && entries.every(([modelId, value]) => modelId.trim() !== "" && value !== null && typeof value === "object" && !Array.isArray(value))) {
-        modelUsage = "contradiction";
-      }
-    }
+    modelUsage = inspectAnthropicModelUsage(envelope.modelUsage, requestedModelId);
   }
 
   if (model === "contradiction" || modelUsage === "contradiction") return "contradiction";

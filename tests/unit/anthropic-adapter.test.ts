@@ -86,9 +86,21 @@ function recordAtPath(root: Record<string, unknown>, path: readonly string[]): R
   return current as Record<string, unknown>;
 }
 
-async function invokeEnvelope(envelope: Record<string, unknown>, modelId = "claude-fable-5") {
-  const h = harness([ok(JSON.stringify(envelope))]);
-  return h.adapter.invoke({ role: "auditor", modelId, cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+async function invokeStdout(stdout: string, modelId = "claude-fable-5", outputSchema?: string) {
+  const h = harness([ok(stdout)]);
+  return h.adapter.invoke({
+    role: "auditor",
+    modelId,
+    cwd: "C:/repo",
+    prompt: "audit",
+    timeoutMs: 100,
+    readOnly: true,
+    ...(outputSchema === undefined ? {} : { outputSchema })
+  });
+}
+
+async function invokeEnvelope(envelope: Record<string, unknown>, modelId = "claude-fable-5", outputSchema?: string) {
+  return invokeStdout(JSON.stringify(envelope), modelId, outputSchema);
 }
 
 const invalidInvocation = (modelId = "claude-fable-5") => ({
@@ -357,6 +369,119 @@ describe("Anthropic adapter", () => {
   });
 
   it.each([
+    ["duration_ms", -1],
+    ["duration_ms", 0.5],
+    ["duration_ms", Number.MAX_SAFE_INTEGER + 1],
+    ["duration_api_ms", -1],
+    ["duration_api_ms", 0.5],
+    ["duration_api_ms", Number.MAX_SAFE_INTEGER + 1],
+    ["ttft_ms", -1],
+    ["ttft_ms", 0.5],
+    ["ttft_ms", Number.MAX_SAFE_INTEGER + 1],
+    ["ttft_stream_ms", -1],
+    ["ttft_stream_ms", 0.5],
+    ["ttft_stream_ms", Number.MAX_SAFE_INTEGER + 1],
+    ["time_to_request_ms", -1],
+    ["time_to_request_ms", 0.5],
+    ["time_to_request_ms", Number.MAX_SAFE_INTEGER + 1],
+    ["time_to_request_from_spawn_ms", -1],
+    ["time_to_request_from_spawn_ms", 0.5],
+    ["time_to_request_from_spawn_ms", Number.MAX_SAFE_INTEGER + 1]
+  ] as const)("rejects non-integer-domain %s value %s", async (field, value) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", { [field]: value });
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each([
+    "duration_ms",
+    "duration_api_ms",
+    "ttft_ms",
+    "ttft_stream_ms",
+    "time_to_request_ms",
+    "time_to_request_from_spawn_ms"
+  ])("rejects nonfinite integer timing %s", async field => {
+    const marker = `nonfinite-${field}`;
+    const envelope = claudeCodeSuccessEnvelope("answer", { [field]: marker });
+    const stdout = JSON.stringify(envelope).replace(JSON.stringify(marker), "1e309");
+
+    await expect(invokeStdout(stdout)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each([
+    ["duration_ms", 0],
+    ["duration_ms", Number.MAX_SAFE_INTEGER],
+    ["duration_api_ms", 0],
+    ["duration_api_ms", Number.MAX_SAFE_INTEGER],
+    ["ttft_ms", 0],
+    ["ttft_ms", Number.MAX_SAFE_INTEGER],
+    ["ttft_stream_ms", 0],
+    ["ttft_stream_ms", Number.MAX_SAFE_INTEGER],
+    ["time_to_request_ms", 0],
+    ["time_to_request_ms", Number.MAX_SAFE_INTEGER],
+    ["time_to_request_from_spawn_ms", 0],
+    ["time_to_request_from_spawn_ms", Number.MAX_SAFE_INTEGER]
+  ] as const)("accepts integer timing boundary %s=%s", async (field, value) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", { [field]: value });
+
+    await expect(invokeEnvelope(envelope)).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each(["ttft_ms", "ttft_stream_ms", "time_to_request_ms", "time_to_request_from_spawn_ms"])(
+    "accepts omitted optional integer timing %s",
+    async field => {
+      const envelope = claudeCodeSuccessEnvelope("answer", { [field]: 1 });
+      Reflect.deleteProperty(envelope, field);
+
+      await expect(invokeEnvelope(envelope)).resolves.toMatchObject({ state: "completed", output: "answer" });
+    }
+  );
+
+  it.each([
+    ["request_sent_wall_ms", -1],
+    ["time_origin_ms", -1],
+    ["total_cost_usd", -1]
+  ] as const)("rejects negative finite-number %s", async (field, value) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", { [field]: value });
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each(["request_sent_wall_ms", "time_origin_ms", "total_cost_usd"])("rejects nonfinite number-domain %s", async field => {
+    const marker = `nonfinite-${field}`;
+    const envelope = claudeCodeSuccessEnvelope("answer", { [field]: marker });
+    const stdout = JSON.stringify(envelope).replace(JSON.stringify(marker), "1e309");
+
+    await expect(invokeStdout(stdout)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each([
+    ["request_sent_wall_ms", 0],
+    ["request_sent_wall_ms", 0.5],
+    ["request_sent_wall_ms", Number.MAX_SAFE_INTEGER + 1],
+    ["request_sent_wall_ms", Number.MAX_VALUE],
+    ["time_origin_ms", 0],
+    ["time_origin_ms", 0.5],
+    ["time_origin_ms", Number.MAX_SAFE_INTEGER + 1],
+    ["time_origin_ms", Number.MAX_VALUE],
+    ["total_cost_usd", 0],
+    ["total_cost_usd", 0.5],
+    ["total_cost_usd", Number.MAX_SAFE_INTEGER + 1],
+    ["total_cost_usd", Number.MAX_VALUE]
+  ] as const)("accepts documented finite-number boundary %s=%s", async (field, value) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", { [field]: value });
+
+    await expect(invokeEnvelope(envelope)).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each(["request_sent_wall_ms", "time_origin_ms"])("accepts omitted optional finite-number %s", async field => {
+    const envelope = claudeCodeSuccessEnvelope("answer", { [field]: 1 });
+    Reflect.deleteProperty(envelope, field);
+
+    await expect(invokeEnvelope(envelope)).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each([
     ["cache_creation", null],
     ["cache_creation", []],
     ["iterations", {}],
@@ -502,6 +627,124 @@ describe("Anthropic adapter", () => {
     });
 
     expect(result).toMatchObject({ state: "completed", output: '{"role":"architect"}' });
+  });
+
+  it.each([
+    { shape: "prose", errors: [], marker: undefined },
+    { shape: "prose", errors: ["producer-error-prose-secret"], marker: "producer-error-prose-secret" },
+    { shape: "structured", errors: [], marker: undefined },
+    { shape: "structured", errors: ["producer-error-structured-secret"], marker: "producer-error-structured-secret" }
+  ] as const)("rejects owned plural SDK errors on $shape success", async ({ shape, errors, marker }) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", {
+      errors,
+      ...(shape === "structured" ? { structured_output: { role: "architect" } } : {})
+    });
+
+    const result = await invokeEnvelope(
+      envelope,
+      "claude-fable-5",
+      shape === "structured" ? '{"type":"object"}' : undefined
+    );
+
+    expect(result).toEqual(invalidInvocation());
+    if (marker !== undefined) expect(JSON.stringify(result)).not.toContain(marker);
+  });
+
+  it.each([
+    ["prose", "error", { message: "inherited-singular-prose-secret" }, "inherited-singular-prose-secret"],
+    ["prose", "errors", ["inherited-plural-prose-secret"], "inherited-plural-prose-secret"],
+    ["structured", "error", { message: "inherited-singular-structured-secret" }, "inherited-singular-structured-secret"],
+    ["structured", "errors", ["inherited-plural-structured-secret"], "inherited-plural-structured-secret"]
+  ] as const)("ignores inherited evidence on a %s success for %s", async (shape, field, evidence, marker) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", {
+      ...(shape === "structured" ? { structured_output: { role: "architect" } } : {})
+    });
+
+    const result = await withPollutedObjectPrototype({ [field]: evidence }, () => invokeEnvelope(
+      envelope,
+      "claude-fable-5",
+      shape === "structured" ? '{"type":"object"}' : undefined
+    ));
+
+    expect(result).toMatchObject({ state: "completed", output: shape === "structured" ? '{"role":"architect"}' : "answer" });
+    expect(JSON.stringify(result)).not.toContain(marker);
+  });
+
+  it.each([
+    ["prose", "omitted"],
+    ["prose", "null"],
+    ["structured", "omitted"],
+    ["structured", "null"]
+  ] as const)("accepts api_error_status on %s success when %s", async (shape, status) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", {
+      ...(status === "null" ? { api_error_status: null } : {}),
+      ...(shape === "structured" ? { structured_output: { role: "architect" } } : {})
+    });
+
+    await expect(invokeEnvelope(
+      envelope,
+      "claude-fable-5",
+      shape === "structured" ? '{"type":"object"}' : undefined
+    )).resolves.toMatchObject({
+      state: "completed",
+      output: shape === "structured" ? '{"role":"architect"}' : "answer"
+    });
+  });
+
+  it.each([
+    ["prose", 0],
+    ["prose", 500],
+    ["structured", 0],
+    ["structured", 500]
+  ] as const)("rejects api_error_status on %s success when %s", async (shape, apiErrorStatus) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", {
+      api_error_status: apiErrorStatus,
+      provider_marker: "api-status-secret",
+      ...(shape === "structured" ? { structured_output: { role: "architect" } } : {})
+    });
+
+    const result = await invokeEnvelope(
+      envelope,
+      "claude-fable-5",
+      shape === "structured" ? '{"type":"object"}' : undefined
+    );
+
+    expect(result).toEqual(invalidInvocation());
+    expect(JSON.stringify(result)).not.toMatch(/api-status-secret|provider_marker/);
+  });
+
+  it.each(["prose", "structured"] as const)("ignores inherited api_error_status on %s success", async shape => {
+    const envelope = claudeCodeSuccessEnvelope("answer", {
+      ...(shape === "structured" ? { structured_output: { role: "architect" } } : {})
+    });
+
+    const result = await withPollutedObjectPrototype({ api_error_status: 500 }, () => invokeEnvelope(
+      envelope,
+      "claude-fable-5",
+      shape === "structured" ? '{"type":"object"}' : undefined
+    ));
+
+    expect(result).toMatchObject({ state: "completed", output: shape === "structured" ? '{"role":"architect"}' : "answer" });
+  });
+
+  it.each([
+    ["errors", ["identity-plus-errors-secret"]],
+    ["api_error_status", 500]
+  ] as const)("keeps identity mismatch causal over owned %s contradiction", async (field, evidence) => {
+    const substitute = "claude-substitute-identity-secret";
+    const envelope = claudeCodeSuccessEnvelope("answer", { model: substitute, [field]: evidence });
+
+    const result = await invokeEnvelope(envelope);
+
+    expect(result).toEqual({
+      provider: "anthropic",
+      role: "auditor",
+      modelId: "claude-fable-5",
+      state: "malformed-response",
+      diagnostics: "provider-identity-mismatch",
+      recovery: ["retry"]
+    });
+    expect(JSON.stringify(result)).not.toMatch(/identity-plus-errors-secret|substitute-identity/);
   });
 
   it.each([

@@ -212,6 +212,10 @@ function isOptionalNonNegativeNumber(record: Record<string, unknown>, field: str
   return !hasOwn(record, field) || isNonNegativeFiniteNumber(record[field]);
 }
 
+function isOptionalNonNegativeSafeInteger(record: Record<string, unknown>, field: string): boolean {
+  return !hasOwn(record, field) || isNonNegativeSafeInteger(record[field]);
+}
+
 function isAnthropicOrigin(value: unknown): boolean {
   if (!isPlainRecord(value) || !hasOwn(value, "kind")) return false;
   switch (value.kind) {
@@ -245,15 +249,16 @@ function isAnthropicOrigin(value: unknown): boolean {
 
 function isValidOptionalAnthropicSuccessFields(envelope: Record<string, unknown>): boolean {
   for (const field of [
-    "ttft_ms", "ttft_stream_ms", "time_to_request_ms", "request_sent_wall_ms", "time_to_request_from_spawn_ms", "time_origin_ms"
+    "ttft_ms", "ttft_stream_ms", "time_to_request_ms", "time_to_request_from_spawn_ms"
   ]) {
+    if (!isOptionalNonNegativeSafeInteger(envelope, field)) return false;
+  }
+  for (const field of ["request_sent_wall_ms", "time_origin_ms"]) {
     if (!isOptionalNonNegativeNumber(envelope, field)) return false;
   }
   if (!isOptionalString(envelope, "user_message_uuid")) return false;
   if (hasOwn(envelope, "warm_spare_claimed") && typeof envelope.warm_spare_claimed !== "boolean") return false;
-  if (hasOwn(envelope, "api_error_status")
-    && envelope.api_error_status !== null
-    && !isNonNegativeSafeInteger(envelope.api_error_status)) return false;
+  if (hasOwn(envelope, "api_error_status") && envelope.api_error_status !== null) return false;
   if (hasOwn(envelope, "deferred_tool_use")) {
     const deferred = envelope.deferred_tool_use;
     if (!isPlainRecord(deferred)
@@ -283,9 +288,9 @@ function isAnthropicSuccessEnvelope(envelope: Record<string, unknown>): envelope
     && hasOwn(envelope, "subtype")
     && envelope.subtype === "success"
     && hasOwn(envelope, "duration_ms")
-    && isNonNegativeFiniteNumber(envelope.duration_ms)
+    && isNonNegativeSafeInteger(envelope.duration_ms)
     && hasOwn(envelope, "duration_api_ms")
-    && isNonNegativeFiniteNumber(envelope.duration_api_ms)
+    && isNonNegativeSafeInteger(envelope.duration_api_ms)
     && hasOwn(envelope, "is_error")
     && envelope.is_error === false
     && hasOwn(envelope, "num_turns")
@@ -385,7 +390,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       }
       const identity = observedAnthropicModel(envelope, request.modelId);
       if (identity === "contradiction") return { ...base, state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] };
-      if (hasOwn(envelope, "error") || !isAnthropicSuccessEnvelope(envelope)) {
+      if (hasOwn(envelope, "error") || hasOwn(envelope, "errors") || !isAnthropicSuccessEnvelope(envelope)) {
         return { ...base, state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] };
       }
       const output = request.outputSchema === undefined

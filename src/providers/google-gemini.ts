@@ -9,6 +9,22 @@ const verificationPrompt = "Reply with exactly OK.";
 const versionFrom = (value: string): string | undefined => value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
 const requestOptions = (context: ProviderContext) => ({ cwd: context.cwd, timeoutMs, ...(context.environment === undefined ? {} : { env: { ...context.environment } }) });
 const invocationState = (result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderInvocationResult["state"] | undefined => result.canceled ? "canceled" : result.timedOut ? "timed-out" : result.exitCode !== 0 ? "failed" : undefined;
+const hasOwn = (value: object, key: PropertyKey): boolean => Object.prototype.hasOwnProperty.call(value, key);
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+const isStatNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+const modelStreamStatFields = ["total_tokens", "input_tokens", "output_tokens", "cached", "input"] as const;
+
+function isGeminiModelStreamStats(value: unknown): boolean {
+  return isPlainRecord(value) && modelStreamStatFields.every(field => isStatNumber(value[field]));
+}
+
+function isGeminiStreamStats(value: unknown, modelId: string): boolean {
+  if (!isPlainRecord(value)) return false;
+  if (![...modelStreamStatFields, "duration_ms", "tool_calls"].every(field => isStatNumber(value[field]))) return false;
+  const models = value.models;
+  if (!isPlainRecord(models) || !hasOwn(models, modelId)) return false;
+  return Object.entries(models).every(([key, stats]) => key.trim() !== "" && isGeminiModelStreamStats(stats));
+}
 
 function geminiUsage(value: unknown, modelId: string): ProviderTokenUsage | undefined {
   if (!value || typeof value !== "object") return undefined;
@@ -48,7 +64,12 @@ function exactStreamProbe(stdout: string, modelId: string): boolean {
         continue;
       }
       if (event.type === "result") {
-        if (event.status !== "success" || (event.model !== undefined && event.model !== modelId)) return false;
+        if (
+          event.status !== "success"
+          || hasOwn(event, "error")
+          || (event.model !== undefined && event.model !== modelId)
+          || (hasOwn(event, "stats") && !isGeminiStreamStats(event.stats, modelId))
+        ) return false;
         state = "completed";
         continue;
       }

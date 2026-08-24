@@ -865,6 +865,19 @@ describe("Google adapters", () => {
       .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state: "completed", output: "answer", usage: { inputTokens: 2, outputTokens: 2, totalTokens: 4, reporting: "partial-estimate" }, recovery: [] });
   });
 
+  it("accepts the JSON envelope after Gemini CLI terminal warnings", async () => {
+    const stdout = [
+      "Warning: Basic terminal detected (TERM=dumb). Visual rendering will be limited.",
+      "Warning: 256-color support not detected. Using a terminal with at least 256-color support is recommended for a better visual experience.",
+      "Ripgrep is not available. Falling back to GrepTool.",
+      '{"response":"answer","model":"gemini-explicit"}'
+    ].join("\n");
+    const h = harness([ok(stdout)]);
+
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state: "completed", output: "answer", usage: { inputTokens: 2, outputTokens: 2, totalTokens: 4, reporting: "partial-estimate" }, recovery: [] });
+  });
+
   it.each([
     [{ ...ok(), timedOut: true }, "timed-out"],
     [{ ...ok(), canceled: true }, "canceled"],

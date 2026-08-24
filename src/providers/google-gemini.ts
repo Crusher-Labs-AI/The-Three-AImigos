@@ -231,6 +231,13 @@ function exactStreamProbe(stdout: string, modelId: string): boolean {
   return state === "completed";
 }
 
+function parseGeminiJsonEnvelope(stdout: string): unknown {
+  const lines = stdout.split(/\r?\n/);
+  const start = lines.findIndex(line => line.trimStart().startsWith("{"));
+  if (start < 0) throw new Error("Gemini JSON envelope missing");
+  return JSON.parse(lines.slice(start).join("\n"));
+}
+
 export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
   async function detect(context: ProviderContext): Promise<ProviderStatus> {
     const version = await context.runProcess({ command: "gemini", args: ["--version"], ...requestOptions(context) });
@@ -251,7 +258,7 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
       const result = await invokeProcess({ command: "gemini", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = invocationState(result); if (state !== undefined) return { ...base, state, recovery: ["retry"] };
       try {
-        const parsed: unknown = JSON.parse(result.stdout);
+        const parsed = parseGeminiJsonEnvelope(result.stdout);
         const record = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
           ? parsed as Record<string, unknown>
           : undefined;

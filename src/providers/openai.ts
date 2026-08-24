@@ -66,6 +66,9 @@ const nonFatalDiagnosticText = [
   /^Skill descriptions were shortened to fit the skills context budget\b/i
 ];
 
+const powershellShellSnapshotWarning =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{1,9}Z\s+WARN codex_core::shell_snapshot: Failed to create shell snapshot for powershell: Shell snapshot not supported yet for PowerShell$/;
+
 const knownNonFatalDiagnostic = (item: Record<string, unknown>): boolean => {
   const message = item.message;
   return typeof message === "string"
@@ -263,6 +266,7 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
   let terminalUsageInvalid = false;
   let usage: ProviderTokenUsage | undefined;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
+    if (powershellShellSnapshotWarning.test(line)) continue;
     let parsed: unknown;
     try { parsed = JSON.parse(line); } catch { return malformedCodexOutput("openai-stream-invalid-json"); }
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return malformedCodexOutput("openai-stream-invalid-event");

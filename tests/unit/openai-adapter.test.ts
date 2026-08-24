@@ -68,6 +68,23 @@ describe("OpenAI adapter", () => {
     expect(JSON.stringify(mismatch)).not.toMatch(/receipt-fixture-must-not-leak|stream-fixture-must-not-leak/);
   }));
 
+  it("accepts Codex JSONL after the observed PowerShell shell-snapshot warning", async () => {
+    const stdout = [
+      "2026-08-24T23:31:03.786793Z  WARN codex_core::shell_snapshot: Failed to create shell snapshot for powershell: Shell snapshot not supported yet for PowerShell",
+      '{"type":"thread.started","thread_id":"thread_1"}',
+      '{"type":"turn.started"}',
+      '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"answer"}}',
+      validTurnCompleted
+    ].join("\n");
+
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+
+    expect(result).toMatchObject({ state: "completed", output: "answer" });
+    expect(result).not.toHaveProperty("diagnostics");
+  });
+
   it.each([
     ["invalid JSON", "{sensitive-invalid-json", "malformed-response", "openai-stream-invalid-json"],
     ["invalid event shape", "[]", "malformed-response", "openai-stream-invalid-event"],

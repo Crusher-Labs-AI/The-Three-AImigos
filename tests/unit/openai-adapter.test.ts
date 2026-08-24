@@ -506,6 +506,24 @@ describe("OpenAI adapter", () => {
   });
 
   it.each([
+    ["an ordinary nonzero exit", { ...ok(), exitCode: 3, stderr: "token=secret" }, "failed"],
+    ["a timeout", { ...ok(), timedOut: true }, "timed-out"],
+    ["a cancellation", { ...ok(), canceled: true }, "canceled"]
+  ] as const)("does not attach a stream diagnostic to %s with empty stdout", async (_label, processResult, state) => {
+    const h = harness([processResult]);
+
+    await expect(h.adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toEqual({
+      provider: "openai",
+      role: "auditor",
+      modelId: "gpt-explicit",
+      state,
+      recovery: ["retry"]
+    });
+  });
+
+  it.each([
     [{ ...ok(), exitCode: 3, stderr: "token=secret" }, "failed"],
     [{ ...ok(), timedOut: true }, "timed-out"],
     [{ ...ok(), canceled: true }, "canceled"],

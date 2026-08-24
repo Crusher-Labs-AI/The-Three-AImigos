@@ -172,12 +172,12 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
         const state = processState(result);
         const receipt = await readProbeReceipt(receiptPath);
         const parsed = codexOutput(result.stdout, request.outputSchema !== undefined);
-        if (receipt !== undefined && "output" in parsed && parsed.output !== receipt) {
-          return { ...base, state: "malformed-response", diagnostics: "openai-receipt-mismatch", recovery: ["retry"] };
-        }
         const completedIsAuthoritative = options.isolatedProbe === true && state !== "canceled" && parsed.state === "completed";
         if (state !== undefined && !completedIsAuthoritative) {
-          return { ...base, state, ...(parsed.state === "completed" ? {} : { diagnostics: parsed.diagnostics }), recovery: ["retry"] };
+          return { ...base, state, recovery: ["retry"] };
+        }
+        if (receipt !== undefined && "output" in parsed && parsed.output !== receipt) {
+          return { ...base, state: "malformed-response", diagnostics: "openai-receipt-mismatch", recovery: ["retry"] };
         }
         if (parsed.state !== "completed") return { ...base, state: parsed.state, diagnostics: parsed.diagnostics, recovery: ["retry"] };
         return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage ?? estimateVisibleTextUsage(request.prompt, parsed.output), recovery: [] };

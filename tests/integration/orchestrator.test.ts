@@ -25,6 +25,7 @@ import type {
 } from "../../src/orchestration/contracts.js";
 import { WorkflowResultSchema } from "../../src/orchestration/contracts.js";
 import { createDashboardEventEmitter, runWorkflow } from "../../src/orchestration/orchestrator.js";
+import { createOpenAIAdapter } from "../../src/providers/openai.js";
 import { createProviderRegistry, type ProviderRegistry } from "../../src/providers/registry.js";
 import type {
   ProviderAdapter,
@@ -379,6 +380,54 @@ describe("workflow orchestration", () => {
         code: "provider-invocation-failed"
       })]
     })]);
+  });
+
+  it("persists the generic invocation diagnostic for an OpenAI nonzero process result", async () => {
+    const summaries: unknown[] = [];
+    const workflow = request(config("focused"), { focusedRole: "auditor" });
+    const observe = createDashboardObserver(workflow.projectRoot, workflow);
+    const openai = createOpenAIAdapter(() => Promise.resolve({
+      exitCode: 3,
+      stdout: "",
+      stderr: "must-not-persist",
+      timedOut: false,
+      canceled: false
+    }));
+    const registry = registryFor((provider, invocation) => provider === "openai"
+      ? openai.invoke(invocation)
+      : Promise.resolve(completed(provider, invocation)));
+
+    const result = await runWorkflow(workflow, {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      },
+      onEvent: observe
+    });
+
+    expect(result.state).toBe("failed");
+    await waitForTerminalDashboard(workflow.projectRoot);
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(workflow.projectRoot), "utf8")
+    ) as unknown);
+    expect(snapshot.activity.filter(activity => activity.type === "provider-call-failed" || activity.type === "role-failed"))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ state: "failed", diagnostic: "provider-invocation-failed" }),
+        expect.objectContaining({ state: "failed", diagnostic: "provider-invocation-failed" })
+      ]));
+    expect(summaries).toEqual([expect.objectContaining({
+      diagnostics: [expect.objectContaining({
+        role: "auditor",
+        provider: "openai",
+        model: "gpt-5.5",
+        phase: "review",
+        state: "failed",
+        code: "provider-invocation-failed"
+      })]
+    })]);
+    expect(JSON.stringify({ snapshot, summaries })).not.toContain("must-not-persist");
   });
 
   it("replaces arbitrary provider diagnostic text without persisting it", async () => {

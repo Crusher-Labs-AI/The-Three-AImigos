@@ -176,3 +176,55 @@ The first whole-branch review at `f0a95cd` found three Important fail-closed gap
 - Regenerate the whole-branch review package from `origin/main` and obtain a new independent review.
 - Only if that review passes may the one approved live Full Council smoke run under the unchanged target configuration.
 - All original no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.
+
+## Whole-Branch Review Round 2 Remediation Addendum
+
+The second whole-branch review at `1fdebc3` confirmed the first three Important findings were addressed, then found two additional Important gaps and one Minor release-provenance defect. The controlled live smoke remains blocked.
+
+### Task 9: Missing-Gemini Installation Recovery
+
+**Files:**
+- Modify: `src/application/prerequisites.ts`
+- Modify: `tests/unit/prerequisites.test.ts`
+
+**Behavior:**
+- For `installed:false`, an exact single `install-provider` recovery becomes `install-required`, including the real Gemini shape with `health:"unavailable"`.
+- An exact single `retry` recovery may remain `unknown`.
+- Empty, contradictory, unsupported, or multi-action recovery shapes remain `unknown`.
+- A required missing Gemini provider and a bootstrap two-of-four scenario produce actionable install guidance, action-required state, and the correct exit code.
+
+**Tests:**
+- First witness the real Gemini missing-CLI shape being classified `unknown` with no install action.
+- Use production-shaped fixtures including health/recovery and assert per-provider status, action text, overall state, and exit code for configured-required and bootstrap scenarios.
+
+### Task 10: xAI Identity Validation on Every Accepted Frame
+
+**Files:**
+- Modify: `src/providers/xai.ts`
+- Modify: `tests/unit/xai-adapter.test.ts`
+
+**Behavior:**
+- Define and validate identity locations for every accepted xAI record type.
+- If an allowed `user` or non-init `system/compact_boundary` frame carries a documented model identity, it must be exactly the selected model or exact `${selected}-build`.
+- Reject substitute, prefix/suffix lookalike, or unexpected identity-bearing fields fail-closed while preserving identity-free documented frames.
+
+**Tests:**
+- First witness accepted user and compact-boundary frames carrying `grok-4.3` while the stream completes.
+- Cover selected, exact build, `grok-4.3`, and `grok-4.6-build-extra` independently for both frame types, plus identity-free valid frames.
+
+### Task 11: Unreleased Changelog Provenance
+
+**Files:**
+- Modify: `CHANGELOG.md`
+
+**Behavior:**
+- Replace the false no-changes placeholder with a concise Unreleased summary of diagnostic persistence and provider validation work.
+- Explicitly state that these changes are not part of the already-published beta.16 asset and do not alter its checksum.
+- Do not edit beta.16 release notes, version manifests, package artifacts, or checksums.
+
+### Task 12: Final Reverification, Review, and Controlled Smoke
+
+- Run focused prerequisite and xAI suites, the combined high-risk provider/orchestrator suite, and a fresh standalone `npm run verify`.
+- Regenerate the complete `origin/main..HEAD` package and obtain a fresh independent whole-branch review.
+- Only after a clean review may the one approved live Full Council smoke run under unchanged target configuration.
+- All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

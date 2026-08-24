@@ -601,3 +601,59 @@ The eighth whole-branch review at `d1699ed` confirmed every prior finding was ad
 - Regenerate the full `origin/main..HEAD` package and obtain another independent whole-branch review that re-verdicts all findings and performs a schema-grounded fresh pass.
 - Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
 - All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.
+
+## Whole-Branch Review Round 9 Remediation Addendum
+
+The ninth whole-branch review at `f9edf99` confirmed every exact Round 1-8 finding was addressed and found six additional Important producer-schema and ownership gaps. The controlled live smoke remains blocked.
+
+### Task 41: xAI Documented Empty Usage and Complete Owned Envelopes
+
+**Files:**
+- Modify: `src/providers/xai.ts`
+- Modify: `tests/unit/xai-adapter.test.ts`
+
+**Behavior:**
+- Accept the documented successful `modelUsage: {}` case only when prior init and terminal assistant identity evidence already agree with the configured model; preserve rejection of nonempty substitute or contradictory model usage.
+- Require every documented required assistant-message, content-block, and successful-result field to be owned and structurally valid, including the complete success envelope rather than a minimal locally synthesized subset.
+- Add independent positive exact-documentation fixtures plus per-field deletion, inherited-property, primitive, unknown-arm, and contradictory-identity matrices.
+
+### Task 42: Anthropic Complete Owned Authentication and Result Envelopes
+
+**Files:**
+- Modify: `src/providers/anthropic.ts`
+- Modify: `tests/unit/anthropic-adapter.test.ts`
+
+**Behavior:**
+- Require authentication evidence to be owned and typed; inherited `loggedIn` or `authenticated` values must not certify access.
+- Validate the complete installed `SDKResultSuccess` producer shape and own every required discriminator, result, telemetry, session, UUID, permission, and usage field before accepting completion.
+- Preserve selected-model agreement, structured-output compatibility, interruption/process precedence, safe diagnostics, and no-leak behavior; add field-deletion and inheritance matrices independent of the production builder.
+
+### Task 43: Gemini Exact Tool-Result Arms and Present Stats Validation
+
+**Files:**
+- Modify: `src/providers/google-gemini.ts`
+- Modify: `tests/unit/google-adapters.test.ts`
+
+**Behavior:**
+- Enforce exact access-stream `tool_result` arms: success must not own error evidence, while error status must own a valid error payload; preserve opaque output payload compatibility where documented.
+- Distinguish omitted invocation `stats` from present malformed stats. Omission remains compatible, while every present stats record must own and validate the full supported outer/models structure before identity and usage are consumed.
+- Add formatter-grounded contradictory-arm tests, omitted-stats positives, and primitive/array/missing-field/malformed-entry negatives without leaking error payloads.
+
+### Task 44: Shared Token-Usage Counter Ownership
+
+**Files:**
+- Modify: `src/providers/token-usage.ts`
+- Modify: `tests/unit/token-usage.test.ts`
+- Modify focused adapter tests where terminal exact-usage gates consume the shared parser
+
+**Behavior:**
+- Treat a provider counter as reported only when the accepted naming-scheme field is an own property with the existing valid numeric domain.
+- Ignore inherited aliases and prevent inherited-only counters from producing exact billing telemetry or satisfying adapter terminal-usage gates.
+- Preserve every accepted provider naming scheme, exact/partial/estimated classification, alias precedence, and safe normalization; cover all aliases with descriptor-safe inheritance matrices and adapter-level negative witnesses.
+
+### Task 45: Final Verification, Review, and Controlled Smoke
+
+- Run the focused provider/orchestration/recorder/documentation/package/catalog suites, standalone `npm run verify`, and dashboard browser verification.
+- Regenerate the complete `origin/main..HEAD` package and obtain another fresh independent whole-branch review that re-verdicts Rounds 1-9 and performs another schema-grounded adversarial pass.
+- Only a clean review permits the one approved live Full Council smoke under the unchanged target configuration and clean target repository.
+- All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

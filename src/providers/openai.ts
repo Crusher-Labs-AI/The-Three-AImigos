@@ -104,6 +104,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const hasOwn = (record: Record<string, unknown>, property: string): boolean =>
   Object.prototype.hasOwnProperty.call(record, property);
 
+const hasOwnAll = (record: Record<string, unknown>, properties: readonly string[]): boolean =>
+  properties.every(property => hasOwn(record, property));
+
 const codexUsageFields = [
   "input_tokens",
   "cached_input_tokens",
@@ -140,19 +143,20 @@ const contradictorySuccessEventEvidence = (event: Record<string, unknown>): bool
 const isOneOf = (value: unknown, options: readonly string[]): boolean =>
   typeof value === "string" && options.includes(value);
 
-const optionalString = (value: unknown): boolean => value === undefined || typeof value === "string";
+const optionalOwnedString = (record: Record<string, unknown>, property: string): boolean =>
+  !hasOwn(record, property) || typeof record[property] === "string";
 
 const validWebSearchAction = (action: unknown): boolean => {
-  if (!isRecord(action)) return false;
+  if (!isRecord(action) || !hasOwn(action, "type")) return false;
   switch (action.type) {
     case "search":
-      return optionalString(action.query)
-        && (action.queries === undefined
+      return optionalOwnedString(action, "query")
+        && (!hasOwn(action, "queries")
           || (Array.isArray(action.queries) && action.queries.every(query => typeof query === "string")));
     case "open_page":
-      return optionalString(action.url);
+      return optionalOwnedString(action, "url");
     case "find_in_page":
-      return optionalString(action.url) && optionalString(action.pattern);
+      return optionalOwnedString(action, "url") && optionalOwnedString(action, "pattern");
     case "other":
       return true;
     default:
@@ -162,12 +166,14 @@ const validWebSearchAction = (action: unknown): boolean => {
 
 const validCollabAgentState = (state: unknown): boolean =>
   isRecord(state)
+  && hasOwn(state, "status")
   && isOneOf(state.status, ["pending_init", "running", "interrupted", "completed", "errored", "shutdown", "not_found"])
   && hasOwn(state, "message")
   && (state.message === null || typeof state.message === "string");
 
 const validCollabToolCall = (item: Record<string, unknown>): boolean =>
-  isOneOf(item.tool, ["spawn_agent", "send_input", "wait", "close_agent"])
+  hasOwnAll(item, ["tool", "sender_thread_id", "receiver_thread_ids", "prompt", "agents_states", "status"])
+  && isOneOf(item.tool, ["spawn_agent", "send_input", "wait", "close_agent"])
   && typeof item.sender_thread_id === "string"
   && Array.isArray(item.receiver_thread_ids)
   && item.receiver_thread_ids.every(receiver => typeof receiver === "string")
@@ -188,32 +194,32 @@ const validMcpToolCall = (item: Record<string, unknown>): boolean => {
   const validCompletedArm = item.status === "completed" && validResult && item.error === null;
   const validFailedResultArm = item.status === "failed" && validResult && item.error === null;
   const validFailedErrorArm = item.status === "failed" && item.result === null && validError;
-  return typeof item.server === "string"
+  return hasOwnAll(item, ["server", "tool", "arguments", "result", "error", "status"])
+    && typeof item.server === "string"
     && typeof item.tool === "string"
-    && hasOwn(item, "arguments")
-    && hasOwn(item, "result")
-    && hasOwn(item, "error")
-    && hasOwn(item, "status")
     && (validCompletedArm || validFailedResultArm || validFailedErrorArm);
 };
 
 const validCompletedItem = (item: Record<string, unknown>): boolean => {
+  if (!hasOwn(item, "type") || typeof item.type !== "string") return false;
   // beta.16 and retained repository receipts predate the CLI's common item id on agent messages.
   const legacyIdlessAgentMessage = item.type === "agent_message" && !hasOwn(item, "id");
-  if (!legacyIdlessAgentMessage && typeof item.id !== "string") return false;
+  if (!legacyIdlessAgentMessage && (!hasOwn(item, "id") || typeof item.id !== "string")) return false;
   switch (item.type) {
     case "agent_message":
     case "reasoning":
-      return typeof item.text === "string";
+      return hasOwn(item, "text") && typeof item.text === "string";
     case "command_execution":
-      return typeof item.command === "string"
+      return hasOwnAll(item, ["command", "aggregated_output", "exit_code", "status"])
+        && typeof item.command === "string"
         && typeof item.aggregated_output === "string"
         && isOneOf(item.status, ["completed", "failed", "declined"])
-        && hasOwn(item, "exit_code")
         && (item.exit_code === null || (typeof item.exit_code === "number" && Number.isInteger(item.exit_code)));
     case "file_change":
-      return Array.isArray(item.changes)
+      return hasOwnAll(item, ["changes", "status"])
+        && Array.isArray(item.changes)
         && item.changes.every(change => isRecord(change)
+          && hasOwnAll(change, ["path", "kind"])
           && typeof change.path === "string"
           && isOneOf(change.kind, ["add", "delete", "update"]))
         && isOneOf(item.status, ["completed", "failed"]);
@@ -222,14 +228,18 @@ const validCompletedItem = (item: Record<string, unknown>): boolean => {
     case "collab_tool_call":
       return validCollabToolCall(item);
     case "web_search":
-      return typeof item.query === "string" && validWebSearchAction(item.action);
+      return hasOwnAll(item, ["query", "action"])
+        && typeof item.query === "string"
+        && validWebSearchAction(item.action);
     case "todo_list":
-      return Array.isArray(item.items)
+      return hasOwn(item, "items")
+        && Array.isArray(item.items)
         && item.items.every(todo => isRecord(todo)
+          && hasOwnAll(todo, ["text", "completed"])
           && typeof todo.text === "string"
           && typeof todo.completed === "boolean");
     case "error":
-      return typeof item.message === "string";
+      return hasOwn(item, "message") && typeof item.message === "string";
     default:
       return false;
   }
@@ -249,7 +259,7 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
     try { parsed = JSON.parse(line); } catch { return malformedCodexOutput("openai-stream-invalid-json"); }
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return malformedCodexOutput("openai-stream-invalid-event");
     const event = parsed as Record<string, unknown>;
-    if (typeof event.type !== "string" || event.type.trim() === "") return malformedCodexOutput("openai-stream-invalid-event");
+    if (!hasOwn(event, "type") || typeof event.type !== "string" || event.type.trim() === "") return malformedCodexOutput("openai-stream-invalid-event");
     if (turnCompleted || turnFailed) invalidOrder = true;
     if (unsafeEventType(event.type)) turnFailed = true;
     if (event.type === "turn.completed") {
@@ -267,7 +277,7 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
     }
     const item = event.item;
     if (event.type === "item.completed") {
-      if (!isRecord(item)) return malformedCodexOutput("openai-stream-invalid-event");
+      if (!hasOwn(event, "item") || !isRecord(item)) return malformedCodexOutput("openai-stream-invalid-event");
       const itemTypeKnown = typeof item.type === "string" && completedItemTypes.has(item.type);
       if (!validCompletedItem(item)) {
         if (!itemTypeKnown && unsafeItem(event.type, item)) {

@@ -17,6 +17,19 @@ const codexUsage = {
   reasoning_output_tokens: 3
 } as const;
 const validTurnCompleted = JSON.stringify({ type: "turn.completed", usage: codexUsage });
+const recognizedCompletedItems = [
+  ["agent message", { id: "item_agent", type: "agent_message", text: "progress" }],
+  ["reasoning", { id: "item_reasoning", type: "reasoning", text: "summary" }],
+  ["command", { id: "item_command", type: "command_execution", command: "pwd", aggregated_output: "C:/repo", exit_code: 0, status: "completed" }],
+  ["file change", { id: "item_file", type: "file_change", changes: [{ path: "README.md", kind: "update" }], status: "completed" }],
+  ["MCP call", { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: { content: [], structured_content: null }, error: null, status: "completed" }],
+  ["collaboration call", { id: "item_collab", type: "collab_tool_call", tool: "wait", sender_thread_id: "thread_0", receiver_thread_ids: ["thread_1"], prompt: null, agents_states: { thread_1: { status: "completed", message: "done" } }, status: "completed" }],
+  ["web search", { id: "item_search", type: "web_search", query: "query", action: { type: "other" } }],
+  ["todo list", { id: "item_todo", type: "todo_list", items: [{ text: "inspect", completed: true }] }],
+  ["non-fatal diagnostic", { id: "item_error", type: "error", message: "Skill descriptions were shortened to fit the skills context budget" }]
+] as const;
+
+const wireClone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 function harness(results: ProcessResult[]) {
   const requests: ProcessRequest[] = [];
@@ -188,6 +201,167 @@ describe("OpenAI adapter", () => {
     expect(result.usage).not.toHaveProperty("cacheWriteInputTokens");
     expect(result.usage).not.toHaveProperty("reasoningOutputTokens");
     expect(JSON.stringify(result)).not.toMatch(/metadata|must-not-leak/);
+  });
+
+  it.each(recognizedCompletedItems.slice(1))("rejects an inherited common id on a non-legacy %s item", async (_label, fixture) => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, "id");
+    Object.defineProperty(Object.prototype, "id", { configurable: true, value: fixture.id, writable: true });
+    try {
+      const item = wireClone(fixture) as Record<string, unknown>;
+      Reflect.deleteProperty(item, "id");
+      const stdout = [
+        JSON.stringify({ type: "item.completed", item }),
+        '{"type":"item.completed","item":{"id":"item_final","type":"agent_message","text":"sensitive-answer"}}',
+        validTurnCompleted
+      ].join("\n");
+      const result = await harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      });
+      expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+      expect(JSON.stringify(result)).not.toContain("sensitive-answer");
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, "id");
+      else Object.defineProperty(Object.prototype, "id", previous);
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "id")).toEqual(previous);
+  });
+
+  it("preserves only the intentional id-less agent-message exception when an id is inherited", async () => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, "id");
+    Object.defineProperty(Object.prototype, "id", { configurable: true, value: "inherited-id", writable: true });
+    try {
+      const stdout = `{"type":"item.completed","item":{"type":"agent_message","text":"legacy answer"}}\n${validTurnCompleted}`;
+      await expect(harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      })).resolves.toMatchObject({ state: "completed", output: "legacy answer" });
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, "id");
+      else Object.defineProperty(Object.prototype, "id", previous);
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "id")).toEqual(previous);
+  });
+
+  it.each(recognizedCompletedItems)("rejects an inherited type discriminator on a %s item", async (_label, fixture) => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, "type");
+    Object.defineProperty(Object.prototype, "type", { configurable: true, value: fixture.type, writable: true });
+    try {
+      const item = wireClone(fixture) as Record<string, unknown>;
+      Reflect.deleteProperty(item, "type");
+      const stdout = [
+        JSON.stringify({ type: "item.completed", item }),
+        '{"type":"item.completed","item":{"id":"item_final","type":"agent_message","text":"sensitive-answer"}}',
+        validTurnCompleted
+      ].join("\n");
+      const result = await harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      });
+      expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+      expect(JSON.stringify(result)).not.toContain("sensitive-answer");
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, "type");
+      else Object.defineProperty(Object.prototype, "type", previous);
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "type")).toEqual(previous);
+  });
+
+  it.each([
+    ["agent text", "text", "sensitive-inherited-text", () => ({ id: "item_agent", type: "agent_message" })],
+    ["reasoning text", "text", "sensitive-inherited-text", () => ({ id: "item_reasoning", type: "reasoning" })],
+    ["command command", "command", "pwd", () => ({ id: "item_command", type: "command_execution", aggregated_output: "C:/repo", exit_code: 0, status: "completed" })],
+    ["command output", "aggregated_output", "C:/repo", () => ({ id: "item_command", type: "command_execution", command: "pwd", exit_code: 0, status: "completed" })],
+    ["command exit code", "exit_code", 0, () => ({ id: "item_command", type: "command_execution", command: "pwd", aggregated_output: "C:/repo", status: "completed" })],
+    ["command status", "status", "completed", () => ({ id: "item_command", type: "command_execution", command: "pwd", aggregated_output: "C:/repo", exit_code: 0 })],
+    ["file changes", "changes", [{ path: "README.md", kind: "update" }], () => ({ id: "item_file", type: "file_change", status: "completed" })],
+    ["file status", "status", "completed", () => ({ id: "item_file", type: "file_change", changes: [{ path: "README.md", kind: "update" }] })],
+    ["file path", "path", "README.md", () => ({ id: "item_file", type: "file_change", changes: [{ kind: "update" }], status: "completed" })],
+    ["file kind", "kind", "update", () => ({ id: "item_file", type: "file_change", changes: [{ path: "README.md" }], status: "completed" })],
+    ["MCP server", "server", "repo", () => ({ id: "item_mcp", type: "mcp_tool_call", tool: "read", arguments: {}, result: { content: [], structured_content: null }, error: null, status: "completed" })],
+    ["MCP tool", "tool", "read", () => ({ id: "item_mcp", type: "mcp_tool_call", server: "repo", arguments: {}, result: { content: [], structured_content: null }, error: null, status: "completed" })],
+    ["MCP arguments", "arguments", {}, () => ({ id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", result: { content: [], structured_content: null }, error: null, status: "completed" })],
+    ["MCP result", "result", { content: [], structured_content: null }, () => ({ id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, error: null, status: "completed" })],
+    ["MCP error", "error", null, () => ({ id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: { content: [], structured_content: null }, status: "completed" })],
+    ["MCP status", "status", "completed", () => ({ id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: { content: [], structured_content: null }, error: null })],
+    ["MCP result content", "content", [], () => ({ id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: { structured_content: null }, error: null, status: "completed" })],
+    ["MCP structured content", "structured_content", null, () => ({ id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: { content: [] }, error: null, status: "completed" })],
+    ["MCP transport message", "message", "sensitive-inherited-message", () => ({ id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: null, error: {}, status: "failed" })],
+    ["collaboration tool", "tool", "wait", () => ({ id: "item_collab", type: "collab_tool_call", sender_thread_id: "thread_0", receiver_thread_ids: ["thread_1"], prompt: null, agents_states: {}, status: "completed" })],
+    ["collaboration sender", "sender_thread_id", "thread_0", () => ({ id: "item_collab", type: "collab_tool_call", tool: "wait", receiver_thread_ids: ["thread_1"], prompt: null, agents_states: {}, status: "completed" })],
+    ["collaboration receivers", "receiver_thread_ids", ["thread_1"], () => ({ id: "item_collab", type: "collab_tool_call", tool: "wait", sender_thread_id: "thread_0", prompt: null, agents_states: {}, status: "completed" })],
+    ["collaboration prompt", "prompt", null, () => ({ id: "item_collab", type: "collab_tool_call", tool: "wait", sender_thread_id: "thread_0", receiver_thread_ids: ["thread_1"], agents_states: {}, status: "completed" })],
+    ["collaboration states", "agents_states", {}, () => ({ id: "item_collab", type: "collab_tool_call", tool: "wait", sender_thread_id: "thread_0", receiver_thread_ids: ["thread_1"], prompt: null, status: "completed" })],
+    ["collaboration status", "status", "completed", () => ({ id: "item_collab", type: "collab_tool_call", tool: "wait", sender_thread_id: "thread_0", receiver_thread_ids: ["thread_1"], prompt: null, agents_states: {} })],
+    ["collaboration agent status", "status", "completed", () => ({ id: "item_collab", type: "collab_tool_call", tool: "wait", sender_thread_id: "thread_0", receiver_thread_ids: ["thread_1"], prompt: null, agents_states: { thread_1: { message: "done" } }, status: "completed" })],
+    ["collaboration agent message", "message", "done", () => ({ id: "item_collab", type: "collab_tool_call", tool: "wait", sender_thread_id: "thread_0", receiver_thread_ids: ["thread_1"], prompt: null, agents_states: { thread_1: { status: "completed" } }, status: "completed" })],
+    ["web query", "query", "query", () => ({ id: "item_search", type: "web_search", action: { type: "other" } })],
+    ["web action", "action", { type: "other" }, () => ({ id: "item_search", type: "web_search", query: "query" })],
+    ["web action type", "type", "other", () => ({ id: "item_search", type: "web_search", query: "query", action: {} })],
+    ["todo items", "items", [{ text: "inspect", completed: true }], () => ({ id: "item_todo", type: "todo_list" })],
+    ["todo text", "text", "inspect", () => ({ id: "item_todo", type: "todo_list", items: [{ completed: true }] })],
+    ["todo completed", "completed", true, () => ({ id: "item_todo", type: "todo_list", items: [{ text: "inspect" }] })],
+    ["diagnostic message", "message", "Skill descriptions were shortened to fit the skills context budget", () => ({ id: "item_error", type: "error" })]
+  ] as const)("rejects inherited required %s", async (_label, property, inheritedValue, makeItem) => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, property);
+    Object.defineProperty(Object.prototype, property, { configurable: true, value: inheritedValue, writable: true });
+    try {
+      const stdout = [
+        JSON.stringify({ type: "item.completed", item: makeItem() }),
+        '{"type":"item.completed","item":{"id":"item_final","type":"agent_message","text":"sensitive-answer"}}',
+        validTurnCompleted
+      ].join("\n");
+      const result = await harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      });
+      expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+      expect(JSON.stringify(result)).not.toMatch(/sensitive-inherited|sensitive-answer/);
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, property);
+      else Object.defineProperty(Object.prototype, property, previous);
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, property)).toEqual(previous);
+  });
+
+  it.each([
+    ["query", { type: "search" }, 42],
+    ["queries", { type: "search" }, ["query", 42]],
+    ["url", { type: "open_page" }, 42],
+    ["pattern", { type: "find_in_page", url: "https://example.com" }, 42]
+  ] as const)("ignores inherited optional web-action %s while restoring its descriptor", async (property, action, inheritedValue) => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, property);
+    Object.defineProperty(Object.prototype, property, { configurable: true, value: inheritedValue, writable: true });
+    try {
+      const stdout = [
+        JSON.stringify({ type: "item.completed", item: { id: "item_search", type: "web_search", query: "query", action } }),
+        '{"type":"item.completed","item":{"id":"item_final","type":"agent_message","text":"answer"}}',
+        validTurnCompleted
+      ].join("\n");
+      await expect(harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      })).resolves.toMatchObject({ state: "completed", output: "answer" });
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, property);
+      else Object.defineProperty(Object.prototype, property, previous);
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, property)).toEqual(previous);
+  });
+
+  it.each([
+    ["event type", "type", "item.completed", { item: { id: "item_agent", type: "agent_message", text: "answer" } }],
+    ["completed item", "item", { id: "item_agent", type: "agent_message", text: "answer" }, { type: "item.completed" }]
+  ] as const)("rejects an inherited required %s envelope field", async (_label, property, inheritedValue, event) => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, property);
+    Object.defineProperty(Object.prototype, property, { configurable: true, value: inheritedValue, writable: true });
+    try {
+      const stdout = [JSON.stringify(event), validTurnCompleted].join("\n");
+      const result = await harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      });
+      expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+      expect(JSON.stringify(result)).not.toContain("answer");
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, property);
+      else Object.defineProperty(Object.prototype, property, previous);
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, property)).toEqual(previous);
   });
 
   it.each([

@@ -12,6 +12,21 @@ function harness(results: ProcessResult[]) {
   return { adapter: createAnthropicAdapter(run), requests, run };
 }
 
+async function withPollutedObjectPrototype<T>(properties: Record<string, unknown>, operation: () => Promise<T>): Promise<T> {
+  const previous = new Map(Object.keys(properties).map(key => [key, Object.getOwnPropertyDescriptor(Object.prototype, key)] as const));
+  try {
+    for (const [key, value] of Object.entries(properties)) {
+      Object.defineProperty(Object.prototype, key, { value, configurable: true, enumerable: false, writable: true });
+    }
+    return await operation();
+  } finally {
+    for (const [key, descriptor] of previous) {
+      if (descriptor === undefined) Reflect.deleteProperty(Object.prototype, key);
+      else Object.defineProperty(Object.prototype, key, descriptor);
+    }
+  }
+}
+
 const claudeModelUsage = {
   inputTokens: 11,
   outputTokens: 1,
@@ -357,6 +372,16 @@ describe("Anthropic adapter", () => {
 
     expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
     expect(JSON.stringify(result)).not.toContain("selected-primitive-secret");
+  });
+
+  it("rejects an empty selected Anthropic usage entry whose required fields exist only on Object.prototype", async () => {
+    const h = harness([ok(claudeCodeResult("answer", { modelUsage: { "claude-explicit": {} } }))]);
+
+    const result = await withPollutedObjectPrototype(claudeModelUsage, () => h.adapter.invoke({
+      role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    }));
+
+    expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
   });
 
   it.each([

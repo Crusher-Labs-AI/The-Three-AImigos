@@ -56,7 +56,12 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 function isAnthropicModelUsage(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
-  if (!anthropicModelUsageFields.every(field => typeof value[field] === "number" && Number.isFinite(value[field]) && value[field] >= 0)) return false;
+  if (!anthropicModelUsageFields.every(field => (
+    Object.prototype.hasOwnProperty.call(value, field)
+    && typeof value[field] === "number"
+    && Number.isFinite(value[field])
+    && value[field] >= 0
+  ))) return false;
   return ["canonicalModel", "provider"].every(field => (
     !Object.prototype.hasOwnProperty.call(value, field)
     || (typeof value[field] === "string" && value[field].trim() !== "")

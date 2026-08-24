@@ -15,11 +15,25 @@ const isStatNumber = (value: unknown): value is number => typeof value === "numb
 const modelStreamStatFields = ["total_tokens", "input_tokens", "output_tokens", "cached", "input"] as const;
 const modelMetricApiFields = ["totalRequests", "totalErrors", "totalLatencyMs"] as const;
 const modelMetricTokenFields = ["input", "prompt", "candidates", "total", "cached", "thoughts", "tool"] as const;
+const geminiLlmRoles: ReadonlySet<string> = new Set([
+  "main",
+  "subagent",
+  "utility_tool",
+  "utility_compressor",
+  "utility_summarizer",
+  "utility_router",
+  "utility_loop_detector",
+  "utility_next_speaker",
+  "utility_edit_corrector",
+  "utility_autocomplete",
+  "utility_fast_ack_helper",
+  "utility_state_snapshot_processor"
+]);
 type GeminiIdentityInspection = "absent" | "invalid" | "selected" | "contradiction";
 type GeminiModelMetrics = Record<string, unknown> & { tokens: Record<string, unknown> };
 
 function hasStatNumbers(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
-  return isPlainRecord(value) && fields.every(field => isStatNumber(value[field]));
+  return isPlainRecord(value) && fields.every(field => hasOwn(value, field) && isStatNumber(value[field]));
 }
 
 function isGeminiModelStreamStats(value: unknown): boolean {
@@ -29,12 +43,21 @@ function isGeminiModelStreamStats(value: unknown): boolean {
 function isGeminiRoleMetrics(value: unknown): boolean {
   return isPlainRecord(value)
     && hasStatNumbers(value, modelMetricApiFields)
+    && hasOwn(value, "tokens")
     && hasStatNumbers(value.tokens, modelMetricTokenFields);
 }
 
 function isGeminiModelMetrics(value: unknown): value is GeminiModelMetrics {
-  if (!isPlainRecord(value) || !hasStatNumbers(value.api, modelMetricApiFields) || !hasStatNumbers(value.tokens, modelMetricTokenFields) || !isPlainRecord(value.roles)) return false;
-  return Object.entries(value.roles).every(([role, metrics]) => role.trim() !== "" && isGeminiRoleMetrics(metrics));
+  if (
+    !isPlainRecord(value)
+    || !hasOwn(value, "api")
+    || !hasStatNumbers(value.api, modelMetricApiFields)
+    || !hasOwn(value, "tokens")
+    || !hasStatNumbers(value.tokens, modelMetricTokenFields)
+    || !hasOwn(value, "roles")
+    || !isPlainRecord(value.roles)
+  ) return false;
+  return Object.entries(value.roles).every(([role, metrics]) => geminiLlmRoles.has(role) && isGeminiRoleMetrics(metrics));
 }
 
 function inspectGeminiModelMap(value: unknown, modelId: string, isModelStats: (candidate: unknown) => boolean): GeminiIdentityInspection {
@@ -57,8 +80,7 @@ function inspectGeminiModelMap(value: unknown, modelId: string, isModelStats: (c
 }
 
 function isGeminiStreamStats(value: unknown, modelId: string): boolean {
-  if (!isPlainRecord(value)) return false;
-  if (![...modelStreamStatFields, "duration_ms", "tool_calls"].every(field => isStatNumber(value[field]))) return false;
+  if (!hasStatNumbers(value, [...modelStreamStatFields, "duration_ms", "tool_calls"]) || !hasOwn(value, "models")) return false;
   return inspectGeminiModelMap(value.models, modelId, isGeminiModelStreamStats) === "selected";
 }
 

@@ -69,11 +69,14 @@ function requiredGrokRecord(records: Record<string, unknown>[], index: number): 
 
 function grokStreamWithNonterminalFrame(type: "user" | "compact-boundary", model?: string): string {
   return mutateGrokStream(records => {
-    const record: Record<string, unknown> = type === "user"
-      ? { type: "user" }
-      : { type: "system", subtype: "compact_boundary" };
-    if (model !== undefined) record.model = model;
-    records.splice(1, 0, record);
+    if (type === "user") {
+      insertUserToolResultFlow(records, false);
+      if (model !== undefined) requiredGrokRecord(records, 2).model = model;
+    } else {
+      const record: Record<string, unknown> = { type: "system", subtype: "compact_boundary" };
+      if (model !== undefined) record.model = model;
+      records.splice(1, 0, record);
+    }
   });
 }
 
@@ -119,6 +122,19 @@ function insertUserToolResultFlow(records: Record<string, unknown>[], isError: b
 
 function grokStreamWithUserToolResult(isError: boolean): string {
   return mutateGrokStream(records => { insertUserToolResultFlow(records, isError); });
+}
+
+function grokStreamWithUserContent(content: unknown[]): string {
+  return mutateGrokStream(records => {
+    insertUserToolResultFlow(records, false);
+    const message = requiredGrokRecord(records, 2).message;
+    if (message === null || typeof message !== "object" || Array.isArray(message)) throw new Error("missing user message");
+    (message as Record<string, unknown>).content = content;
+  });
+}
+
+function toolResultBlock(isError: boolean, content: unknown = isError ? "recoverable failure" : "ok"): Record<string, unknown> {
+  return { type: "tool_result", tool_use_id: "tool", content, is_error: isError };
 }
 
 function grokStreamWithAssistantContent(stopReason: "tool_use" | "end_turn", content: unknown[]): string {
@@ -670,7 +686,7 @@ describe("xAI adapter and default registry", () => {
     expect(JSON.stringify(result)).not.toContain("answer");
   });
 
-  it("ignores an inherited ambient error across user and compact-boundary owning surfaces", async () => {
+  it("ignores an inherited ambient error across user, tool-result, and compact-boundary owning surfaces", async () => {
     const ambientSecret = "ambient-progress-frame-secret";
     await withObjectPrototypeProperty("error", { message: ambientSecret }, async () => {
       const stdout = mutateGrokStream(records => {
@@ -691,6 +707,93 @@ describe("xAI adapter and default registry", () => {
 
     await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
       .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it.each([0, 1])("rejects an owned error on every documented user tool_result block at index %s", async blockIndex => {
+    const sensitiveError = `tool-result-${String(blockIndex)}-secret`;
+    const blocks = [toolResultBlock(false), { ...toolResultBlock(true), tool_use_id: "tool-2" }];
+    const target = blocks[blockIndex];
+    if (target === undefined) throw new Error("missing tool-result block");
+    target.error = { message: sensitiveError };
+    const h = harness([ok(grokHelp), ok(grokStreamWithUserContent(blocks))]);
+
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
+    expect(JSON.stringify(result)).not.toContain(sensitiveError);
+    expect(JSON.stringify(result)).not.toContain("answer");
+  });
+
+  it("preserves model-identity diagnostic causality over user tool_result error evidence", async () => {
+    const sensitiveError = "tool-result-identity-secret";
+    const stdout = mutateGrokStream(records => {
+      insertUserToolResultFlow(records, false);
+      const user = requiredGrokRecord(records, 2);
+      user.model = "grok-4.3";
+      const message = user.message as Record<string, unknown>;
+      const content = message.content as Record<string, unknown>[];
+      const block = content[0];
+      if (block === undefined) throw new Error("missing tool-result block");
+      block.error = { message: sensitiveError };
+    });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+    expect(JSON.stringify(result)).not.toContain(sensitiveError);
+  });
+
+  it("preserves array-valued tool output without recursively treating domain error data as frame evidence", async () => {
+    const domainError = "nested-tool-domain-error";
+    const h = harness([ok(grokHelp), ok(grokStreamWithUserContent([
+      toolResultBlock(false, [{ type: "text", text: "tool output", error: { message: domainError } }])
+    ]))]);
+
+    const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+    expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+    expect(JSON.stringify(result)).not.toContain(domainError);
+  });
+
+  it("preserves multiple exact tool_result blocks with mixed recoverable status", async () => {
+    const h = harness([ok(grokHelp), ok(grokStreamWithUserContent([
+      toolResultBlock(false),
+      { ...toolResultBlock(true, [{ type: "text", text: "recoverable failure" }]), tool_use_id: "tool-2" }
+    ]))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it.each([
+    ["primitive block", ["not-a-block"]],
+    ["unknown block type", [{ ...toolResultBlock(false), type: "text" }]],
+    ["blank tool id", [{ ...toolResultBlock(false), tool_use_id: " " }]],
+    ["invalid content", [toolResultBlock(false, 7)]],
+    ["invalid error status", [{ ...toolResultBlock(false), is_error: "false" }]]
+  ] as const)("rejects malformed documented user content: %s", async (_case, content) => {
+    const h = harness([ok(grokHelp), ok(grokStreamWithUserContent([...content]))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
+  });
+
+  it.each([
+    ["wrong role", (message: Record<string, unknown>) => { message.role = "assistant"; }],
+    ["non-array content", (message: Record<string, unknown>) => { message.content = "tool output"; }],
+    ["empty content", (message: Record<string, unknown>) => { message.content = []; }]
+  ] as const)("rejects a malformed documented user message: %s", async (_case, mutateMessage) => {
+    const stdout = mutateGrokStream(records => {
+      insertUserToolResultFlow(records, false);
+      const message = requiredGrokRecord(records, 2).message;
+      if (message === null || typeof message !== "object" || Array.isArray(message)) throw new Error("missing user message");
+      mutateMessage(message as Record<string, unknown>);
+    });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
   });
 
   for (const [location, addError] of remainingOwningErrorLocations) {

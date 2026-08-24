@@ -165,8 +165,31 @@ function isNonBlankString(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
-function hasOwn(record: Record<string, unknown>, property: "error" | "errors"): boolean {
+function hasOwn(record: Record<string, unknown>, property: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, property);
+}
+
+function validUserToolResults(record: Record<string, unknown>): boolean {
+  if (!hasOwn(record, "message") || !isPlainRecord(record.message)) return false;
+  const message = record.message;
+  if (
+    hasOwn(message, "error")
+    || !hasOwn(message, "role")
+    || message.role !== "user"
+    || !hasOwn(message, "content")
+    || !Array.isArray(message.content)
+    || message.content.length === 0
+  ) return false;
+  return message.content.every(block => isPlainRecord(block)
+    && !hasOwn(block, "error")
+    && hasOwn(block, "type")
+    && block.type === "tool_result"
+    && hasOwn(block, "tool_use_id")
+    && isNonBlankString(block.tool_use_id)
+    && hasOwn(block, "content")
+    && (typeof block.content === "string" || Array.isArray(block.content))
+    && hasOwn(block, "is_error")
+    && typeof block.is_error === "boolean");
 }
 
 function validWebSearchResultContent(value: unknown): boolean {
@@ -333,10 +356,7 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
     }
     if (record.type === "user") {
       if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.user)) return { diagnostics: "xai-stream-model-mismatch" };
-      const messageRecord = Object.prototype.hasOwnProperty.call(record, "message") && isPlainRecord(record.message)
-        ? record.message
-        : undefined;
-      if (hasOwn(record, "error") || (messageRecord !== undefined && hasOwn(messageRecord, "error"))) {
+      if (hasOwn(record, "error") || !validUserToolResults(record)) {
         return { diagnostics: "xai-stream-terminal-invalid" };
       }
       continue;

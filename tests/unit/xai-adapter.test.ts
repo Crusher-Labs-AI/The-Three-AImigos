@@ -61,6 +61,12 @@ function mutateGrokStream(mutate: (records: Record<string, unknown>[]) => void):
   return records.map(record => JSON.stringify(record)).join("\n");
 }
 
+function requiredGrokRecord(records: Record<string, unknown>[], index: number): Record<string, unknown> {
+  const record = records[index];
+  if (record === undefined) throw new Error(`missing Grok stream record ${String(index)}`);
+  return record;
+}
+
 function grokStreamWithNonterminalFrame(type: "user" | "compact-boundary", model?: string): string {
   return mutateGrokStream(records => {
     const record: Record<string, unknown> = type === "user"
@@ -350,6 +356,23 @@ describe("xAI adapter and default registry", () => {
       .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
   });
 
+  it.each([
+    ["init message.model", (records: Record<string, unknown>[]) => {
+      requiredGrokRecord(records, 0).message = { model: "grok-4.3" };
+    }],
+    ["assistant top-level model", (records: Record<string, unknown>[]) => {
+      requiredGrokRecord(records, 1).model = "grok-4.3";
+    }],
+    ["result message.model", (records: Record<string, unknown>[]) => {
+      requiredGrokRecord(records, 2).message = { model: "grok-4.3" };
+    }]
+  ])("rejects contradictory unexpected %s", async (_location, mutate) => {
+    const h = harness([ok(grokHelp), ok(mutateGrokStream(mutate))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+  });
+
   it.each(["grok-4.6", "grok-4.6-build"])("accepts a stream reporting the exact selected or build identity %s", async reportedModelId => {
     const h = harness([ok(grokHelp), ok(grokStream(reportedModelId))]);
 
@@ -474,6 +497,33 @@ describe("xAI adapter and default registry", () => {
     await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
       .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
   });
+
+  const unexpectedIdentityLocations: readonly [string, (records: Record<string, unknown>[], value: string) => void][] = [
+    ["init message.model", (records, value) => { requiredGrokRecord(records, 0).message = { model: value }; }],
+    ["init modelUsage", (records, value) => { requiredGrokRecord(records, 0).modelUsage = { [value]: {} }; }],
+    ["assistant top-level model", (records, value) => { requiredGrokRecord(records, 1).model = value; }],
+    ["assistant modelUsage", (records, value) => { requiredGrokRecord(records, 1).modelUsage = { [value]: {} }; }],
+    ["result top-level model", (records, value) => { requiredGrokRecord(records, 2).model = value; }],
+    ["result message.model", (records, value) => { requiredGrokRecord(records, 2).message = { model: value }; }],
+    ["user message.model", (records, value) => { records.splice(1, 0, { type: "user", message: { model: value } }); }],
+    ["user modelUsage", (records, value) => { records.splice(1, 0, { type: "user", modelUsage: { [value]: {} } }); }],
+    ["compact-boundary message.model", (records, value) => { records.splice(1, 0, { type: "system", subtype: "compact_boundary", message: { model: value } }); }],
+    ["compact-boundary modelUsage", (records, value) => { records.splice(1, 0, { type: "system", subtype: "compact_boundary", modelUsage: { [value]: {} } }); }]
+  ];
+
+  for (const [location, mutate] of unexpectedIdentityLocations) {
+    it.each([
+      ["selected", "grok-4.6"],
+      ["exact build", "grok-4.6-build"],
+      ["substitute", "grok-4.3"],
+      ["build extra", "grok-4.6-build-extra"]
+    ])(`rejects every unexpected xAI identity location: ${location} (%s)`, async (_case, value) => {
+      const h = harness([ok(grokHelp), ok(mutateGrokStream(records => { mutate(records, value); }))]);
+
+      await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+    });
+  }
 
   it("fails closed on duplicate terminal assistant frames", async () => {
     const [init, assistant, result] = grokStream().split("\n");

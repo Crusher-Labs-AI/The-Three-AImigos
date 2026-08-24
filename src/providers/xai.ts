@@ -175,13 +175,42 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): As
   return { text, terminal: messageRecord.stop_reason === "end_turn" };
 }
 
-function frameModelMismatch(record: Record<string, unknown>, modelId: string): boolean {
-const message = record.message;
-return (
-("model" in record && !isSelectedOrBuildModel(record.model, modelId))
-|| "modelUsage" in record
-|| (message !== null && typeof message === "object" && !Array.isArray(message) && "model" in message)
-);
+type IdentityFieldExpectation = "required" | "optional" | "forbidden";
+
+interface FrameIdentitySchema {
+  model: IdentityFieldExpectation;
+  messageModel: IdentityFieldExpectation;
+  modelUsage: IdentityFieldExpectation;
+}
+
+const frameIdentitySchemas: Record<"init" | "assistant" | "result" | "user" | "compact-boundary", FrameIdentitySchema> = {
+  init: { model: "required", messageModel: "forbidden", modelUsage: "forbidden" },
+  assistant: { model: "forbidden", messageModel: "required", modelUsage: "forbidden" },
+  result: { model: "forbidden", messageModel: "forbidden", modelUsage: "required" },
+  user: { model: "optional", messageModel: "forbidden", modelUsage: "forbidden" },
+  "compact-boundary": { model: "optional", messageModel: "forbidden", modelUsage: "forbidden" }
+};
+
+function identityFieldMismatch(present: boolean, value: unknown, expectation: IdentityFieldExpectation, modelId: string): boolean {
+  if (!present) return expectation === "required";
+  return expectation === "forbidden" || !isSelectedOrBuildModel(value, modelId);
+}
+
+function identityModelUsageMismatch(present: boolean, value: unknown, expectation: IdentityFieldExpectation, modelId: string): boolean {
+  if (!present) return expectation === "required";
+  if (expectation === "forbidden" || value === null || typeof value !== "object" || Array.isArray(value)) return true;
+  const entries = Object.entries(value as Record<string, unknown>);
+  return entries.length !== 1 || !isSelectedOrBuildModel(entries[0]?.[0], modelId);
+}
+
+function frameIdentityMismatch(record: Record<string, unknown>, modelId: string, schema: FrameIdentitySchema): boolean {
+  const message = record.message;
+  const messageRecord = message !== null && typeof message === "object" && !Array.isArray(message)
+    ? message as Record<string, unknown>
+    : undefined;
+  return identityFieldMismatch("model" in record, record.model, schema.model, modelId)
+    || identityFieldMismatch(messageRecord !== undefined && "model" in messageRecord, messageRecord?.model, schema.messageModel, modelId)
+    || identityModelUsageMismatch("modelUsage" in record, record.modelUsage, schema.modelUsage, modelId);
 }
 
 function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
@@ -197,14 +226,15 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
     if (record.type === "system") {
       if (record.subtype === "init") {
         if (initialized) return { diagnostics: "xai-stream-invalid-order" };
-        if (!isSelectedOrBuildModel(record.model, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
+        if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.init)) return { diagnostics: "xai-stream-model-mismatch" };
         initialized = true;
 } else if (record.subtype !== "compact_boundary" || !initialized) return { diagnostics: "xai-stream-invalid-order" };
-else if (frameModelMismatch(record, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
+else if (frameIdentityMismatch(record, modelId, frameIdentitySchemas["compact-boundary"])) return { diagnostics: "xai-stream-model-mismatch" };
       continue;
     }
     if (!initialized) return { diagnostics: "xai-stream-invalid-order" };
     if (record.type === "assistant") {
+      if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.assistant)) return { diagnostics: "xai-stream-model-mismatch" };
       const assistant = textFromAssistant(record, modelId);
       if ("diagnostics" in assistant) return assistant;
       if (assistant.terminal) {
@@ -214,10 +244,11 @@ else if (frameModelMismatch(record, modelId)) return { diagnostics: "xai-stream-
       continue;
     }
 if (record.type === "user") {
-if (frameModelMismatch(record, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
+if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.user)) return { diagnostics: "xai-stream-model-mismatch" };
 continue;
 }
     if (record.type === "result") {
+      if (frameIdentityMismatch(record, modelId, frameIdentitySchemas.result)) return { diagnostics: "xai-stream-model-mismatch" };
       resultRecord = record;
       continue;
     }

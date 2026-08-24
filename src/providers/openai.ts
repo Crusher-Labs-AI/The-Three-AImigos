@@ -85,6 +85,7 @@ const completedItemTypes = new Set([
   "command_execution",
   "file_change",
   "mcp_tool_call",
+  "collab_tool_call",
   "web_search",
   "todo_list",
   "error"
@@ -99,7 +100,47 @@ const hasOwn = (record: Record<string, unknown>, property: string): boolean =>
 const isOneOf = (value: unknown, options: readonly string[]): boolean =>
   typeof value === "string" && options.includes(value);
 
+const optionalString = (value: unknown): boolean => value === undefined || typeof value === "string";
+
+const validWebSearchAction = (action: unknown): boolean => {
+  if (!isRecord(action)) return false;
+  switch (action.type) {
+    case "search":
+      return optionalString(action.query)
+        && (action.queries === undefined
+          || (Array.isArray(action.queries) && action.queries.every(query => typeof query === "string")));
+    case "open_page":
+      return optionalString(action.url);
+    case "find_in_page":
+      return optionalString(action.url) && optionalString(action.pattern);
+    case "other":
+      return true;
+    default:
+      return false;
+  }
+};
+
+const validCollabAgentState = (state: unknown): boolean =>
+  isRecord(state)
+  && isOneOf(state.status, ["pending_init", "running", "interrupted", "completed", "errored", "shutdown", "not_found"])
+  && hasOwn(state, "message")
+  && (state.message === null || typeof state.message === "string");
+
+const validCollabToolCall = (item: Record<string, unknown>): boolean =>
+  isOneOf(item.tool, ["spawn_agent", "send_input", "wait", "close_agent"])
+  && typeof item.sender_thread_id === "string"
+  && Array.isArray(item.receiver_thread_ids)
+  && item.receiver_thread_ids.every(receiver => typeof receiver === "string")
+  && hasOwn(item, "prompt")
+  && (item.prompt === null || typeof item.prompt === "string")
+  && isRecord(item.agents_states)
+  && Object.values(item.agents_states).every(validCollabAgentState)
+  && isOneOf(item.status, ["completed", "failed"]);
+
 const validCompletedItem = (item: Record<string, unknown>): boolean => {
+  // beta.16 and retained repository receipts predate the CLI's common item id on agent messages.
+  const legacyIdlessAgentMessage = item.type === "agent_message" && !hasOwn(item, "id");
+  if (!legacyIdlessAgentMessage && typeof item.id !== "string") return false;
   switch (item.type) {
     case "agent_message":
     case "reasoning":
@@ -108,7 +149,8 @@ const validCompletedItem = (item: Record<string, unknown>): boolean => {
       return typeof item.command === "string"
         && typeof item.aggregated_output === "string"
         && isOneOf(item.status, ["completed", "failed", "declined"])
-        && (item.exit_code === undefined || (typeof item.exit_code === "number" && Number.isInteger(item.exit_code)));
+        && hasOwn(item, "exit_code")
+        && (item.exit_code === null || (typeof item.exit_code === "number" && Number.isInteger(item.exit_code)));
     case "file_change":
       return Array.isArray(item.changes)
         && item.changes.every(change => isRecord(change)
@@ -116,21 +158,25 @@ const validCompletedItem = (item: Record<string, unknown>): boolean => {
           && isOneOf(change.kind, ["add", "delete", "update"]))
         && isOneOf(item.status, ["completed", "failed"]);
     case "mcp_tool_call": {
-      const resultValid = item.result === undefined
+      const resultValid = item.result === null
         || (isRecord(item.result)
           && Array.isArray(item.result.content)
           && hasOwn(item.result, "structured_content"));
-      const errorValid = item.error === undefined
+      const errorValid = item.error === null
         || (isRecord(item.error) && typeof item.error.message === "string");
       return typeof item.server === "string"
         && typeof item.tool === "string"
         && hasOwn(item, "arguments")
+        && hasOwn(item, "result")
         && resultValid
+        && hasOwn(item, "error")
         && errorValid
         && isOneOf(item.status, ["completed", "failed"]);
     }
+    case "collab_tool_call":
+      return validCollabToolCall(item);
     case "web_search":
-      return typeof item.query === "string";
+      return typeof item.query === "string" && validWebSearchAction(item.action);
     case "todo_list":
       return Array.isArray(item.items)
         && item.items.every(todo => isRecord(todo)

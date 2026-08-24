@@ -51,7 +51,7 @@ describe("OpenAI adapter", () => {
     ["invalid event shape", "[]", "malformed-response", "openai-stream-invalid-event"],
     ["invalid ordering", '{"type":"turn.completed"}\n{"type":"thread.updated"}', "malformed-response", "openai-stream-invalid-order"],
     ["unsafe event", '{"type":"error","message":"sensitive-unsafe-event"}', "failed", "openai-stream-unsafe"],
-    ["unsafe item", '{"type":"item.completed","item":{"type":"error","message":"sensitive-unsafe-item"}}', "failed", "openai-stream-unsafe"],
+    ["unsafe item", '{"type":"item.completed","item":{"id":"item_error","type":"error","message":"sensitive-unsafe-item"}}', "failed", "openai-stream-unsafe"],
     ["missing terminal", '{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}', "malformed-response", "openai-stream-terminal-missing"],
     ["missing message", '{"type":"turn.completed"}', "malformed-response", "openai-stream-message-missing"],
     ["blank message", '{"type":"item.completed","item":{"type":"agent_message","text":"  "}}\n{"type":"turn.completed"}', "malformed-response", "openai-stream-message-blank"]
@@ -76,15 +76,19 @@ describe("OpenAI adapter", () => {
     ["a null item", '{"type":"item.completed","item":null}'],
     ["a primitive item", '{"type":"item.completed","item":"sensitive-primitive-item"}'],
     ["an array item", '{"type":"item.completed","item":[{"type":"agent_message","text":"sensitive-array-item"}]}'],
-    ["an unknown item", '{"type":"item.completed","item":{"type":"future_item","text":"sensitive-unknown-item"}}'],
-    ["an agent message without text", '{"type":"item.completed","item":{"type":"agent_message"}}'],
-    ["reasoning without text", '{"type":"item.completed","item":{"type":"reasoning"}}'],
-    ["a command without terminal status", '{"type":"item.completed","item":{"type":"command_execution","command":"pwd","aggregated_output":"C:/repo"}}'],
-    ["a file change with an invalid change", '{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"README.md","kind":"replace"}],"status":"completed"}}'],
-    ["an MCP call without arguments", '{"type":"item.completed","item":{"type":"mcp_tool_call","server":"repo","tool":"read","status":"completed"}}'],
-    ["a web search without a query", '{"type":"item.completed","item":{"type":"web_search"}}'],
-    ["a todo list with an invalid entry", '{"type":"item.completed","item":{"type":"todo_list","items":[{"text":"inspect","completed":"yes"}]}}'],
-    ["an error item without a message", '{"type":"item.completed","item":{"type":"error"}}']
+    ["an unknown item", '{"type":"item.completed","item":{"id":"item_bad","type":"future_item","text":"sensitive-unknown-item"}}'],
+    ["an agent message without text", '{"type":"item.completed","item":{"id":"item_bad","type":"agent_message"}}'],
+    ["an agent message with a null wire id", '{"type":"item.completed","item":{"id":null,"type":"agent_message","text":"sensitive-null-id"}}'],
+    ["reasoning without text", '{"type":"item.completed","item":{"id":"item_bad","type":"reasoning"}}'],
+    ["a command without terminal status", '{"type":"item.completed","item":{"id":"item_bad","type":"command_execution","command":"pwd","aggregated_output":"C:/repo"}}'],
+    ["a command without its direct-wire exit code field", '{"type":"item.completed","item":{"id":"item_bad","type":"command_execution","command":"pwd","aggregated_output":"C:/repo","status":"completed"}}'],
+    ["a file change with an invalid change", '{"type":"item.completed","item":{"id":"item_bad","type":"file_change","changes":[{"path":"README.md","kind":"replace"}],"status":"completed"}}'],
+    ["an MCP call without arguments", '{"type":"item.completed","item":{"id":"item_bad","type":"mcp_tool_call","server":"repo","tool":"read","status":"completed"}}'],
+    ["an MCP call without its direct-wire result field", '{"type":"item.completed","item":{"id":"item_bad","type":"mcp_tool_call","server":"repo","tool":"read","arguments":{},"error":null,"status":"completed"}}'],
+    ["an MCP call without its direct-wire error field", '{"type":"item.completed","item":{"id":"item_bad","type":"mcp_tool_call","server":"repo","tool":"read","arguments":{},"result":{"content":[],"structured_content":null},"status":"completed"}}'],
+    ["a web search without a query", '{"type":"item.completed","item":{"id":"item_bad","type":"web_search","action":{"type":"other"}}}'],
+    ["a todo list with an invalid entry", '{"type":"item.completed","item":{"id":"item_bad","type":"todo_list","items":[{"text":"inspect","completed":"yes"}]}}'],
+    ["an error item without a message", '{"type":"item.completed","item":{"id":"item_bad","type":"error"}}']
   ])("rejects %s even when a valid message and completed turn follow", async (_label, malformedItem) => {
     const stdout = [
       malformedItem,
@@ -95,18 +99,18 @@ describe("OpenAI adapter", () => {
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
     });
     expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
-    expect(JSON.stringify(result)).not.toMatch(/sensitive-primitive-item|sensitive-array-item|sensitive-unknown-item|answer/);
+    expect(JSON.stringify(result)).not.toMatch(/sensitive-primitive-item|sensitive-array-item|sensitive-unknown-item|sensitive-null-id|answer/);
   });
 
   it("accepts documented completed progress item shapes before the agent message", async () => {
     const completedItems = [
-      { type: "reasoning", text: "summary" },
-      { type: "command_execution", command: "pwd", aggregated_output: "C:/repo", exit_code: 0, status: "completed" },
-      { type: "file_change", changes: [{ path: "README.md", kind: "update" }], status: "completed" },
-      { type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: { content: [], structured_content: null }, status: "completed" },
-      { type: "web_search", query: "documented query" },
-      { type: "todo_list", items: [{ text: "inspect", completed: true }] },
-      { type: "agent_message", text: "answer" }
+      { id: "item_reasoning", type: "reasoning", text: "summary" },
+      { id: "item_command", type: "command_execution", command: "pwd", aggregated_output: "C:/repo", exit_code: 0, status: "completed" },
+      { id: "item_file", type: "file_change", changes: [{ path: "README.md", kind: "update" }], status: "completed" },
+      { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: { content: [], structured_content: null }, error: null, status: "completed" },
+      { id: "item_search", type: "web_search", query: "documented query", action: { type: "search", query: "documented query" } },
+      { id: "item_todo", type: "todo_list", items: [{ text: "inspect", completed: true }] },
+      { id: "item_message", type: "agent_message", text: "answer" }
     ];
     const stdout = [
       ...completedItems.map(item => JSON.stringify({ type: "item.completed", item })),
@@ -115,6 +119,164 @@ describe("OpenAI adapter", () => {
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
     })).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each([
+    ["reasoning", { type: "reasoning", text: "summary" }],
+    ["command execution", { type: "command_execution", command: "pwd", aggregated_output: "C:/repo", exit_code: 0, status: "completed" }],
+    ["file change", { type: "file_change", changes: [{ path: "README.md", kind: "update" }], status: "completed" }],
+    ["MCP call", { type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: { content: [], structured_content: null }, error: null, status: "completed" }],
+    ["collaboration call", { type: "collab_tool_call", tool: "wait", sender_thread_id: "thread_0", receiver_thread_ids: ["thread_1"], prompt: null, agents_states: {}, status: "completed" }],
+    ["web search", { type: "web_search", query: "query", action: { type: "other" } }],
+    ["todo list", { type: "todo_list", items: [{ text: "inspect", completed: true }] }],
+    ["error", { type: "error", message: "Skill descriptions were shortened to fit the skills context budget" }]
+  ])("rejects a %s item without its required wire id", async (_label, item) => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
+      '{"type":"turn.completed"}'
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/answer|summary|documented query|thread_1/);
+  });
+
+  it("retains the repository's legacy id-less agent-message compatibility only", async () => {
+    const stdout = '{"type":"item.completed","item":{"type":"agent_message","text":"legacy answer"}}\n{"type":"turn.completed"}';
+    await expect(harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toMatchObject({ state: "completed", output: "legacy answer" });
+  });
+
+  it.each([
+    ["a command with a null exit code", { id: "item_command", type: "command_execution", command: "missing executable", aggregated_output: "", exit_code: null, status: "failed" }],
+    ["a failed MCP call", { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: null, error: { message: "unavailable" }, status: "failed" }]
+  ])("accepts the direct-wire optional encoding for %s", async (_label, item) => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
+      '{"type":"turn.completed"}'
+    ].join("\n");
+    await expect(harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each([
+    ["a missing action", undefined],
+    ["a null action", null],
+    ["a primitive action", "search"],
+    ["an array action", [{ type: "search" }]],
+    ["an unknown action", { type: "browse" }],
+    ["a search action with a non-string query", { type: "search", query: 42 }],
+    ["a search action with malformed queries", { type: "search", queries: ["query", 42] }],
+    ["an open-page action with a non-string URL", { type: "open_page", url: 42 }],
+    ["a find-in-page action with a non-string pattern", { type: "find_in_page", url: "https://example.com", pattern: 42 }]
+  ])("rejects a web search containing %s even when a valid message follows", async (_label, action) => {
+    const item: Record<string, unknown> = { id: "item_search", type: "web_search", query: "query" };
+    if (action !== undefined) item.action = action;
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
+      '{"type":"turn.completed"}'
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/answer|browse|example\.com/);
+  });
+
+  it.each([
+    ["search by query", { type: "search", query: "query" }],
+    ["search by queries", { type: "search", queries: ["query one", "query two"] }],
+    ["open page", { type: "open_page", url: "https://example.com" }],
+    ["find in page", { type: "find_in_page", url: "https://example.com", pattern: "needle" }],
+    ["other", { type: "other" }]
+  ])("accepts a documented web-search action for %s", async (_label, action) => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item: { id: "item_search", type: "web_search", query: "query", action } }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
+      '{"type":"turn.completed"}'
+    ].join("\n");
+    await expect(harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each([
+    ["spawn_agent", "delegate", { thread_1: { status: "pending_init", message: null } }, "completed"],
+    ["send_input", "follow up", { thread_1: { status: "running", message: null } }, "completed"],
+    ["wait", null, {
+      thread_1: { status: "completed", message: "done" },
+      thread_2: { status: "interrupted", message: null },
+      thread_3: { status: "errored", message: "failed" },
+      thread_4: { status: "not_found", message: null }
+    }, "completed"],
+    ["close_agent", null, { thread_1: { status: "shutdown", message: null } }, "failed"]
+  ])("accepts a shape-valid %s collaboration item", async (tool, prompt, agents_states, status) => {
+    const collabItem = {
+      id: `item_${tool}`,
+      type: "collab_tool_call",
+      tool,
+      sender_thread_id: "thread_0",
+      receiver_thread_ids: ["thread_1"],
+      prompt,
+      agents_states,
+      status
+    };
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item: collabItem }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
+      '{"type":"turn.completed"}'
+    ].join("\n");
+    await expect(harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each([
+    ["a missing tool", { tool: undefined }],
+    ["an unknown tool", { tool: "broadcast" }],
+    ["a missing sender", { sender_thread_id: undefined }],
+    ["a non-string sender", { sender_thread_id: 42 }],
+    ["missing receivers", { receiver_thread_ids: undefined }],
+    ["malformed receivers", { receiver_thread_ids: ["thread_1", 42] }],
+    ["a missing prompt", { prompt: undefined }],
+    ["a primitive prompt", { prompt: 42 }],
+    ["missing agent states", { agents_states: undefined }],
+    ["array agent states", { agents_states: [] }],
+    ["a missing agent status", { agents_states: { thread_1: { message: null } } }],
+    ["an unknown agent status", { agents_states: { thread_1: { status: "lost", message: null } } }],
+    ["a missing agent message field", { agents_states: { thread_1: { status: "running" } } }],
+    ["a malformed agent message", { agents_states: { thread_1: { status: "running", message: 42 } } }],
+    ["a missing item status", { status: undefined }],
+    ["a nonterminal item status", { status: "in_progress" }],
+    ["an unknown item status", { status: "done" }]
+  ])("rejects a collaboration item containing %s", async (_label, override) => {
+    const collabItem = Object.fromEntries(Object.entries({
+      id: "item_collab",
+      type: "collab_tool_call",
+      tool: "wait",
+      sender_thread_id: "thread_0",
+      receiver_thread_ids: ["thread_1"],
+      prompt: null,
+      agents_states: { thread_1: { status: "completed", message: null } },
+      status: "completed",
+      ...override
+    }).filter(([, value]) => value !== undefined));
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item: collabItem }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
+      '{"type":"turn.completed"}'
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/answer|broadcast|thread_1|failed/);
   });
 
   it("detects version then safe auth and redacts identity-shaped fields", async () => {
@@ -470,7 +632,7 @@ describe("OpenAI adapter", () => {
 
   it.each([
     '{"type":"error","message":"fallback used"}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}',
-    '{"type":"item.completed","item":{"type":"error","message":"rerouted"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}',
+    '{"type":"item.completed","item":{"id":"item_error","type":"error","message":"rerouted"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}',
     '{"type":"item.started","item":{"type":"error","message":"fallback"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}'
   ])("fails an OpenAI stream containing any error or reroute signal", async stdout => {
     const h = harness([ok(stdout)]);
@@ -512,10 +674,10 @@ describe("OpenAI adapter", () => {
   }));
 
   it.each([
-    ["a rerouted error item", '{"type":"item.completed","item":{"type":"error","message":"request was rerouted"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
+    ["a rerouted error item", '{"type":"item.completed","item":{"id":"item_error","type":"error","message":"request was rerouted"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
     ["a model-switch item type", '{"type":"item.completed","item":{"type":"model_switch"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
-    ["a model substitution message", '{"type":"item.completed","item":{"type":"error","message":"requested gpt-5.6-sol is unavailable; using another model"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
-    ["an unrelated completed error item", '{"type":"item.completed","item":{"type":"error","message":"tool execution failed"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
+    ["a model substitution message", '{"type":"item.completed","item":{"id":"item_error","type":"error","message":"requested gpt-5.6-sol is unavailable; using another model"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
+    ["an unrelated completed error item", '{"type":"item.completed","item":{"id":"item_error","type":"error","message":"tool execution failed"}}\n{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}'],
     ["a failed turn alongside the diagnostic", `${realNonFatalDiagnosticStream}\n{"type":"turn.failed"}`]
   ])("still fails closed on %s", async (_label, stdout) => {
     const h = harness([ok(stdout)]);

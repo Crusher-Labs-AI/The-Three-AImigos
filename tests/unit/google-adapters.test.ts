@@ -20,12 +20,21 @@ describe("Google adapters", () => {
     const adapter = createGoogleGeminiAdapter(h.run);
     const result = await adapter.invoke({ role: "architect", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true, environment: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
     expect(h.requests[0]).toEqual({ command: "gemini", args: ["--prompt", "", "--model", "gemini-3.5-flash", "--output-format", "json", "--approval-mode", "plan"], cwd: "C:/repo", input: "think", timeoutMs: 99, env: { GEMINI_HOME: "C:/isolated" }, cancelSignal: controller.signal });
-    expect(result).toEqual({ provider: "google-gemini", role: "architect", modelId: "gemini-3.5-flash", state: "completed", output: "answer", recovery: [] });
+    expect(result).toEqual({ provider: "google-gemini", role: "architect", modelId: "gemini-3.5-flash", state: "completed", output: "answer", usage: { inputTokens: 2, outputTokens: 2, totalTokens: 4, reporting: "partial-estimate" }, recovery: [] });
+  });
+
+  it("maps documented Gemini JSON token statistics without retaining provider metadata", async () => {
+    const h = harness([ok('{"response":"answer","stats":{"models":{"gemini-3.5-flash":{"tokens":{"input":10,"cached":2,"output":4,"total":14,"credential":"must-not-leak"}}}}}')]);
+    const result = await createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false });
+    expect(result).toMatchObject({ state: "completed", usage: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 4, totalTokens: 14, reporting: "exact" } });
+    expect(JSON.stringify(result)).not.toMatch(/credential|must-not-leak/);
   });
 
   it("detects installed Gemini without making a billable auth probe", async () => {
     const h = harness([ok("gemini 0.51.0")]);
-    await expect(createGoogleGeminiAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run, environment: { GEMINI_HOME: "C:/isolated" } })).resolves.toEqual({ provider: "google-gemini", installed: true, auth: "unknown", health: "unavailable", version: "0.51.0", recovery: ["authenticate"] });
+    // No `health` field: the Gemini CLI cannot report authentication, so the state is
+    // undetermined rather than a definite "unavailable".
+    await expect(createGoogleGeminiAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run, environment: { GEMINI_HOME: "C:/isolated" } })).resolves.toEqual({ provider: "google-gemini", installed: true, auth: "unknown", version: "0.51.0", recovery: ["authenticate"] });
     expect(h.requests).toEqual([{ command: "gemini", args: ["--version"], cwd: "C:/repo", timeoutMs: 5000, env: { GEMINI_HOME: "C:/isolated" } }]);
   });
 
@@ -88,7 +97,16 @@ describe("Google adapters", () => {
     const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-3.5-flash"}\n{"type":"result","status":"success","stats":{}}')]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "verified", recovery: [] });
-    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["--prompt", "", "--model", "gemini-3.5-flash", "--output-format", "stream-json", "--approval-mode", "plan"]]);
+    expect(h.requests.map(request => request.args)).toEqual([["--version"], ["--prompt", "", "--skip-trust", "--model", "gemini-3.5-flash", "--output-format", "stream-json", "--approval-mode", "plan"]]);
+    expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
+  });
+
+  it("verifies another documented Gemini version with the exact selected model", async () => {
+    const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-3.7-flash"}\n{"type":"result","status":"success","stats":{}}')]);
+    await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.7-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gemini-3.7-flash", availability: "verified", recovery: [] });
+    expect(h.requests.at(-1)?.args).toEqual(["--prompt", "", "--skip-trust", "--model", "gemini-3.7-flash", "--output-format", "stream-json", "--approval-mode", "plan"]);
+    expect(h.requests.at(-1)?.timeoutMs).toBe(60_000);
   });
 
   it("rejects blank Gemini models without running a process", async () => {
@@ -106,17 +124,17 @@ describe("Google adapters", () => {
   it("preserves completed Gemini response whitespace", async () => {
     const h = harness([ok('{"response":"  answer\\n"}')]);
     const result = await createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false });
-    expect(result).toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "completed", output: "  answer\n", recovery: [] });
+    expect(result).toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "completed", output: "  answer\n", usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5, reporting: "partial-estimate" }, recovery: [] });
   });
 
   it("accepts Gemini's documented JSON response without a model field", async () => {
     const h = harness([ok('{"response":"answer"}')]);
     await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
-      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "completed", output: "answer", recovery: [] });
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "completed", output: "answer", usage: { inputTokens: 2, outputTokens: 2, totalTokens: 4, reporting: "partial-estimate" }, recovery: [] });
   });
 
   it("rejects a Gemini probe when stream metadata reports a different model", async () => {
-    const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-2.5-pro"}\n{"type":"result","status":"success"}')]);
+    const h = harness([ok("gemini 0.51.0"), ok('{"type":"init","model":"gemini-2.5-flash"}\n{"type":"result","status":"success"}')]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["choose-model"] });
   });

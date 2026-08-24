@@ -11,15 +11,24 @@ const statusLabel = (status: PrerequisiteCheck["status"]): string => ({
 export function presentPrerequisites(report: unknown, format: "text" | "json"): string {
   const safe = sanitizePrerequisitesReport(report);
   if (format === "json") return `${JSON.stringify(safe, null, 2)}\n`;
-  const lines = [`Three AImigos prerequisites: ${safe.overall === "ready" ? "Ready to initialize" : safe.overall === "action-required" ? "Action required" : "Diagnostic failure"}`];
+  const configured = safe.providerRequirement.mode === "configured";
+  const readyLabel = configured ? "Configured providers ready" : "Ready to initialize";
+  const actionLabel = configured ? "Configured provider action required" : "Action required";
+  const lines = [`Three AImigos prerequisites: ${safe.overall === "ready" ? readyLabel : safe.overall === "action-required" ? actionLabel : "Diagnostic failure"}`];
+  if (safe.providerRequirement.mode === "bootstrap") lines.push("Provider requirement: any 3 of 4 provider CLIs");
   for (const item of safe.checks) {
-    lines.push(`${item.label}: ${statusLabel(item.status)}${item.required ? " (required)" : " (optional)"}`);
+    const providerOption = safe.providerRequirement.mode === "bootstrap" && item.id !== "node" && item.id !== "git";
+    lines.push(`${item.label}: ${statusLabel(item.status)}${providerOption ? " (provider option)" : item.required ? " (required)" : " (optional)"}`);
     if (item.action !== null) lines.push(`  Next: ${item.action}`);
   }
   lines.push(safe.overall === "ready"
-    ? "Next: Run three-aimigos install --host all, then three-aimigos init."
+    ? configured
+      ? "Next: Run three-aimigos doctor to confirm project health."
+      : "Next: Run three-aimigos install --host all, then three-aimigos init."
     : safe.overall === "action-required"
-      ? "Next: Complete the required items above, then run three-aimigos prerequisites again."
+      ? configured
+        ? "Next: Complete the required configured-provider items above, then run three-aimigos prerequisites again."
+        : "Next: Complete enough items above to satisfy the provider requirement, then run three-aimigos prerequisites again."
       : "Next: Run three-aimigos prerequisites again. If it still fails, update the CLI and report the sanitized output.");
   return `${lines.join("\n")}\n`;
 }

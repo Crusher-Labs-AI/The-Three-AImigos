@@ -3,7 +3,16 @@ import { loadProjectConfig, updateProjectConfigIfUnchanged } from "../config/sto
 import type { WizardIO } from "../ui/wizard.js";
 import { refreshCatalog } from "../catalog/catalog.js";
 import type { CatalogModel, ModelCatalog } from "../catalog/types.js";
+import { ModelProbeDeclinedError, ModelVerificationError } from "./init.js";
 const explicitlyApproved = (value: unknown): boolean => value === true;
+export const PROJECT_NOT_INITIALIZED_MESSAGE = "Project is not initialized. Run three-aimigos init first.";
+
+export class ProjectNotInitializedError extends Error {
+  constructor() {
+    super(PROJECT_NOT_INITIALIZED_MESSAGE);
+    this.name = "ProjectNotInitializedError";
+  }
+}
 
 export interface ConfigureOptions { root: string; io: Pick<WizardIO, "configure" | "confirmSave" | "confirmProbe">; catalog?: ModelCatalog; probeAccess?: (model: CatalogModel) => Promise<boolean> }
 
@@ -15,8 +24,22 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
+function isMissingProjectConfig(error: unknown): boolean {
+  try {
+    return typeof error === "object" && error !== null && Reflect.get(error, "code") === "ENOENT";
+  } catch {
+    return false;
+  }
+}
+
 export async function runConfigure(options: ConfigureOptions): Promise<ProjectConfig> {
-  const current = await loadProjectConfig(options.root);
+  let current: ProjectConfig;
+  try {
+    current = await loadProjectConfig(options.root);
+  } catch (error) {
+    if (isMissingProjectConfig(error)) throw new ProjectNotInitializedError();
+    throw error;
+  }
   const catalog = options.catalog ?? await refreshCatalog();
   const changes = await options.io.configure(current, catalog);
   if (changes === null) throw new Error("Configuration cancelled");
@@ -41,7 +64,11 @@ export async function runConfigure(options: ConfigureOptions): Promise<ProjectCo
   const verifiedRoles = { ...candidate.roles };
   for (const { role, model } of modelsToProbe) {
     const selected = { provider: model.provider, model: model.id, label: model.displayName, recommended: false, availability: "known" as const };
-    if (!explicitlyApproved(await options.io.confirmProbe(selected)) || options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new Error(`${model.displayName} is not verified`);
+    // These are distinct outcomes and must not collapse into one untyped error: the CLI can only
+    // render a useful message for a recognized error, so a declined probe and an unverifiable
+    // model both surfaced as "command failed" with no indication of which model or why.
+    if (!explicitlyApproved(await options.io.confirmProbe(selected))) throw new ModelProbeDeclinedError(model, "configure");
+    if (options.probeAccess === undefined || !explicitlyApproved(await options.probeAccess(model))) throw new ModelVerificationError(model, "configure");
     verifiedRoles[role] = { ...verifiedRoles[role], availability: "verified" };
   }
   const canonical = ProjectConfigSchema.parse({ ...candidate, roles: verifiedRoles });

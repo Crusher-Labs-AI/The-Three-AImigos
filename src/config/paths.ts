@@ -15,3 +15,11 @@ export function statePath(root: string): string {
 export function runsPath(root: string): string {
   return join(configDirectory(root), "runs");
 }
+
+export function dashboardPath(root: string): string {
+  return join(configDirectory(root), "dashboard");
+}
+
+export function dashboardCurrentPath(root: string): string {
+  return join(dashboardPath(root), "current.json");
+}

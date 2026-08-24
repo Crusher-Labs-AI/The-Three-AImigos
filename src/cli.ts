@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { CommanderError, Command } from "commander";
+import { CommanderError, Command, InvalidArgumentError } from "commander";
 import { isProxy } from "node:util/types";
 import { z } from "zod";
 import packageJson from "../package.json" with { type: "json" };
@@ -17,14 +17,25 @@ import { officialModels } from "./catalog/official-models.js";
 import { statePath } from "./config/paths.js";
 import { MachineStateSchema } from "./config/schema.js";
 import { loadProjectConfig } from "./config/store.js";
+import { createDashboardObserver } from "./dashboard/snapshot-store.js";
+import { runDashboardCommand } from "./dashboard/server.js";
 import { createDefaultProviderRegistry, type ProviderRegistry } from "./providers/registry.js";
 import type { ProviderAdapter, ProviderContext } from "./providers/types.js";
 import { runProcess } from "./runtime/process-runner.js";
 import { presentReport } from "./ui/presenter.js";
 import { presentPrerequisites } from "./ui/prerequisites-presenter.js";
 import { sanitizeHealthReport } from "./application/doctor.js";
-import { runInit } from "./application/init.js";
-import { runConfigure } from "./application/configure.js";
+import {
+  ModelProbeDeclinedError,
+  ModelVerificationError,
+  ProjectAlreadyInitializedError,
+  runInit
+} from "./application/init.js";
+import {
+  PROJECT_NOT_INITIALIZED_MESSAGE,
+  ProjectNotInitializedError,
+  runConfigure
+} from "./application/configure.js";
 import { createPromptWizardIO } from "./ui/wizard.js";
 import {
   presentWorkflowDisclosure,
@@ -45,6 +56,7 @@ export interface CliServices {
   refreshModels(options: { allowProbe: boolean }): Promise<ModelsRefreshResult>;
   init?(): Promise<void>;
   configure?(): Promise<void>;
+  dashboard?(request: { port: number | undefined; openBrowser: boolean }): Promise<void>;
   start?(request: StartRequest): Promise<WorkflowResult>;
   install?(request: { hosts: HostId[]; dryRun: boolean }): Promise<InstallResult>;
   uninstall?(request: { dryRun: boolean; removeProjectConfig: boolean }): Promise<UninstallResult>;
@@ -107,24 +119,20 @@ function snapshotCandidates(value: unknown): readonly { provider: "anthropic" | 
   return Object.freeze(snapshots);
 }
 
-function exactProbeSuccess(value: unknown, provider: string, modelId: string): boolean {
+function exactModelValidationSuccess(value: unknown, modelId: string): boolean {
   if (value === null || typeof value !== "object" || isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
   let descriptors: PropertyDescriptorMap;
   try { descriptors = Object.getOwnPropertyDescriptors(value); } catch { return false; }
   const keys = Reflect.ownKeys(descriptors).sort().join("\0");
-  const requiredKeys = ["modelId", "output", "provider", "recovery", "role", "state"].sort().join("\0");
-  const keysWithObservedModel = ["modelId", "observedModelId", "output", "provider", "recovery", "role", "state"].sort().join("\0");
-  if (keys !== requiredKeys && keys !== keysWithObservedModel) return false;
+  const requiredKeys = ["availability", "modelId", "recovery"].sort().join("\0");
+  if (keys !== requiredKeys) return false;
   const data = (key: string): unknown => {
     const descriptor = descriptors[key];
     return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
   };
   const recovery = data("recovery");
   if (!Array.isArray(recovery) || isProxy(recovery) || Object.getPrototypeOf(recovery) !== Array.prototype || recovery.length !== 0 || Reflect.ownKeys(recovery).some(key => key !== "length")) return false;
-  const output = data("output");
-  return data("provider") === provider && data("modelId") === modelId && data("role") === "auditor" && data("state") === "completed"
-    && (keys === requiredKeys || data("observedModelId") === modelId)
-    && typeof output === "string" && /^[ \t\r\n]*OK[ \t\r\n]*$/.test(output);
+  return data("modelId") === modelId && data("availability") === "verified";
 }
 
 function snapshotProbeContext(value: unknown): ProviderContext {
@@ -151,12 +159,25 @@ function snapshotProbeContext(value: unknown): ProviderContext {
   return Object.freeze({ cwd: cwd.value, runProcess: runProcess.value as ProviderContext["runProcess"], environment: Object.freeze(snapshotEnvironment) });
 }
 
-async function withIsolatedProbeContext<T>(context: ProviderContext, action: (isolatedContext: ProviderContext) => Promise<T>): Promise<T> {
+type ProbeDirectoryRemover = (path: string) => Promise<void>;
+
+const removeProbeDirectory: ProbeDirectoryRemover = async path => {
+  await rm(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+};
+
+export async function withIsolatedProbeContext<T>(context: ProviderContext, action: (isolatedContext: ProviderContext) => Promise<T>, removeDirectory: ProbeDirectoryRemover = removeProbeDirectory): Promise<T> {
   const cwd = await mkdtemp(join(tmpdir(), "three-aimigos-probe-"));
   try {
     return await action(Object.freeze({ ...context, cwd }));
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    // Cleanup is best-effort and must never discard a completed probe result. On Windows a
+    // provider CLI descendant that still holds the isolated directory as its working directory
+    // makes removal fail with EBUSY, and `force` only suppresses ENOENT. Throwing here would
+    // replace a verified probe with an unattributable command failure. A persistent lock may
+    // leave the isolated, credential-free temporary directory for later system cleanup.
+    try {
+      await removeDirectory(cwd);
+    } catch { /* best-effort cleanup must not replace the probe result */ }
   }
 }
 
@@ -166,7 +187,7 @@ function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly {
   if (getDescriptor === undefined || !("value" in getDescriptor) || typeof getDescriptor.value !== "function") throw new Error("Invalid provider registry");
   return Object.freeze(candidates.map(candidate => {
     const adapter: unknown = Reflect.apply(getDescriptor.value as (id: string) => unknown, registry, [candidate.provider]);
-    if (adapter === undefined) return Object.freeze({ candidate, receiver: undefined, invoke: undefined });
+    if (adapter === undefined) return Object.freeze({ candidate, receiver: undefined, validateModel: undefined });
     let descriptors: PropertyDescriptorMap;
     try {
       if (adapter === null || typeof adapter !== "object" || isProxy(adapter) || Object.getPrototypeOf(adapter) !== Object.prototype) throw new Error();
@@ -174,14 +195,14 @@ function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly {
     } catch { throw new Error("Invalid provider adapter"); }
     if (Reflect.ownKeys(descriptors).some(key => !("value" in (descriptors[key as keyof PropertyDescriptorMap] as PropertyDescriptor)))) throw new Error("Invalid provider adapter");
     const id = descriptors.id;
-    const invoke = descriptors.invoke;
-    if (id === undefined || !("value" in id) || id.value !== candidate.provider || invoke === undefined || !("value" in invoke) || typeof invoke.value !== "function") throw new Error("Invalid provider adapter");
+    const validateModel = descriptors.validateModel;
+    if (id === undefined || !("value" in id) || id.value !== candidate.provider || validateModel === undefined || !("value" in validateModel) || typeof validateModel.value !== "function") throw new Error("Invalid provider adapter");
     const receiver: Record<PropertyKey, unknown> = {};
     for (const key of Reflect.ownKeys(descriptors)) {
       const descriptor = descriptors[key as keyof PropertyDescriptorMap] as PropertyDescriptor;
       Object.defineProperty(receiver, key, { value: descriptor.value, enumerable: descriptor.enumerable === true, writable: false, configurable: false });
     }
-    return Object.freeze({ candidate, receiver: Object.freeze(receiver), invoke: invoke.value as ProviderAdapter["invoke"] });
+    return Object.freeze({ candidate, receiver: Object.freeze(receiver), validateModel: validateModel.value as ProviderAdapter["validateModel"] });
   }));
 }
 
@@ -202,6 +223,7 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
   const doctor = (): Promise<HealthReport> => runDoctor(health);
   const prerequisites = (): Promise<PrerequisitesReport> => runPrerequisites({
     nodeVersion: process.versions.node,
+    loadConfig: () => loadProjectConfig(root),
     gitInstalled: async () => {
       const result = await context.runProcess({ command: "git", args: ["--version"], cwd: root, timeoutMs: 5_000 });
       if (result.timedOut || result.canceled) return "unknown";
@@ -237,11 +259,21 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       const result = await withIsolatedProbeContext(context, isolatedContext => adapter.validateModel(model.id, { allowBillableProbe: true, context: isolatedContext }));
       return result.availability === "verified";
     } }); },
+    dashboard: request => runDashboardCommand({
+      root,
+      assetRoot: join(packageRoot, "assets", "dashboard"),
+      ...(request.port === undefined ? {} : { port: request.port }),
+      openBrowser: request.openBrowser,
+      registry,
+      context,
+      writeOut
+    }),
     install: request => runInstall({ ...request, home: homedir(), packageRoot, packageVersion: packageJson.version }),
     uninstall: request => runUninstall({ ...request, home: homedir(), projectRoot: root }),
     start: request => runStart(root, request, {
       registry,
-      disclose: disclosure => { writeOut(presentWorkflowDisclosure(disclosure)); }
+      disclose: disclosure => { writeOut(presentWorkflowDisclosure(disclosure)); },
+      createObserver: createDashboardObserver
     }),
     refreshModels: options => refreshModels(options, { refresh: async ({ allowProbe }) => {
       if (!allowProbe) return { refreshed: (await refreshCatalog()).models.length, verified: 0, unavailable: 0 };
@@ -251,12 +283,13 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       if (!observed.success) throw new Error("Invalid clock");
       const observedAt = observed.data;
       const targets = snapshotProbeTargets(registry, candidateSnapshots);
-      const records = await withIsolatedProbeContext(context, isolatedContext => Promise.all(targets.map(async ({ candidate, receiver, invoke }) => {
+      const records = await withIsolatedProbeContext(context, isolatedContext => Promise.all(targets.map(async ({ candidate, receiver, validateModel }) => {
         let availability: "verified" | "unavailable" = "unavailable";
         if (receiver !== undefined) {
           try {
-            const result: unknown = await Reflect.apply(invoke, receiver, [{ role: "auditor", modelId: candidate.id, cwd: isolatedContext.cwd, prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true }]);
-            if (exactProbeSuccess(result, candidate.provider, candidate.id)) availability = "verified";
+            const options = Object.freeze({ allowBillableProbe: true, context: isolatedContext });
+            const result: unknown = await Reflect.apply(validateModel, receiver, [candidate.id, options]);
+            if (exactModelValidationSuccess(result, candidate.id)) availability = "verified";
           } catch { /* a failed probe is an unavailable model */ }
         }
         const official = officialModels.find(model => model.provider === candidate.provider && model.id === candidate.id);
@@ -289,6 +322,25 @@ function presentUninstallResult(result: UninstallResult): string {
 function safeInstallError(error: unknown): string | undefined {
   if (isProxy(error) || !(error instanceof Error)) return undefined;
   return error.message === "Canonical skill is unavailable" ? error.message : undefined;
+}
+
+function safeCommandError(error: unknown, actionStarted: boolean): string | undefined {
+  if (isProxy(error)) return undefined;
+  if (error instanceof ProjectNotInitializedError) return PROJECT_NOT_INITIALIZED_MESSAGE;
+  if (error instanceof ProjectAlreadyInitializedError) return error.message;
+  if (error instanceof ModelVerificationError) return error.message;
+  if (error instanceof ModelProbeDeclinedError) return error.message;
+  if (!actionStarted && error instanceof CommanderError && error.code === "commander.missingArgument") {
+    return "Missing workflow objective. Usage: three-aimigos start \"<objective>\".";
+  }
+  return undefined;
+}
+
+function parseDashboardPort(value: string): number {
+  if (!/^[1-9][0-9]{0,4}$/u.test(value)) throw new InvalidArgumentError("Port must be an integer from 1 through 65535");
+  const port = Number(value);
+  if (port > 65_535) throw new InvalidArgumentError("Port must be an integer from 1 through 65535");
+  return port;
 }
 
 export function createProgram(options: CliOptions, state: { exitCode: number; actionStarted: boolean } = { exitCode: 0, actionStarted: false }): Command {
@@ -327,6 +379,18 @@ export function createProgram(options: CliOptions, state: { exitCode: number; ac
     if (options.services.configure === undefined) throw new Error("Configuration unavailable");
     await options.services.configure();
   });
+  program.command("dashboard")
+    .option("--port <port>", "Loopback port", parseDashboardPort)
+    .option("--no-open", "Do not open the browser")
+    .action(async (_commandOptions, command: Command) => {
+      state.actionStarted = true;
+      if (options.services.dashboard === undefined) throw new Error("Dashboard unavailable");
+      const parsed = command.opts<{ port?: unknown; open?: unknown }>();
+      await options.services.dashboard({
+        port: typeof parsed.port === "number" ? parsed.port : undefined,
+        openBrowser: parsed.open !== false
+      });
+    });
   program.command("install")
     .option("--host <host>", "codex, claude, gemini, or all", "all")
     .option("--dry-run")
@@ -424,7 +488,8 @@ export async function runCli(arguments_: readonly string[], options: CliOptions)
     if (requestedHelp && !state.actionStarted && !isProxy(error) && error instanceof CommanderError && error.exitCode === 0
       && (error.code === "commander.helpDisplayed" || error.code === "commander.help")) return 0;
     const json = argumentSnapshot.some(argument => argument === "--json");
-    const message = json ? '{"error":"command failed"}\n' : "Error: command failed\n";
+    const safeMessage = safeCommandError(error, state.actionStarted) ?? "command failed";
+    const message = json ? `${JSON.stringify({ error: safeMessage })}\n` : `Error: ${safeMessage}\n`;
     if (json) options.writeOut(message);
     else if (options.writeErr !== undefined) options.writeErr(message);
     else if (options.writeError !== undefined) options.writeError(message);

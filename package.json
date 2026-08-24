@@ -1,22 +1,52 @@
 {
   "name": "the-three-aimigos",
-  "version": "0.1.0-alpha.0",
+  "version": "1.1.0-beta.16",
   "description": "A multi-provider AI orchestration plugin for IDE terminals.",
   "type": "module",
   "license": "MIT",
   "repository": "github:iambigd60/The-Three-AImigos",
   "homepage": "https://github.com/iambigd60/The-Three-AImigos#readme",
   "bugs": "https://github.com/iambigd60/The-Three-AImigos/issues",
-  "bin": { "three-aimigos": "dist/cli.js" },
-  "files": ["dist", "skills", ".codex-plugin", ".claude-plugin", "gemini-extension.json", "docs/installation.md", "docs/usage.md", "docs/roles.md", "docs/model-catalog.md", "docs/security.md", "docs/troubleshooting.md", "README.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "LICENSE"],
-  "engines": { "node": ">=22" },
+  "bin": {
+    "three-aimigos": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "assets/dashboard",
+    "docs/assets",
+    "skills",
+    "scripts/setup-path.ps1",
+    ".codex-plugin",
+    ".claude-plugin",
+    "gemini-extension.json",
+    "docs/installation.md",
+    "docs/mac-install.md",
+    "docs/quick-install.md",
+    "docs/usage.md",
+    "docs/roles.md",
+    "docs/model-catalog.md",
+    "docs/security.md",
+    "docs/troubleshooting.md",
+    "docs/release-notes-v1.1.0-beta.16.md",
+    "README.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "tsup",
+    "prepack": "npm run build",
     "prerequisites": "npm run build && node dist/cli.js prerequisites",
+    "setup:path": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-path.ps1",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:browser": "playwright test tests/browser/dashboard.spec.ts",
     "verify": "npm run typecheck && npm run lint && npm run build && npm run test:run"
   },
   "dependencies": {
@@ -28,6 +58,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.62.1",
     "@types/node": "^22.20.1",
     "@types/proper-lockfile": "^4.1.4",
     "eslint": "^10.8.1",

@@ -1,12 +1,28 @@
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
+import { isOfficialModel } from "../catalog/official-models.js";
+import { estimateVisibleTextUsage, parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
 import type { ModelAccess, ProviderAdapter, ProviderContext, ProviderInvocation, ProviderInvocationResult, ProviderProcessRunner, ProviderStatus } from "./types.js";
 
 const timeoutMs = 5_000;
-const supportedModelId = "gemini-3.5-flash";
+const verificationTimeoutMs = 60_000;
 const verificationPrompt = "Reply with exactly OK.";
 const versionFrom = (value: string): string | undefined => value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
 const requestOptions = (context: ProviderContext) => ({ cwd: context.cwd, timeoutMs, ...(context.environment === undefined ? {} : { env: { ...context.environment } }) });
 const invocationState = (result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderInvocationResult["state"] | undefined => result.canceled ? "canceled" : result.timedOut ? "timed-out" : result.exitCode !== 0 ? "failed" : undefined;
+
+function geminiUsage(value: unknown, modelId: string): ProviderTokenUsage | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const stats = (value as Record<string, unknown>).stats;
+  if (!stats || typeof stats !== "object") return undefined;
+  const models = (stats as Record<string, unknown>).models;
+  if (!models || typeof models !== "object" || !Object.prototype.hasOwnProperty.call(models, modelId)) return undefined;
+  const model = (models as Record<string, unknown>)[modelId];
+  if (!model || typeof model !== "object") return undefined;
+  const tokens = (model as Record<string, unknown>).tokens;
+  if (!tokens || typeof tokens !== "object") return undefined;
+  const record = tokens as Record<string, unknown>;
+  return parseTokenUsage({ input_tokens: record.input, cached_input_tokens: record.cached, output_tokens: record.output, total_tokens: record.total });
+}
 
 function exactStreamProbe(stdout: string, modelId: string): boolean {
   let initialized = false;
@@ -36,7 +52,11 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
     if (version.timedOut || version.canceled) return { provider: "google-gemini", installed: false, auth: "unknown", health: "unavailable", recovery: ["retry"] };
     if (version.exitCode !== 0) return { provider: "google-gemini", installed: false, auth: "unknown", health: "unavailable", recovery: ["install-provider"] };
     const parsedVersion = versionFrom(version.stdout);
-    return { provider: "google-gemini", installed: true, auth: "unknown", health: "unavailable", ...(parsedVersion === undefined ? {} : { version: parsedVersion }), recovery: ["authenticate"] };
+    // The Gemini CLI exposes no auth-status command, so authentication cannot be determined
+    // without a billable model call. Report the installed CLI as undetermined rather than
+    // unavailable: "unavailable" paired with "authenticate" is not a combination the health
+    // report accepts, and claiming a definite unavailable state would also be untrue.
+    return { provider: "google-gemini", installed: true, auth: "unknown", ...(parsedVersion === undefined ? {} : { version: parsedVersion }), recovery: ["authenticate"] };
   }
   async function invoke(request: ProviderInvocation): Promise<ProviderInvocationResult> {
       const base = { provider: "google-gemini" as const, role: request.role, modelId: request.modelId };
@@ -45,7 +65,7 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
       const args = ["--prompt", "", "--model", request.modelId, "--output-format", "json", ...(request.readOnly ? ["--approval-mode", "plan"] : [])];
       const result = await invokeProcess({ command: "gemini", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = invocationState(result); if (state !== undefined) return { ...base, state, recovery: ["retry"] };
-      try { const parsed: unknown = JSON.parse(result.stdout); const record = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined; const output = typeof record?.response === "string" ? record.response : undefined; if (record === undefined || "error" in record || !output?.trim()) throw new Error(); return { ...base, state: "completed" as const, output, recovery: [] }; } catch { return { ...base, state: "malformed-response" as const, recovery: ["retry"] }; }
+      try { const parsed: unknown = JSON.parse(result.stdout); const record = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined; const output = typeof record?.response === "string" ? record.response : undefined; if (record === undefined || "error" in record || !output?.trim()) throw new Error(); return { ...base, state: "completed" as const, output, usage: geminiUsage(record, request.modelId) ?? estimateVisibleTextUsage(request.prompt, output), recovery: [] }; } catch { return { ...base, state: "malformed-response" as const, recovery: ["retry"] }; }
   }
 
   async function validateModel(modelId: string, options: { allowBillableProbe: boolean; context: ProviderContext }): Promise<ModelAccess> {
@@ -54,8 +74,8 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
     const status = await detect(options.context);
     if (!status.installed) return { modelId, availability: "unavailable", recovery: status.recovery };
     if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: status.recovery };
-    if (modelId !== supportedModelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
-    const result = await invokeProcess({ command: "gemini", args: ["--prompt", "", "--model", modelId, "--output-format", "stream-json", "--approval-mode", "plan"], cwd: options.context.cwd, input: verificationPrompt, timeoutMs: 10_000, ...(options.context.environment === undefined ? {} : { env: { ...options.context.environment } }) });
+    if (!isOfficialModel("google-gemini", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    const result = await invokeProcess({ command: "gemini", args: ["--prompt", "", "--skip-trust", "--model", modelId, "--output-format", "stream-json", "--approval-mode", "plan"], cwd: options.context.cwd, input: verificationPrompt, timeoutMs: verificationTimeoutMs, ...(options.context.environment === undefined ? {} : { env: { ...options.context.environment } }) });
     const state = invocationState(result);
     if (state !== undefined) return { modelId, availability: "unavailable", recovery: status.recovery.length === 0 ? ["retry"] : status.recovery };
     return exactStreamProbe(result.stdout, modelId)

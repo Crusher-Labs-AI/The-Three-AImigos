@@ -1,11 +1,14 @@
+import { rm } from "node:fs/promises";
+
 import { describe, expect, it, vi } from "vitest";
 import { CommanderError } from "commander";
 import { runDoctor } from "../../src/application/doctor.js";
 import { runPrerequisites } from "../../src/application/prerequisites.js";
 import { runStatus } from "../../src/application/status.js";
 import { refreshModels, validateModelsRefreshResult } from "../../src/application/models.js";
-import { createDefaultCliServices, runCli } from "../../src/cli.js";
-import type { ProviderAdapter, ProviderAuthentication, ProviderInvocation, ProviderStatus } from "../../src/providers/types.js";
+import { createDefaultCliServices, runCli, withIsolatedProbeContext } from "../../src/cli.js";
+import { officialModels } from "../../src/catalog/official-models.js";
+import type { ProviderAdapter, ProviderAuthentication, ProviderStatus, ValidationOptions } from "../../src/providers/types.js";
 
 const report = await runDoctor({
   loadConfig: () => Promise.resolve({ schemaVersion: 1, profile: "standard", roles: {
@@ -18,6 +21,21 @@ const report = await runDoctor({
 });
 
 describe("status and CLI", () => {
+  it("preserves a completed probe result when isolated-directory cleanup fails", async () => {
+    let isolatedCwd: string | undefined;
+    const removeDirectory = vi.fn(() => Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" })));
+    try {
+      await expect(withIsolatedProbeContext(
+        { cwd: "C:/repo", runProcess: vi.fn() },
+        context => { isolatedCwd = context.cwd; return Promise.resolve("verified"); },
+        removeDirectory
+      )).resolves.toBe("verified");
+      expect(removeDirectory).toHaveBeenCalledWith(expect.stringContaining("three-aimigos-probe-"));
+    } finally {
+      if (isolatedCwd !== undefined) await rm(isolatedCwd, { recursive: true, force: true });
+    }
+  });
+
   it("is observational and never requests a billable probe", async () => {
     const inspect = vi.fn(() => Promise.resolve(report));
     expect((await runStatus({ inspect })).command).toBe("status");
@@ -48,7 +66,60 @@ describe("status and CLI", () => {
     expect(await runCli(["models", "refresh", "--allow-probe"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(refresh.mock.calls).toEqual([[{ allowProbe: false }], [{ allowProbe: true }]]);
     expect(await runCli(["--version"], { services, writeOut: value => output.push(value) })).toBe(0);
-    expect(output.join("")).toContain("0.1.0-alpha.0");
+    expect(output.join("")).toContain("1.1.0-beta.16");
+  });
+
+  it("routes dashboard options without starting providers", async () => {
+    const dashboard = vi.fn(() => Promise.resolve());
+    const services = {
+      doctor: () => Promise.resolve(report),
+      status: () => Promise.resolve(report),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 }),
+      dashboard
+    };
+
+    expect(await runCli(["dashboard", "--port", "43125", "--no-open"], { services, writeOut: vi.fn() })).toBe(0);
+    expect(await runCli(["dashboard"], { services, writeOut: vi.fn() })).toBe(0);
+    expect(dashboard.mock.calls).toEqual([
+      [{ port: 43125, openBrowser: false }],
+      [{ port: undefined, openBrowser: true }]
+    ]);
+  });
+
+  it("rejects invalid dashboard ports before starting the service", async () => {
+    const dashboard = vi.fn(() => Promise.resolve());
+    const services = {
+      doctor: () => Promise.resolve(report),
+      status: () => Promise.resolve(report),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 }),
+      dashboard
+    };
+
+    for (const port of ["0", "65536", "1.5", "not-a-port", "+3000", " 3000"]) {
+      expect(await runCli(["dashboard", "--port", port], { services, writeOut: vi.fn(), writeErr: vi.fn() })).toBe(2);
+    }
+    expect(dashboard).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dashboard CLI action pending until its service stops", async () => {
+    let stop: (() => void) | undefined;
+    const dashboard = vi.fn(() => new Promise<void>(resolve => { stop = resolve; }));
+    const services = {
+      doctor: () => Promise.resolve(report),
+      status: () => Promise.resolve(report),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 }),
+      dashboard
+    };
+    let settled = false;
+
+    const pending = runCli(["dashboard", "--no-open"], { services, writeOut: vi.fn() }).then(code => {
+      settled = true;
+      return code;
+    });
+    await vi.waitFor(() => { expect(dashboard).toHaveBeenCalledOnce(); });
+    expect(settled).toBe(false);
+    stop?.();
+    await expect(pending).resolves.toBe(0);
   });
 
   it("runs the prerequisite check without a model probe", async () => {
@@ -64,6 +135,48 @@ describe("status and CLI", () => {
     expect(await runCli(["prerequisites", "--json"], { services, writeOut: value => output.push(value) })).toBe(0);
     expect(prerequisites).toHaveBeenCalledOnce();
     expect(JSON.parse(output.join(""))).toMatchObject({ command: "prerequisites", overall: "ready" });
+  });
+
+  it("preserves configured provider requirements through CLI sanitation", async () => {
+    const output: string[] = [];
+    const prerequisiteReport = await runPrerequisites({
+      nodeVersion: "22.0.0",
+      loadConfig: () => Promise.resolve({
+        schemaVersion: 1,
+        profile: "full-council",
+        roles: {
+          architect: { provider: "anthropic", model: "claude-fable-5", availability: "verified" },
+          auditor: { provider: "openai", model: "gpt-5.6-sol", availability: "verified" },
+          visionary: { provider: "xai", model: "grok-4.6", availability: "verified" }
+        },
+        requireCrossProviderAuditor: true,
+        maxAuditRounds: 2,
+        retention: "summary",
+        allowFullCouncil: true
+      }),
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => provider === "google-gemini"
+        ? Promise.reject(new Error("optional provider unavailable"))
+        : Promise.resolve({ provider, installed: true, auth: "authenticated", recovery: [] })
+    });
+    const services = {
+      doctor: () => Promise.resolve(report),
+      status: () => Promise.resolve(report),
+      prerequisites: () => Promise.resolve(prerequisiteReport),
+      refreshModels: () => Promise.resolve({ refreshed: 1, verified: 0, unavailable: 0 })
+    };
+
+    expect(await runCli(["prerequisites", "--json"], { services, writeOut: value => output.push(value) })).toBe(0);
+    const presented = JSON.parse(output.join("")) as { checks: Array<{ id: string; required: boolean; status: string }> };
+    expect(presented.checks.find(check => check.id === "google-gemini")).toMatchObject({ required: false, status: "unknown" });
+    expect(presented.checks.find(check => check.id === "xai")).toMatchObject({ required: true, status: "ready" });
+
+    const textOutput: string[] = [];
+    expect(await runCli(["prerequisites"], { services, writeOut: value => textOutput.push(value) })).toBe(0);
+    expect(textOutput.join("")).toContain("Three AImigos prerequisites: Configured providers ready");
+    expect(textOutput.join("")).toContain("Next: Run three-aimigos doctor to confirm project health.");
+    expect(textOutput.join("")).not.toContain("Ready to initialize");
+    expect(textOutput.join("")).not.toContain("then three-aimigos init");
   });
 
   it("fails closed without serializing malformed prerequisite reports", async () => {
@@ -87,6 +200,19 @@ describe("status and CLI", () => {
     const output: string[] = [];
     const base = await runPrerequisites({
       nodeVersion: "22.0.0",
+      loadConfig: () => Promise.resolve({
+        schemaVersion: 1,
+        profile: "full-council",
+        roles: {
+          architect: { provider: "anthropic", model: "claude-fable-5", availability: "verified" },
+          auditor: { provider: "openai", model: "gpt-5.6-sol", availability: "verified" },
+          visionary: { provider: "xai", model: "grok-4.6", availability: "verified" }
+        },
+        requireCrossProviderAuditor: true,
+        maxAuditRounds: 2,
+        retention: "summary",
+        allowFullCouncil: true
+      }),
       gitInstalled: () => Promise.resolve("installed"),
       detectProvider: provider => Promise.resolve({ provider, installed: true, auth: provider === "google-gemini" ? "unknown" : "authenticated", recovery: provider === "google-gemini" ? ["authenticate"] : [] })
     });
@@ -140,30 +266,33 @@ describe("status and CLI", () => {
     expect(out.join("") + err.join("")).not.toContain("SECRET");
   });
 
-  it("uses explicit probe approval for exact read-only adapter invocations", async () => {
-    const invoke = vi.fn(() => Promise.resolve({ provider: "anthropic" as const, role: "auditor" as const, modelId: "claude-probe", state: "completed" as const, output: "SECRET_OUTPUT", recovery: [] }));
-    const validateModel = vi.fn();
+  it("uses each adapter's approved model-validation contract in an isolated directory", async () => {
+    const invoke = vi.fn();
+    const validateModel = vi.fn(() => Promise.resolve({ modelId: "claude-probe", availability: "verified" as const, recovery: [] }));
     const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel, invoke };
     const registry = { get: (id: string) => id === "anthropic" ? adapter : undefined, all: () => [adapter] };
     const services = createDefaultCliServices("C:/repo", { registry, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "claude-probe" }], now: () => "2026-08-12T00:00:00.000Z" });
-    await expect(services.refreshModels({ allowProbe: false })).resolves.toEqual({ refreshed: 4, verified: 0, unavailable: 0 });
+    await expect(services.refreshModels({ allowProbe: false })).resolves.toEqual({ refreshed: officialModels.length, verified: 0, unavailable: 0 });
     expect(invoke).not.toHaveBeenCalled();
     await services.refreshModels({ allowProbe: true });
-    expect(validateModel).not.toHaveBeenCalled();
-    expect(invoke).toHaveBeenCalledOnce();
-    const probe = (invoke.mock.calls as unknown as Array<[ProviderInvocation]>)[0]?.[0];
-    expect(probe).toMatchObject({ role: "auditor", modelId: "claude-probe", prompt: "Reply with OK.", timeoutMs: 10_000, readOnly: true });
-    expect(probe?.cwd).toMatch(/three-aimigos-probe-/);
-    expect(probe?.cwd).not.toBe("C:/repo");
+    expect(invoke).not.toHaveBeenCalled();
+    expect(validateModel).toHaveBeenCalledOnce();
+    const [modelId, options] = (validateModel.mock.calls as unknown as Array<[string, ValidationOptions]>)[0] ?? [];
+    expect(modelId).toBe("claude-probe");
+    expect(options).toMatchObject({ allowBillableProbe: true });
+    expect(options?.context.cwd).toMatch(/three-aimigos-probe-/);
+    expect(options?.context.cwd).not.toBe("C:/repo");
   });
 
   it("records a thrown approved probe as unavailable without leaking it", async () => {
-    const invoke = vi.fn(() => Promise.reject(new Error("SECRET_PROBE")));
-    const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel: vi.fn(), invoke };
+    const invoke = vi.fn();
+    const validateModel = vi.fn(() => Promise.reject(new Error("SECRET_PROBE")));
+    const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel, invoke };
     const registry = { get: (id: string) => id === "anthropic" ? adapter : undefined, all: () => [adapter] };
     const services = createDefaultCliServices("C:/repo", { registry, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "failed-probe" }], now: () => "2026-08-12T00:00:00.000Z" });
-    await expect(services.refreshModels({ allowProbe: true })).resolves.toEqual({ refreshed: 5, verified: 0, unavailable: 1 });
-    expect(invoke).toHaveBeenCalledTimes(1);
+    await expect(services.refreshModels({ allowProbe: true })).resolves.toEqual({ refreshed: officialModels.length + 1, verified: 0, unavailable: 1 });
+    expect(validateModel).toHaveBeenCalledTimes(1);
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("fails closed on hostile Commander exitCode getters", async () => {
@@ -217,7 +346,8 @@ describe("status and CLI", () => {
 
   it("preflights hostile candidates and invalid time before invoking adapters", async () => {
     const invoke = vi.fn();
-    const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel: vi.fn(), invoke };
+    const validateModel = vi.fn();
+    const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel, invoke };
     const get = vi.fn(() => adapter);
     const registry = { get, all: () => [adapter] };
     let getterCalls = 0;
@@ -236,52 +366,31 @@ describe("status and CLI", () => {
     await expect(invalidNow.refreshModels({ allowProbe: true })).rejects.toThrow();
     expect(get).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
+    expect(validateModel).not.toHaveBeenCalled();
   });
 
-  it("counts only exact probe successes as verified", async () => {
-    let outputGetterCalls = 0;
+  it("counts only exact model-validation successes as verified", async () => {
+    let availabilityGetterCalls = 0;
     const results: unknown[] = [
-      { provider: "openai", role: "auditor", modelId: "claude-probe", state: "completed", output: "OK", recovery: [] },
-      { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "OK", recovery: ["retry"] },
-      { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: " ", recovery: [] },
-      { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "OK", recovery: [], diagnostics: "fallback" },
-      { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "OK extra", recovery: [] },
-      { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "\u200bOK", recovery: [] },
-      Object.defineProperty({ provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", recovery: [] }, "output", { enumerable: true, get: () => { outputGetterCalls += 1; return "SECRET_OUTPUT"; } }),
-      new Proxy({ provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "SECRET_OUTPUT", recovery: [] }, { get: () => { throw new Error("SECRET_GETTER"); } }),
-      { provider: "anthropic", role: "auditor", modelId: "claude-probe", observedModelId: "substituted-model", state: "completed", output: "OK", recovery: [] },
-      { provider: "anthropic", role: "auditor", modelId: "claude-probe", state: "completed", output: "OK", recovery: [] }
+      { modelId: "other-model", availability: "verified", recovery: [] },
+      { modelId: "claude-probe", availability: "unavailable", recovery: [] },
+      { modelId: "claude-probe", availability: "verified", recovery: ["retry"] },
+      { modelId: "claude-probe", availability: "verified", recovery: [], diagnostics: "fallback" },
+      Object.defineProperty({ modelId: "claude-probe", recovery: [] }, "availability", { enumerable: true, get: () => { availabilityGetterCalls += 1; return "verified"; } }),
+      new Proxy({ modelId: "claude-probe", availability: "verified", recovery: [] }, { get: () => { throw new Error("SECRET_GETTER"); } }),
+      { modelId: "claude-probe", availability: "verified", recovery: [] }
     ];
     for (const [index, result] of results.entries()) {
-      const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel: vi.fn(), invoke: vi.fn(() => Promise.resolve(result as never)) };
+      const adapter = { id: "anthropic" as const, displayName: "Anthropic", detect: vi.fn(), discoverModels: vi.fn(), validateModel: vi.fn(() => Promise.resolve(result as never)), invoke: vi.fn() };
       const registry = { get: () => adapter, all: () => [adapter] };
       const services = createDefaultCliServices("C:/repo", { registry, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "claude-probe" }], now: () => "2026-08-12T01:02:03+01:00" });
       await expect(services.refreshModels({ allowProbe: true })).resolves.toMatchObject(index === results.length - 1 ? { verified: 1, unavailable: 0 } : { verified: 0, unavailable: 1 });
     }
-    expect(outputGetterCalls).toBe(0);
+    expect(availabilityGetterCalls).toBe(0);
   });
 
-  it("allows only ASCII edge whitespace around an exact OK probe response", async () => {
-    const outputs = [
-      { output: " OK\t\r\n", verified: 1 },
-      { output: "\u00a0OK", verified: 0 },
-      { output: "OK\u00a0", verified: 0 },
-      { output: "\ufeffOK", verified: 0 },
-      { output: "OK\ufeff", verified: 0 },
-      { output: "\u200bOK", verified: 0 },
-      { output: "OK\u200b", verified: 0 },
-      { output: "O K", verified: 0 }
-    ];
-    for (const entry of outputs) {
-      const adapter = { id: "anthropic" as const, invoke: vi.fn(() => Promise.resolve({ provider: "anthropic" as const, role: "auditor" as const, modelId: "claude-probe", state: "completed" as const, output: entry.output, recovery: [] })) };
-      const registry = { get: () => adapter, all: () => [adapter] };
-      const services = createDefaultCliServices("C:/repo", { registry: registry as never, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "claude-probe" }], now: () => "2026-08-12T00:00:00Z" });
-      await expect(services.refreshModels({ allowProbe: true })).resolves.toMatchObject({ verified: entry.verified, unavailable: 1 - entry.verified });
-    }
-  });
-
-  it("invokes with a frozen adapter snapshot as the receiver", async () => {
-    const adapter = { id: "anthropic" as const, helper(this: { id: string }) { return this.id; }, invoke(this: { id: string; helper(): string }) { return Promise.resolve({ provider: this.helper(), role: "auditor" as const, modelId: "claude-probe", state: "completed" as const, output: Object.isFrozen(this) ? "OK" : "NO", recovery: [] }); } };
+  it("validates with a frozen adapter snapshot as the receiver", async () => {
+    const adapter = { id: "anthropic" as const, helper(this: { id: string }) { return this.id; }, validateModel(this: { helper(): string }, modelId: string) { return Promise.resolve({ modelId, availability: Object.isFrozen(this) && this.helper() === "anthropic" ? "verified" as const : "unavailable" as const, recovery: [] }); } };
     const registry = { get: () => adapter, all: () => [adapter] };
     const services = createDefaultCliServices("C:/repo", { registry: registry as never, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "claude-probe" }], now: () => "2026-08-12T00:00:00Z" });
     const pending = services.refreshModels({ allowProbe: true });
@@ -291,7 +400,7 @@ describe("status and CLI", () => {
 
   it("rejects adapter accessors without executing them", async () => {
     let getterCalls = 0;
-    const adapter = Object.defineProperty({ id: "anthropic" }, "invoke", { enumerable: true, get: () => { getterCalls += 1; return vi.fn(); } });
+    const adapter = Object.defineProperty({ id: "anthropic" }, "validateModel", { enumerable: true, get: () => { getterCalls += 1; return vi.fn(); } });
     const registry = { get: () => adapter, all: () => [adapter] };
     const services = createDefaultCliServices("C:/repo", { registry: registry as never, context: { cwd: "C:/repo", runProcess: vi.fn() }, candidates: [{ provider: "anthropic", id: "claude-probe" }], now: () => "2026-08-12T00:00:00Z" });
     await expect(services.refreshModels({ allowProbe: true })).rejects.toThrow();

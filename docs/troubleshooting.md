@@ -17,7 +17,21 @@ Both commands sanitize their output. Do not attach run records or provider outpu
 
 ## `three-aimigos` is not found
 
-The npm prerelease is not yet published and the source repository is private. Authorized repository collaborators should run the repository workflow from the Three AImigos source checkout, not from the target project:
+The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.16.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.16`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
+
+If installation succeeded but command discovery fails, use the helper packaged with the installed release:
+
+```powershell
+$PackageRoot = Join-Path (npm root -g) "the-three-aimigos"
+. (Join-Path $PackageRoot "scripts\setup-path.ps1")
+Get-Command three-aimigos
+where.exe three-aimigos
+three-aimigos --version
+```
+
+Dot-sourcing updates the current PowerShell session and the persistent user PATH. Running the helper with `&` does not update the calling PowerShell session; open a new PowerShell session afterward. The direct public GitHub asset URL works only after the repository is public, and `npm install -g the-three-aimigos@next` remains unavailable until npm publication.
+
+Contributors using an authorized source checkout should build and link from that checkout, not from the target project:
 
 ```powershell
 Set-Location "C:\path\to\The-Three-AImigos"
@@ -26,8 +40,6 @@ npm run build
 npm link
 three-aimigos --version
 ```
-
-After the public prerelease exists, the canonical command will be `npm install -g the-three-aimigos@next`.
 
 ## Configuration is unavailable
 
@@ -44,7 +56,23 @@ If configuration is invalid or unsafe, do not hand-edit around schema errors. Us
 
 Follow the recovery line from `doctor`, use the provider's official installation instructions, complete sign-in in that provider CLI, and rerun `three-aimigos doctor`. Three AImigos cannot supply missing account access and does not store provider credentials.
 
-See [Installation](installation.md) for Codex, Claude Code, and Gemini CLI prerequisites. xAI/Grok is optional; configure another intentional role assignment rather than assuming optional access.
+See [Installation](installation.md) for Claude Code, Codex, Gemini CLI, and Grok Build prerequisites. A provider is required when it is assigned to a role; configure another intentional role assignment rather than assuming unavailable access can be replaced silently.
+
+For `Model access could not be verified for Grok ... (xai)`, run these checks in the same terminal and project environment:
+
+```powershell
+Get-Command grok
+where.exe grok
+grok --version
+grok login
+grok models
+```
+
+If `Get-Command grok` fails after installation, add `%USERPROFILE%\.grok\bin` to the current `PATH` as shown in [Installation](installation.md#step-4-install-grok-build), or reopen VS Code. If `grok models` does not show an authenticated state and the exact selected model, choose another model or complete the xAI setup before rerunning `three-aimigos configure`. A failed configure attempt leaves the existing project configuration unchanged.
+
+## Claude loads an older Three AImigos router
+
+The packaged skill belongs at `~/.claude/skills/the-three-aimigos/SKILL.md`. An earlier hand-installed `~/.claude/skills/three-aimigos/` folder can compete for the same requests and may contain obsolete direct-provider commands or model IDs. Inspect that unowned folder before changing it. To disable it reversibly, rename it to `three-aimigos.legacy.disabled`, restart Claude Code, and confirm the canonical `the-three-aimigos` skill is active. The installer intentionally does not delete or overwrite unowned skills.
 
 ## A model is `known`, not `verified`
 
@@ -62,6 +90,18 @@ three-aimigos models refresh --allow-probe
 
 A failed probe remains unavailable. There is no silent fallback. Run `three-aimigos configure` to choose a different explicit assignment.
 
+On Windows, Codex can finish a probe while its process remains alive during cleanup. The Codex probe window is 120 seconds. Version `1.1.0-beta.8` verifies an exact temporary final-message receipt after that cleanup window rather than treating the lingering process as a model-access denial. Do not cancel the command while it is waiting.
+
+Version `1.1.0-beta.9` accepts Claude Code's valid JSON success envelope when it omits the optional top-level model field and verifies the selected model through `modelUsage`. If any selected model still cannot be verified, `init` now names that model and provider in the error while continuing to withhold the configuration file.
+
+Version `1.1.0-beta.10` accepts the observed non-fatal Codex skill-budget diagnostic only when the turn still completes with the exact expected response and selected-model evidence. Other error items, genuine stream failures, missing completion, missing responses, and model substitution still fail closed. Probe cleanup is best-effort so a Windows file-lock cleanup error cannot replace a verified result.
+
+Version `1.1.0-beta.11` reports the selected model and a command-specific recovery instruction when `init` or `configure` verification is declined or fails. The previous project configuration remains unchanged after a failed `configure` attempt.
+
+Version `1.1.0-beta.12` reports that an existing project should use `three-aimigos configure` when `init` is rerun, and prints the required `three-aimigos start "<objective>"` syntax when the objective is omitted.
+
+Gemini 2.5 Pro has been retired from the catalog. If `.three-aimigos/config.json` is pinned to `gemini-2.5-pro`, run `three-aimigos configure` and select an active model for the affected role. `Google Gemini: Unknown` in `doctor` is expected because Gemini CLI does not provide an authentication-status command.
+
 The `--allow-probe` result is transient. It is not written as persistent verification and does not configure any role, so a successful refresh does not replace `three-aimigos init` or `three-aimigos configure`.
 
 ## Google Antigravity is detected
@@ -71,6 +111,20 @@ Antigravity detection is informational in the current runtime. It cannot be sele
 ## An installed host cannot find the skill
 
 First confirm `three-aimigos --version` works and that `SKILL.md` exists at the destination reported by `three-aimigos install`. Then use the host-specific refresh path: start a new Codex session, use `/the-three-aimigos` or `/help` in Claude Code, or run `/skills reload` followed by `/skills list` in Gemini CLI. Marketplace-installed Claude plugins use `/the-three-aimigos:the-three-aimigos`; Gemini extensions require a CLI restart and can be checked with `gemini extensions list`.
+
+## The dashboard does not open
+
+Start it without automatic browser launch:
+
+```powershell
+three-aimigos dashboard --no-open
+```
+
+Open the complete keyed loopback URL printed by the command. The session key is required; a copied URL without its query string is rejected. If the selected port is busy, omit `--port` to let the operating system choose an available loopback port.
+
+The read-only dashboard stays attached to its terminal. Keep it running and use a second terminal for `three-aimigos start`. Stop the server with `Ctrl+C`. The dashboard is local-only, does not add telemetry, does not host your work, and does not invoke providers.
+
+If tokens show **pending**, the workflow is still running. **not reported** means one or more provider calls did not return trustworthy totals. **partial estimate** includes an estimated count. **exact** applies only when all covered invocations reported exact structured usage. These labels are intentionally not converted to zero.
 
 ## Start reports a path scope limitation or permission denied
 

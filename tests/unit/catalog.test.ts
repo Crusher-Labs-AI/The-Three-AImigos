@@ -210,13 +210,38 @@ describe("model catalog", () => {
     const catalog = await refreshCatalog();
     const openAI = catalog.get("openai", "gpt-5.5");
 
+    expect(officialModels).toHaveLength(45);
     expect(openAI).toMatchObject({
       availability: "known",
-      source: { type: "official-documentation", url: "https://developers.openai.com/api/docs/models/gpt-5.5" },
-      observedAt: "2026-08-12T00:00:00.000Z"
+      source: { type: "official-documentation", url: "https://developers.openai.com/api/docs/models/all" },
+      observedAt: "2026-08-16T00:00:00.000Z"
     });
     expect(officialModels.map(model => model.id)).not.toContain("gemini-3.5-pro");
-    expect(officialModels).toHaveLength(4);
+    expect(officialModels.filter(model => model.provider === "anthropic").map(model => model.id)).toEqual(expect.arrayContaining([
+      "claude-fable-5",
+      "claude-opus-4-8",
+      "claude-sonnet-5",
+      "claude-haiku-4-5-20251001"
+    ]));
+    expect(officialModels.filter(model => model.provider === "openai").map(model => model.id)).toEqual(expect.arrayContaining([
+      "gpt-5.6-sol",
+      "gpt-5.5",
+      "gpt-5.4-mini",
+      "gpt-5.3-codex"
+    ]));
+    expect(officialModels.filter(model => model.provider === "google-gemini").map(model => model.id)).toEqual(expect.arrayContaining([
+      "gemini-3.7-flash",
+      "gemini-3.5-flash",
+      "gemini-3.1-pro-preview",
+      "gemini-2.5-flash"
+    ]));
+    expect(officialModels.map(model => model.id)).not.toContain("gemini-2.5-pro");
+    expect(officialModels.filter(model => model.provider === "xai").map(model => model.id)).toEqual(expect.arrayContaining([
+      "grok-4.6",
+      "grok-4.3",
+      "grok-build-0.1"
+    ]));
+    expect(new Set(officialModels.map(model => model.provider))).toEqual(new Set(["anthropic", "openai", "google-gemini", "xai"]));
   });
 
   it("uses account discovery ahead of CLI and official metadata without promoting lower-priority access", async () => {

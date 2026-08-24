@@ -14,19 +14,31 @@ async function readPackage(): Promise<{
   routing: string;
   responses: string;
   inaccessibleModelEval: string;
+  manifest: {
+    version: string;
+    scripts: Record<string, string>;
+    files: string[];
+  };
   all: string;
 }> {
-  const [skill, routing, responses, inaccessibleModelEval] = await Promise.all([
+  const [skill, routing, responses, inaccessibleModelEval, manifestJson] = await Promise.all([
     readFile(skillPath, "utf8"),
     readFile(routingPath, "utf8"),
     readFile(responsesPath, "utf8"),
-    readFile(inaccessibleModelEvalPath, "utf8")
+    readFile(inaccessibleModelEvalPath, "utf8"),
+    readFile(resolve("package.json"), "utf8")
   ]);
+  const manifest = JSON.parse(manifestJson) as {
+    version: string;
+    scripts: Record<string, string>;
+    files: string[];
+  };
   return {
     skill,
     routing,
     responses,
     inaccessibleModelEval,
+    manifest,
     all: [skill, routing, responses].join("\n")
   };
 }
@@ -39,6 +51,16 @@ function documentedStartCommands(markdown: string): string[] {
 }
 
 describe("Three AImigos skill package", () => {
+  it("publishes the PATH helper in the canonical prerelease package", async () => {
+    const { manifest } = await readPackage();
+
+    expect(manifest.version).toBe("1.1.0-beta.16");
+    expect(manifest.scripts["setup:path"]).toBe(
+      "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-path.ps1"
+    );
+    expect(manifest.files).toContain("scripts/setup-path.ps1");
+  });
+
   it("has valid discoverable frontmatter and no legacy branding", async () => {
     const { skill, all } = await readPackage();
 
@@ -254,6 +276,14 @@ describe("Three AImigos skill package", () => {
       expect(responses).toContain(field);
     }
     expect(responses).toMatch(/disagreements[\s\S]{0,160}visible/i);
+  });
+
+  it("reports stopped council runs without inventing successful or missing role work", async () => {
+    const { responses } = await readPackage();
+
+    expect(responses).toMatch(/do not infer[\s\S]{0,180}role[\s\S]{0,180}(?:succeeded|failed)/i);
+    expect(responses).toMatch(/do not ask[\s\S]{0,180}partial council/i);
+    expect(responses).toMatch(/retry[\s\S]{0,180}only[\s\S]{0,180}CLI recovery/i);
   });
 
   it("stops before start when the configured model is known to be inaccessible", async () => {

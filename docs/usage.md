@@ -11,6 +11,7 @@ three-aimigos configure
 three-aimigos doctor [--json]
 three-aimigos prerequisites [--json]
 three-aimigos models refresh [--allow-probe]
+three-aimigos dashboard [--port <port>] [--no-open]
 three-aimigos start <objective> [--acceptance <criterion>] [--path <path>] [--capability <need>] [--role <role>] [--material] [--whole-repository]
 three-aimigos status [--json]
 three-aimigos uninstall [--dry-run] [--remove-project-config]
@@ -34,11 +35,26 @@ Checks project configuration, local state, provider installation, authentication
 
 ### `prerequisites`
 
-Checks the machine before project initialization: Node.js 22+, Git, Claude Code, Codex, Gemini CLI, and optional Grok Build. It reports the next install or sign-in action and exits `1` only when a required item needs attention. It runs local version and authentication-status checks only; it never invokes a model or makes a billable probe. Gemini CLI does not provide a separate safe status check, so run `gemini` once to sign in; `init` requests confirmation before any potentially billable model-access probe. Exit code `2` means the diagnostic itself could not produce a trustworthy report.
+Checks Node.js 22+, Git, Claude Code, Codex, Gemini CLI, and Grok Build. Before project initialization, any three usable provider CLIs satisfy the provider requirement. In an initialized project, the command derives the required providers from the saved role assignments and treats unselected providers as optional. It reports the next install or sign-in action and exits `1` only when a required item needs attention. It runs local version and authentication-status checks only; it never invokes a model or makes a billable probe. Gemini CLI does not provide a separate safe status check, so run `gemini` once to sign in; `init` requests confirmation before any potentially billable model-access probe. Exit code `2` means the diagnostic itself could not produce a trustworthy report.
 
 ### `models refresh`
 
 Without `--allow-probe`, refreshes documentation and local discovery data without invoking models; newly documented entries remain `known`. With `--allow-probe`, the CLI may make a bounded provider call to verify exact account access. Probes may consume subscriptions, credits, or API charges.
+
+### `dashboard`
+
+Starts the local operational dashboard for the current project. The server binds only to loopback, generates a new 256-bit session key for the process, accepts keyed read-only GET requests, and serves packaged local assets. `--port <port>` requests a specific loopback port and `--no-open` prevents automatic browser launch.
+
+The dashboard stays attached to the terminal until `Ctrl+C`. Use a second terminal in the same project for workflows. It shows Live Run, Run History, Provider Health, and Configuration without editing project or provider state. It does not add telemetry, does not host workflow content, and does not invoke providers.
+
+Live Run and Run History require `summary` or `full` retention. When retention is `none`, workflows still complete normally, but no live snapshot or run history is written; Provider Health and Configuration remain available.
+
+Token reporting is deliberately conservative:
+
+- **exact:** all covered invocations supplied exact structured token counts.
+- **partial estimate:** every invocation is covered, but at least one count was estimated.
+- **pending:** the current run has not completed token accounting.
+- **not reported:** one or more invocations did not supply trustworthy totals; any coverage ratio remains visible.
 
 ### `status`
 
@@ -116,7 +132,7 @@ Before provider work, the CLI presents visible context disclosure notices for wh
 
 ## Results and limits
 
-Results identify workflow state, profile, provider calls, normalized role responses, evidence, assumptions, risks, confidence, files, verification, disagreements, and recovery actions. Only a real Auditor response can include `APPROVED`, `CHANGES_REQUIRED`, or `BLOCKED`.
+Results identify workflow state, profile, provider calls, normalized role responses, evidence, assumptions, risks, confidence, files, verification, council perspectives, explicit disagreements, and recovery actions. Differently worded positions with an `APPROVED` Auditor verdict appear as perspectives; `CHANGES_REQUIRED` or `BLOCKED` keeps the Disagreements heading. Only a real Auditor response can include those verdicts.
 
 The current start path has no automatic provider retry budget. A material correction loop is capped at two audit rounds. Timeouts, malformed responses, unsupported command surfaces, denied permissions, and provider failures return explicit states and recovery actions instead of changing providers or models.
 

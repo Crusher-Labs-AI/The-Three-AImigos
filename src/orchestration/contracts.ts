@@ -276,15 +276,33 @@ export const ExpectedProviderCallSchema = z.object({
   conditional: z.boolean()
 }).strict();
 
-export const DisagreementSchema = z.object({
-  topic: z.string().min(1),
-  positions: z.array(z.object({
-    role: RoleIdSchema,
+const CouncilPositionSchema = z.discriminatedUnion("role", [
+  z.object({
+    role: z.literal("architect"),
+    result: z.string().min(1),
+    evidence: z.array(z.string().min(1))
+  }).strict(),
+  z.object({
+    role: z.literal("auditor"),
     result: z.string().min(1),
     evidence: z.array(z.string().min(1)),
-    verdict: AuditorVerdictSchema.optional()
-  }).strict()).min(2)
-}).strict();
+    verdict: AuditorVerdictSchema
+  }).strict(),
+  z.object({
+    role: z.literal("visionary"),
+    result: z.string().min(1),
+    evidence: z.array(z.string().min(1))
+  }).strict()
+]);
+
+export const DisagreementSchema = z.object({
+  topic: z.string().min(1),
+  positions: z.array(CouncilPositionSchema).min(2)
+}).strict().superRefine((disagreement, context) => {
+  const roles = disagreement.positions.map(position => position.role);
+  if (new Set(roles).size !== roles.length) context.addIssue({ code: "custom", path: ["positions"], message: "Council positions require unique roles" });
+  if (!roles.includes("auditor")) context.addIssue({ code: "custom", path: ["positions"], message: "Council positions require an Auditor verdict" });
+});
 
 export const WorkflowResultSchema = z.object({
   runId: z.string().min(1),
@@ -298,6 +316,12 @@ export const WorkflowResultSchema = z.object({
 }).strict().superRefine((result, context) => {
   if (result.state === "completed" && result.responses.length === 0) {
     context.addIssue({ code: "custom", path: ["responses"], message: "Completed workflows require a normalized response" });
+  }
+  for (const [index, disagreement] of result.disagreements.entries()) {
+    const auditor = disagreement.positions.find(position => position.role === "auditor");
+    if (auditor !== undefined && !result.responses.some(response => response.role === "auditor" && response.verdict === auditor.verdict)) {
+      context.addIssue({ code: "custom", path: ["disagreements", index, "positions"], message: "Council Auditor verdict must match an Auditor response" });
+    }
   }
 });
 

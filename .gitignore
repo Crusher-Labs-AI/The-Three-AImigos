@@ -1,8 +1,12 @@
 .worktrees/
+.superpowers/brainstorm/
 .superpowers/sdd/
 node_modules/
 dist/
 coverage/
+test-results/
+playwright-report/
+*.tgz
 .three-aimigos/state.json
 .three-aimigos/runs/
 *.tmp

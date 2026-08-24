@@ -7,6 +7,8 @@ import {
   type ProjectConfig
 } from "../config/schema.js";
 import { loadProjectConfig } from "../config/store.js";
+import type { DashboardObserver } from "../dashboard/contracts.js";
+import { createDashboardObserver } from "../dashboard/snapshot-store.js";
 import { redactSensitiveText } from "../runtime/redact.js";
 import {
   CapabilityNeedSchema,
@@ -42,12 +44,14 @@ export interface StartDependencies {
   registry: WorkflowDependencies["registry"];
   disclose(disclosure: WorkflowDisclosure): void | Promise<void>;
   createRunId(): string;
+  createObserver?(root: string, request: WorkflowRequest): DashboardObserver;
   executeWorkflow(request: WorkflowRequest, dependencies: WorkflowDependencies): Promise<WorkflowResult>;
 }
 
 const defaultStartDependencies = {
   loadConfig: loadProjectConfig,
   createRunId: randomUUID,
+  createObserver: createDashboardObserver,
   executeWorkflow: runWorkflow
 };
 
@@ -246,15 +250,18 @@ export function presentWorkflowResult(result: WorkflowResult): string {
     `Files: ${presentResponseList(response.files)}`,
     `Verification: ${presentResponseList(response.verification)}`
   ]);
-  const disagreements = result.disagreements.length === 0
+  const hasExplicitDisagreement = result.disagreements.some(disagreement =>
+    disagreement.positions.some(position => position.role === "auditor" && position.verdict !== "APPROVED")
+  );
+  const councilPerspectives = result.disagreements.length === 0
     ? ""
-    : `Disagreements:\n${result.disagreements.flatMap(disagreement => [
+    : `${hasExplicitDisagreement ? "Disagreements" : "Council perspectives"}:\n${result.disagreements.flatMap(disagreement => [
       `Topic: ${presentResponseText(disagreement.topic)}`,
       ...disagreement.positions.map(position =>
-        `- ${presentRole(position.role)}: ${presentResponseText(position.result)} | Evidence: ${presentResponseList(position.evidence)}${position.verdict === undefined ? "" : ` | Verdict: ${presentResponseText(position.verdict)}`}`
+        `- ${presentRole(position.role)}: ${presentResponseText(position.result)} | Evidence: ${presentResponseList(position.evidence)}${position.role === "auditor" ? ` | Verdict: ${presentResponseText(position.verdict)}` : ""}`
       )
     ]).join("\n")}\n`;
-  return `Workflow state: ${presentResponseText(result.state)}\nProfile: ${presentResponseText(result.profile)}\n${providerCalls}${responses.join("\n")}${responses.length === 0 ? "" : "\n"}${disagreements}${recovery}`;
+  return `Workflow state: ${presentResponseText(result.state)}\nProfile: ${presentResponseText(result.profile)}\n${providerCalls}${responses.join("\n")}${responses.length === 0 ? "" : "\n"}${councilPerspectives}${recovery}`;
 }
 
 export function workflowExitCode(result: WorkflowResult): 0 | 1 | 2 {
@@ -272,6 +279,7 @@ export async function runStart(
   const loadConfig = dependencies.loadConfig ?? defaultStartDependencies.loadConfig;
   const createRunId = dependencies.createRunId ?? defaultStartDependencies.createRunId;
   const executeWorkflow = dependencies.executeWorkflow ?? defaultStartDependencies.executeWorkflow;
+  const createObserver = dependencies.createObserver ?? defaultStartDependencies.createObserver;
   const config = ProjectConfigSchema.parse(await loadConfig(root));
   const paths = startRequest.wholeRepository ? ["."] : startRequest.paths;
   const roles = ["architect", "auditor", "visionary"] as const;
@@ -295,8 +303,17 @@ export async function runStart(
     deadlineMs: null,
     retryBudget: 0
   }));
+  let onEvent: DashboardObserver | undefined;
+  if (config.retention !== "none") {
+    try {
+      onEvent = createObserver(root, request);
+    } catch {
+      // Dashboard setup is optional and must not block a workflow.
+    }
+  }
   return WorkflowResultSchema.parse(await executeWorkflow(request, {
     registry: dependencies.registry,
-    disclose: dependencies.disclose
+    disclose: dependencies.disclose,
+    ...(onEvent === undefined ? {} : { onEvent })
   }));
 }

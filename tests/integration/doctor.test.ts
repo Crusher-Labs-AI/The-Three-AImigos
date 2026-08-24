@@ -20,6 +20,45 @@ const healthy = (overrides: Partial<HealthDependencies> = {}): HealthDependencie
 });
 
 describe("doctor", () => {
+  // Regression: a real Gemini CLI is installed but cannot report authentication. Before this
+  // was fixed, the resulting status/recovery pair was rejected, runDoctor escalated to exit
+  // code 2, sanitizeHealthReport recomputed 1, and the mismatch discarded the entire report --
+  // erasing accurate Anthropic/OpenAI rows and claiming "unsafe" for a healthy configuration.
+  const undeterminedGemini = (): HealthDependencies => healthy({
+    detectProvider: id => Promise.resolve(id === "google-gemini"
+      ? { provider: id, installed: true, auth: "unknown", version: "0.55.1", recovery: ["authenticate"] }
+      : { provider: id, installed: true, auth: "authenticated", recovery: [] })
+  });
+
+  it("keeps accurate rows when the Gemini CLI cannot report authentication", async () => {
+    const report = sanitizeHealthReport(await runDoctor(undeterminedGemini()), "doctor");
+    expect(report.config.status).toBe("healthy");
+    expect(report.overall).toBe("repairable");
+    expect(report.exitCode).toBe(1);
+    expect(report.providers.anthropic.status).toBe("healthy");
+    expect(report.providers.openai.status).toBe("healthy");
+    expect(report.providers.google.selectedBackend).toBe("google-gemini");
+    expect(report.providers.google.selected).toMatchObject({ status: "unknown", recoveryAction: "authenticate" });
+    expect(presentReport(report, "text")).not.toContain("Unsafe configuration");
+  });
+
+  it("preserves a stricter producer verdict instead of discarding the whole report", async () => {
+    const raw = await runDoctor(undeterminedGemini());
+    // A producer that escalates beyond this recomputation keeps its verdict and its rows.
+    const strict = sanitizeHealthReport({ ...raw, exitCode: 2, overall: "unsafe" }, "doctor");
+    expect(strict.exitCode).toBe(2);
+    expect(strict.config.status).toBe("healthy");
+    expect(strict.providers.anthropic.status).toBe("healthy");
+  });
+
+  it("still rejects a report claiming better health than its data supports", async () => {
+    const raw = await runDoctor(undeterminedGemini());
+    const forged = sanitizeHealthReport({ ...raw, exitCode: 0, overall: "healthy" }, "doctor");
+    expect(forged.overall).toBe("unsafe");
+    expect(forged.config.status).toBe("unsafe");
+    expect(forged.providers.anthropic.status).toBe("unknown");
+  });
+
   it("reports each backend separately and succeeds when required providers are healthy", async () => {
     const report = await runDoctor(healthy());
     expect(report.exitCode).toBe(0);
@@ -27,6 +66,95 @@ describe("doctor", () => {
     expect(report.providers.google.alternate?.provider).toBe("google-antigravity");
     expect(report.providers.xai.required).toBe(false);
     expect(report.providers.anthropic).toMatchObject({ recoveryAction: null, recoveryCommand: null });
+  });
+
+  it("derives required providers from the configured role lineup", async () => {
+    const grokConfig = {
+      ...config,
+      roles: {
+        architect: { provider: "openai", model: "gpt-5.6-sol", availability: "verified" },
+        auditor: { provider: "anthropic", model: "claude-fable-5", availability: "verified" },
+        visionary: { provider: "xai", model: "grok-4.6", availability: "verified" }
+      }
+    } as const;
+    const report = await runDoctor(healthy({ loadConfig: () => Promise.resolve(grokConfig) }));
+
+    expect(report).toMatchObject({
+      config: { status: "healthy" },
+      overall: "healthy",
+      exitCode: 0,
+      providers: {
+        anthropic: { required: true },
+        openai: { required: true },
+        google: { selectedBackend: null, selected: null, alternateBackend: null, alternate: null },
+        xai: { required: true, status: "healthy" }
+      }
+    });
+    expect(sanitizeHealthReport(report)).toEqual(report);
+  });
+
+  it("requires installation when a configured Grok role has no xAI CLI", async () => {
+    const grokConfig = {
+      ...config,
+      roles: {
+        architect: { provider: "openai", model: "gpt-5.6-sol", availability: "verified" },
+        auditor: { provider: "anthropic", model: "claude-fable-5", availability: "verified" },
+        visionary: { provider: "xai", model: "grok-4.6", availability: "verified" }
+      }
+    } as const;
+    const report = await runDoctor(healthy({
+      loadConfig: () => Promise.resolve(grokConfig),
+      detectProvider: id => Promise.resolve(id === "xai"
+        ? { provider: id, installed: false, auth: "unknown", health: "optional-unavailable", recovery: ["continue-without-role"] }
+        : { provider: id, installed: true, auth: "authenticated", recovery: [] })
+    }));
+
+    expect(report).toMatchObject({ overall: "repairable", exitCode: 1 });
+    expect(report.providers.xai).toMatchObject({
+      required: true,
+      status: "install-required",
+      recoveryAction: "install-provider",
+      recoveryCommand: "Install the provider CLI, then run three-aimigos doctor"
+    });
+    expect(sanitizeHealthReport(report)).toEqual(report);
+  });
+
+  it("does not block on an unavailable provider that has no configured role", async () => {
+    const noOpenAiConfig = {
+      ...config,
+      roles: {
+        architect: { provider: "anthropic", model: "claude", availability: "known" },
+        auditor: { provider: "google-gemini", model: "gemini", availability: "known" },
+        visionary: { provider: "xai", model: "grok", availability: "known" }
+      }
+    } as const;
+    const report = await runDoctor(healthy({
+      loadConfig: () => Promise.resolve(noOpenAiConfig),
+      detectProvider: id => Promise.resolve(id === "openai"
+        ? { provider: id, installed: false, auth: "unknown", recovery: ["install-provider"] }
+        : { provider: id, installed: true, auth: "authenticated", recovery: [] })
+    }));
+
+    expect(report).toMatchObject({ overall: "healthy", exitCode: 0 });
+    expect(report.providers.openai).toMatchObject({ required: false, status: "install-required" });
+    expect(report.providers.xai.required).toBe(true);
+  });
+
+  it("marks both Google backends required when both have configured roles", async () => {
+    const dualGoogleConfig = {
+      ...config,
+      roles: {
+        architect: { provider: "anthropic", model: "claude", availability: "known" },
+        auditor: { provider: "google-gemini", model: "gemini", availability: "known" },
+        visionary: { provider: "google-antigravity", model: "antigravity", availability: "known" }
+      }
+    } as const;
+    const report = await runDoctor(healthy({ loadConfig: () => Promise.resolve(dualGoogleConfig) }));
+
+    expect(report).toMatchObject({ overall: "healthy", exitCode: 0 });
+    expect(report.providers.google.selected).toMatchObject({ required: true, status: "healthy" });
+    expect(report.providers.google.alternate).toMatchObject({ required: true, status: "healthy" });
+    expect(report.providers.openai.required).toBe(false);
   });
 
   it("does not substitute the alternate Google backend or fail for optional xAI", async () => {
@@ -89,6 +217,7 @@ describe("doctor", () => {
     hostile.providers.anthropic.label = "SECRET_LABEL";
     hostile.providers.anthropic.recoveryCommand = "echo SECRET_COMMAND";
     hostile.providers.anthropic.required = false;
+    if (hostile.providers.google.selected !== null) hostile.providers.google.selected.required = false;
     hostile.overall = "repairable";
     hostile.exitCode = 1;
     const sanitized = sanitizeHealthReport(hostile, "status");

@@ -49,7 +49,7 @@ const recoveryCommands: Readonly<Record<string, string>> = {
 const validRecoveryAction = (provider: ProviderId, status: SafeProviderStatus, action: RecoveryState | null): boolean => status === "healthy" ? action === null
   : status === "install-required" ? action === "install-provider"
   : status === "auth-required" ? action === "authenticate"
-  : status === "unknown" ? action === "retry"
+  : status === "unknown" ? action === "retry" || action === "authenticate"
   : provider === "google-antigravity" || provider === "google-gemini" ? action === "reconfigure-google-backend" || action === "retry"
   : provider === "xai" ? action === "continue-without-role" || action === "retry"
   : action === "retry";
@@ -64,27 +64,39 @@ export function sanitizeHealthReport(value: unknown, command?: "doctor" | "statu
     const parsed = HealthReportSchema.safeParse(value);
     if (!parsed.success) return unsafeReport(command ?? "status");
     const data = parsed.data;
-    const fixed = (report: ProviderReport, provider: ProviderId, required: boolean): boolean => report.provider === provider && report.required === required && validRecoveryAction(provider, report.status, report.recoveryAction);
+    const fixed = (report: ProviderReport, provider: ProviderId, required?: boolean): boolean => report.provider === provider
+      && (required === undefined || report.required === required)
+      && validRecoveryAction(provider, report.status, report.recoveryAction);
     const google = data.providers.google;
     const googlePaired = google.selectedBackend === null
       ? google.selected === null && google.alternateBackend === null && google.alternate === null
       : google.selected !== null && fixed(google.selected, google.selectedBackend, true)
         && google.alternateBackend === (google.selectedBackend === "google-gemini" ? "google-antigravity" : "google-gemini")
-        && google.alternate !== null && fixed(google.alternate, google.alternateBackend, false);
-    if (!fixed(data.providers.anthropic, "anthropic", true)
-      || !fixed(data.providers.openai, "openai", true)
-      || !fixed(data.providers.xai, "xai", false)
+        && google.alternate !== null && fixed(google.alternate, google.alternateBackend);
+    if (!fixed(data.providers.anthropic, "anthropic")
+      || !fixed(data.providers.openai, "openai")
+      || !fixed(data.providers.xai, "xai")
       || !googlePaired
       || ((data.config.status === "invalid" || data.config.status === "unavailable") && google.selectedBackend !== null)
-      || (data.config.status === "healthy" && google.selected === null)) return unsafeReport(command ?? data.command);
-    const requiredHealthy = data.config.status === "healthy" && google.selected !== null
-      && [data.providers.anthropic, data.providers.openai, google.selected].every(report => report.status === "healthy");
+    ) return unsafeReport(command ?? data.command);
+    const providerReports = [data.providers.anthropic, data.providers.openai, data.providers.xai,
+      ...(google.selected === null ? [] : [google.selected]), ...(google.alternate === null ? [] : [google.alternate])];
+    const requiredReports = providerReports.filter(report => report.required);
+    const requiredHealthy = data.config.status === "healthy" && requiredReports.length > 0
+      && requiredReports.every(report => report.status === "healthy");
     const exitCode: ReportExitCode = data.config.status === "invalid" || data.config.status === "unsafe" ? 2 : requiredHealthy ? 0 : 1;
-    const overall = exitCode === 0 ? "healthy" : exitCode === 1 ? "repairable" : "unsafe";
-    if (data.exitCode !== exitCode || data.overall !== overall) return unsafeReport(command ?? data.command);
+    const overallFor = (code: ReportExitCode): HealthReport["overall"] => code === 0 ? "healthy" : code === 1 ? "repairable" : "unsafe";
+    // The producer may legitimately be stricter than this recomputation: runDoctor escalates to
+    // exit code 2 when a provider status fails sanitization, and that escalation is not visible
+    // in the sanitized rows. Reject a claim of better health than the data supports, and reject
+    // an internally inconsistent verdict. Preserving a stricter verdict alongside the accurate
+    // rows keeps one unverifiable provider from erasing an otherwise correct report.
+    if (data.exitCode < exitCode || data.overall !== overallFor(data.exitCode)) return unsafeReport(command ?? data.command);
+    const effectiveExitCode = data.exitCode;
+    const overall = overallFor(effectiveExitCode);
     const canonical = (report: ProviderReport): ProviderReport => canonicalProvider(report.provider, report.required, report.status, report.recoveryAction);
     return {
-      schemaVersion: 1, command: command ?? data.command, overall, exitCode, config: { status: data.config.status },
+      schemaVersion: 1, command: command ?? data.command, overall, exitCode: effectiveExitCode, config: { status: data.config.status },
       providers: {
         anthropic: canonical(data.providers.anthropic), openai: canonical(data.providers.openai),
         google: {
@@ -107,11 +119,16 @@ function sanitizeStatus(expected: ProviderId, required: boolean, value: unknown)
   const googleRecovery = (expected === "google-antigravity" || expected === "google-gemini") && oneOf("reconfigure-google-backend");
   const transientRecovery = oneOf("retry") || googleRecovery;
   let status: SafeProviderStatus | undefined;
+  let recoveryAction: RecoveryState | null = recoveryValues[0] ?? null;
   if (candidate.auth === "authenticated") {
     if (candidate.installed && (candidate.health === undefined || candidate.health === "healthy") && recoveryValues.length === 0) status = "healthy";
     else if (candidate.installed && candidate.health === "unavailable" && transientRecovery) status = "unavailable";
   } else if (!candidate.installed && candidate.auth === "unknown") {
     if (oneOf("install-provider") && (candidate.health === undefined || candidate.health === "unavailable")) status = "install-required";
+    else if (expected === "xai" && required && (candidate.health === undefined || candidate.health === "unavailable" || candidate.health === "optional-unavailable") && oneOf("continue-without-role", "retry")) {
+      status = "install-required";
+      recoveryAction = "install-provider";
+    }
     else if (expected === "xai" && (candidate.health === undefined || candidate.health === "optional-unavailable") && oneOf("continue-without-role", "retry")) status = "unavailable";
     else if (candidate.health === "unavailable" && transientRecovery) status = "unavailable";
     else if (candidate.health === undefined && oneOf("retry")) status = "unknown";
@@ -124,7 +141,6 @@ function sanitizeStatus(expected: ProviderId, required: boolean, value: unknown)
     }
   }
   if (status === undefined) return { report: fallback(expected, required), unsafe: true };
-  const recoveryAction = recoveryValues[0] ?? null;
   if (!validRecoveryAction(expected, status, recoveryAction)) return { report: fallback(expected, required), unsafe: true };
   return { report: canonicalProvider(expected, required, status, recoveryAction), unsafe: false };
 }
@@ -132,12 +148,14 @@ function sanitizeStatus(expected: ProviderId, required: boolean, value: unknown)
 export async function runDoctor(dependencies: HealthDependencies): Promise<HealthReport> {
   let configStatus: HealthReport["config"]["status"] = "healthy";
   let selected: GoogleBackend | null = null;
+  let requiredProviders = new Set<ProviderId>(["anthropic", "openai"]);
   try {
     const parsed = ProjectConfigSchema.safeParse(await dependencies.loadConfig());
     if (!parsed.success) configStatus = "invalid";
     else {
+      requiredProviders = new Set(Object.values(parsed.data.roles).map(role => role.provider));
       const google = [...new Set(Object.values(parsed.data.roles).map(role => role.provider).filter((id): id is GoogleBackend => id === "google-antigravity" || id === "google-gemini"))];
-      if (google.length !== 1) configStatus = "invalid"; else selected = google[0] ?? null;
+      selected = google[0] ?? null;
     }
   } catch (error) {
     let code: unknown;
@@ -147,18 +165,21 @@ export async function runDoctor(dependencies: HealthDependencies): Promise<Healt
   try { if (await dependencies.inspectState() !== "healthy") configStatus = "unsafe"; } catch { configStatus = "unsafe"; }
   const alternate: GoogleBackend | null = selected === "google-gemini" ? "google-antigravity" : selected === "google-antigravity" ? "google-gemini" : null;
   const ids: ProviderId[] = selected === null || alternate === null ? ["anthropic", "openai", "xai"] : ["anthropic", "openai", selected, alternate, "xai"];
+  const isRequired = (id: ProviderId): boolean => requiredProviders.has(id);
   const results = new Map<ProviderId, { report: ProviderReport; unsafe: boolean }>();
   await Promise.all(ids.map(async id => {
-    try { results.set(id, sanitizeStatus(id, id !== "xai" && id !== alternate, await dependencies.detectProvider(id))); }
-    catch { results.set(id, { report: fallback(id, id !== "xai" && id !== alternate), unsafe: true }); }
+    try { results.set(id, sanitizeStatus(id, isRequired(id), await dependencies.detectProvider(id))); }
+    catch { results.set(id, { report: fallback(id, isRequired(id)), unsafe: true }); }
   }));
-  const anthropic = results.get("anthropic")?.report ?? fallback("anthropic", true);
-  const openai = results.get("openai")?.report ?? fallback("openai", true);
-  const selectedResult = selected === null ? { report: null, unsafe: false } : results.get(selected) ?? { report: fallback(selected, true), unsafe: true };
-  const alternateResult = alternate === null ? { report: null, unsafe: false } : results.get(alternate) ?? { report: fallback(alternate, false), unsafe: true };
-  const xai = results.get("xai")?.report ?? fallback("xai", false);
+  const anthropic = results.get("anthropic")?.report ?? fallback("anthropic", isRequired("anthropic"));
+  const openai = results.get("openai")?.report ?? fallback("openai", isRequired("openai"));
+  const selectedResult = selected === null ? { report: null, unsafe: false } : results.get(selected) ?? { report: fallback(selected, isRequired(selected)), unsafe: true };
+  const alternateResult = alternate === null ? { report: null, unsafe: false } : results.get(alternate) ?? { report: fallback(alternate, isRequired(alternate)), unsafe: true };
+  const xai = results.get("xai")?.report ?? fallback("xai", isRequired("xai"));
   const unsafe = configStatus === "invalid" || configStatus === "unsafe" || [...results.values()].some(result => result.unsafe);
-  const requiredHealthy = configStatus === "healthy" && selectedResult.report !== null && [anthropic, openai, selectedResult.report].every(item => item.status === "healthy");
+  const providerReports = [anthropic, openai, xai, ...(selectedResult.report === null ? [] : [selectedResult.report]), ...(alternateResult.report === null ? [] : [alternateResult.report])];
+  const requiredHealthy = configStatus === "healthy" && providerReports.some(item => item.required)
+    && providerReports.filter(item => item.required).every(item => item.status === "healthy");
   const exitCode: ReportExitCode = unsafe ? 2 : requiredHealthy ? 0 : 1;
   return { schemaVersion: 1, command: "doctor", overall: exitCode === 0 ? "healthy" : exitCode === 1 ? "repairable" : "unsafe", exitCode,
     config: { status: configStatus }, providers: { anthropic, openai, google: { selectedBackend: selected, selected: selectedResult.report, alternateBackend: alternate, alternate: alternateResult.report }, xai } };

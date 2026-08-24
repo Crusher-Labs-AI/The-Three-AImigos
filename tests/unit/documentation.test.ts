@@ -4,15 +4,19 @@ import { describe, expect, it } from "vitest";
 
 const publicDocPaths = [
   "README.md",
+  "docs/quick-install.md",
   "docs/installation.md",
+  "docs/mac-install.md",
   "docs/usage.md",
   "docs/roles.md",
   "docs/model-catalog.md",
   "docs/security.md",
   "docs/troubleshooting.md",
+  "docs/release-notes-v1.1.0-beta.16.md",
   "CONTRIBUTING.md",
   "SECURITY.md",
-  "CHANGELOG.md"
+  "CHANGELOG.md",
+  "LICENSE"
 ] as const;
 
 async function readPublicDocs(): Promise<{ all: string; readme: string }> {
@@ -38,6 +42,7 @@ describe("public documentation", () => {
       "three-aimigos doctor [--json]",
       "three-aimigos prerequisites [--json]",
       "three-aimigos models refresh [--allow-probe]",
+      "three-aimigos dashboard [--port <port>] [--no-open]",
       "three-aimigos start <objective> [--acceptance <criterion>] [--path <path>] [--capability <need>] [--role <role>] [--material] [--whole-repository]",
       "three-aimigos status [--json]",
       "three-aimigos uninstall [--dry-run] [--remove-project-config]"
@@ -64,14 +69,14 @@ describe("public documentation", () => {
     }
   });
 
-  it("distinguishes future npm, repository, CLI-host, and host-native installation routes", async () => {
+  it("distinguishes private GitHub, future public GitHub, unpublished npm, CLI-host, and host-native routes", async () => {
     const { all } = await readPublicDocs();
     for (const value of [
       "npm install -g the-three-aimigos@next",
-      "npm ci",
-      "npm run build",
-      "npm run prerequisites",
-      "npm link",
+      "gh release download v1.1.0-beta.16",
+      "the-three-aimigos-1.1.0-beta.16.tgz",
+      "SHA256SUMS.txt",
+      "https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.16/the-three-aimigos-1.1.0-beta.16.tgz",
       "three-aimigos install --host codex",
       "three-aimigos install --host claude",
       "three-aimigos install --host gemini",
@@ -80,7 +85,83 @@ describe("public documentation", () => {
       "gemini extensions install <source>"
     ]) expect(all).toContain(value);
     expect(all).toMatch(/private repository/i);
-    expect(all).toMatch(/not yet published/i);
+    expect(all).toMatch(/authorized (?:repository )?(?:users|collaborators)/i);
+    expect(all).toMatch(/npm[^.]*not published/i);
+    expect(all).toMatch(/direct public GitHub[^.]*only after the repository is public/i);
+  });
+
+  it("provides a Windows start-to-finish release install and lifecycle guide", async () => {
+    const quickInstall = await readFile("docs/quick-install.md", "utf8");
+
+    for (const value of [
+      "winget install OpenJS.NodeJS.LTS",
+      "winget install Git.Git",
+      "npm install -g @openai/codex",
+      "codex login",
+      "codex login status",
+      "winget install Anthropic.ClaudeCode",
+      "claude auth login",
+      "claude auth status",
+      "npm install -g @google/gemini-cli",
+      "npm root -g",
+      "Get-FileHash -Algorithm SHA256",
+      "Get-Command three-aimigos",
+      "where.exe three-aimigos",
+      "three-aimigos --version",
+      "three-aimigos prerequisites",
+      "three-aimigos install --host all",
+      "three-aimigos init",
+      "three-aimigos doctor",
+      "three-aimigos status",
+      "three-aimigos dashboard",
+      "npm uninstall -g the-three-aimigos"
+    ]) expect(quickInstall).toContain(value);
+
+    expect(quickInstall).toMatch(/VS Code Terminal/i);
+    expect(quickInstall).toContain('$SetupDirectory = Join-Path $HOME "ThreeAImigos-Setup"');
+    expect(quickInstall).toContain("Set-Location $SetupDirectory");
+    expect(quickInstall).toContain("Set-Location $ReleaseDirectory");
+    expect(quickInstall).toMatch(/do not run[^.]*C:\\WINDOWS\\System32/i);
+    expect(quickInstall).toMatch(/steps 2 through 4[^.]*setup directory/i);
+    expect(quickInstall).toMatch(/steps 5 through 9[^.]*release directory/i);
+    expect(quickInstall).toMatch(/steps 10 through 12[^.]*target project/i);
+    expect(quickInstall).toMatch(/close every running Claude Code session/i);
+    expect(quickInstall).toMatch(/fallback[\s\S]{0,300}irm https:\/\/claude\.ai\/install\.ps1 \| iex/i);
+    expect(quickInstall).toMatch(/dot-source[^.]*current PowerShell session/i);
+    expect(quickInstall).toMatch(/persistent user PATH/i);
+    expect(quickInstall).toMatch(/Open a new PowerShell session/i);
+    expect(quickInstall).toMatch(/second terminal/i);
+    expect(quickInstall).toMatch(/second terminal[^.]*same target project/i);
+    expect(quickInstall).not.toMatch(/Set-Location[^\r\n]*your-project[\s\S]{0,240}(?:npm ci|npm run build|npm link)/i);
+  });
+
+  it("keeps release links stable and restarts the terminal before GitHub authentication", async () => {
+    const releaseNotes = await readFile("docs/release-notes-v1.1.0-beta.16.md", "utf8");
+    const releaseLinks = [...releaseNotes.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)]
+      .map(match => match[1]);
+
+    expect(releaseLinks).toEqual([
+      "https://github.com/iambigd60/The-Three-AImigos/blob/v1.1.0-beta.16/docs/quick-install.md"
+    ]);
+    expect(releaseNotes).toContain("schema version 2");
+    expect(releaseNotes).toContain("any three usable CLIs");
+    expect(releaseNotes).toContain("Council perspectives");
+    expect(releaseNotes).toContain("All 679 automated tests");
+
+    for (const path of ["docs/quick-install.md", "docs/installation.md"] as const) {
+      const content = await readFile(path, "utf8");
+      const installIndex = content.indexOf("winget install GitHub.cli");
+      const restartIndex = content.indexOf("Close VS Code and every PowerShell window", installIndex);
+      const versionIndex = content.indexOf("gh --version", restartIndex);
+      const authIndex = content.indexOf("gh auth login", versionIndex);
+      const downloadIndex = content.indexOf("gh release download", authIndex);
+
+      expect(installIndex, `${path}: GitHub CLI install`).toBeGreaterThanOrEqual(0);
+      expect(restartIndex, `${path}: terminal restart`).toBeGreaterThan(installIndex);
+      expect(versionIndex, `${path}: GitHub CLI verification`).toBeGreaterThan(restartIndex);
+      expect(authIndex, `${path}: GitHub authentication`).toBeGreaterThan(versionIndex);
+      expect(downloadIndex, `${path}: release download`).toBeGreaterThan(authIndex);
+    }
   });
 
   it("documents provider prerequisites and the real local host destinations", async () => {
@@ -133,10 +214,28 @@ describe("public documentation", () => {
     expect(all).toContain(".three-aimigos/runs/");
     expect(all).toMatch(/does not add telemetry/i);
     expect(all).toMatch(/does not host/i);
+    expect(all).toMatch(/local-only/i);
+    expect(all).toMatch(/read-only dashboard/i);
+    expect(all).toMatch(/session key/i);
+    expect(all).toMatch(/trust boundary[^.]*operating-system account/i);
+    expect(all).toMatch(/same account[^.]*rename or replace project directories/i);
+    for (const quality of ["exact", "partial estimate", "pending", "not reported"]) {
+      expect(all).toContain(quality);
+    }
     expect(all).toMatch(/subscriptions, credits, or API charges/i);
     expect(all).toMatch(/not affiliated with Anthropic, OpenAI, Google, or xAI/i);
     expect(all).toMatch(/security vulnerabilit/i);
     expect(all).not.toMatch(/(?:API[_-]?KEY|TOKEN|PASSWORD)\s*=/i);
+  });
+
+  it("documents provider-specific isolation and the remaining Gemini boundary", async () => {
+    for (const path of ["README.md", "docs/model-catalog.md", "docs/security.md"] as const) {
+      const content = await readFile(path, "utf8");
+      expect(content, path).toContain("Claude suppresses setting sources and MCP servers");
+      expect(content, path).toContain("Codex ignores user configuration and rules");
+      expect(content, path).toContain("Grok runs verbatim without memory or MCP meta-tools");
+      expect(content, path).toContain("Gemini CLI may still apply its user-level configuration");
+    }
   });
 
   it("links the README to every public guide and cites real provider documentation", async () => {
@@ -163,5 +262,16 @@ describe("public documentation", () => {
     for (const stable of ["the-three-aimigos", "three-aimigos", ".three-aimigos", "iambigd60/The-Three-AImigos"]) {
       expect(all).toContain(stable);
     }
+  });
+
+  it("documents the Windows PATH setup routes without overstating npm session updates", async () => {
+    const { all } = await readPublicDocs();
+
+    expect(all).toContain(". .\\scripts\\setup-path.ps1");
+    expect(all).toContain("npm run setup:path");
+    expect(all).toContain('$PackageRoot = Join-Path (npm root -g) "the-three-aimigos"');
+    expect(all).toContain('. (Join-Path $PackageRoot "scripts\\setup-path.ps1")');
+    expect(all).toContain("does not update the calling PowerShell session");
+    expect(all).toContain("Open a new PowerShell session");
   });
 });

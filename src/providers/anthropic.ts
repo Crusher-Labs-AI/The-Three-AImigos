@@ -1,4 +1,6 @@
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
+import { isOfficialModel } from "../catalog/official-models.js";
+import { estimateVisibleTextUsage, parseTokenUsage } from "./token-usage.js";
 import type {
   ModelAccess,
   ProviderAdapter,
@@ -11,7 +13,7 @@ import type {
 } from "./types.js";
 
 const detectionTimeoutMs = 5_000;
-const supportedModelId = "claude-opus-4-8";
+const verificationTimeoutMs = 60_000;
 const verificationPrompt = "Reply with exactly OK.";
 
 function versionFrom(value: string): string | undefined {
@@ -34,11 +36,28 @@ function anthropicAuth(value: string): ProviderAuthentication {
   return "unknown";
 }
 
+function observedAnthropicModel(envelope: Record<string, unknown>, requestedModelId: string): string | undefined {
+  if (typeof envelope.model === "string" && envelope.model.trim() !== "") return envelope.model;
+  const modelUsage = envelope.modelUsage;
+  if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return undefined;
+  const modelIds = Object.entries(modelUsage)
+    .filter(([modelId, usage]) => modelId.trim() !== "" && usage !== null && typeof usage === "object" && !Array.isArray(usage))
+    .map(([modelId]) => modelId);
+  if (modelIds.includes(requestedModelId)) return requestedModelId;
+  return modelIds.length === 1 ? modelIds[0] : undefined;
+}
+
 function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderInvocationResult["state"] | undefined {
   if (result.canceled) return "canceled";
   if (result.timedOut) return "timed-out";
   if (result.exitCode !== 0) return "failed";
   return undefined;
+}
+
+function structuredOutput(envelope: Record<string, unknown>): string | undefined {
+  const value = envelope.structured_output;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  try { return JSON.stringify(value); } catch { return undefined; }
 }
 
 export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
@@ -71,6 +90,11 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       const base = { provider: "anthropic" as const, role: request.role, modelId: request.modelId };
       if (request.modelId.trim() === "") return { ...base, state: "failed", recovery: ["choose-model"] };
       const args = ["--print", "--model", request.modelId, "--output-format", "json"];
+      if (request.outputSchema !== undefined) args.push("--json-schema", request.outputSchema);
+      const allowedTools = request.readOnly
+        ? request.role === "visionary" ? "Read,Glob,Grep,WebSearch,WebFetch" : "Read,Glob,Grep"
+        : "Read,Glob,Grep,Edit,Write,Bash";
+      args.push("--setting-sources", "", "--strict-mcp-config", "--tools", allowedTools);
       if (request.readOnly) args.push("--permission-mode", "plan");
       const result = await invokeProcess({ command: "claude", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
@@ -78,12 +102,17 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       try {
         const parsed: unknown = JSON.parse(result.stdout);
         const envelope = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined;
-        const output = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false && typeof envelope.result === "string" && envelope.result.trim() !== ""
-          ? envelope.result : undefined;
-        const observedModelId = typeof envelope?.model === "string" && envelope.model.trim() !== ""
-          ? envelope.model : undefined;
+        const success = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false;
+        const output = !success
+          ? undefined
+          : request.outputSchema === undefined
+            ? typeof envelope.result === "string" && envelope.result.trim() !== "" ? envelope.result : undefined
+            : structuredOutput(envelope);
+        // Claude Code 2.1.232 reports the selected model through `modelUsage`; auxiliary
+        // models may also appear, so require the requested id rather than requiring one key.
+        const observedModelId = envelope === undefined ? undefined : observedAnthropicModel(envelope, request.modelId);
         if (output === undefined || observedModelId === undefined) throw new Error("missing result");
-        return { ...base, observedModelId, state: "completed", output, recovery: [] };
+        return { ...base, observedModelId, state: "completed", output, usage: parseTokenUsage(envelope?.usage) ?? estimateVisibleTextUsage(request.prompt, output), recovery: [] };
       } catch {
         return { ...base, state: "malformed-response", recovery: ["retry"] };
       }
@@ -94,12 +123,14 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
     const status = await detect(options.context);
     if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
     if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
-    if (modelId !== supportedModelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    if (!isOfficialModel("anthropic", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
-    const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: 10_000, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) });
-    return probe.state === "completed" && probe.observedModelId === modelId
+    const probe = await invoke({ role: "auditor", modelId, cwd: options.context.cwd, prompt: verificationPrompt, timeoutMs: verificationTimeoutMs, readOnly: true, ...(options.context.environment === undefined ? {} : { environment: options.context.environment }) });
+    if (probe.state !== "completed") return { modelId, availability: "unavailable", recovery: probe.recovery.length === 0 ? ["retry"] : probe.recovery };
+    if (probe.observedModelId !== undefined && probe.observedModelId !== modelId) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
+    return probe.output === "OK"
       ? { modelId, availability: "verified", recovery: [] }
-      : { modelId, availability: "unavailable", recovery: probe.recovery.length === 0 ? ["retry"] : probe.recovery };
+      : { modelId, availability: "unavailable", recovery: ["retry"] };
   }
 
   return { id: "anthropic", displayName: "Anthropic", detect, discoverModels() { return Promise.resolve([]); }, validateModel, invoke };

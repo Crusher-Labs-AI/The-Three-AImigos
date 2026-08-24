@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,15 +13,18 @@ import {
   sanitizeTerminalText,
   type StartRequest
 } from "../../src/application/start.js";
-import { configPath } from "../../src/config/paths.js";
+import { configPath, dashboardCurrentPath } from "../../src/config/paths.js";
 import { ProjectConfigSchema, type ProjectConfig, type ProviderId, type RoleId } from "../../src/config/schema.js";
+import { DashboardSnapshotSchema, type DashboardEvent } from "../../src/dashboard/contracts.js";
+import { createDashboardObserver } from "../../src/dashboard/snapshot-store.js";
 import type {
   CoordinatorHandoff,
   WorkflowDisclosure,
   WorkflowRequest,
   WorkflowResult
 } from "../../src/orchestration/contracts.js";
-import { runWorkflow } from "../../src/orchestration/orchestrator.js";
+import { WorkflowResultSchema } from "../../src/orchestration/contracts.js";
+import { createDashboardEventEmitter, runWorkflow } from "../../src/orchestration/orchestrator.js";
 import { createProviderRegistry, type ProviderRegistry } from "../../src/providers/registry.js";
 import type {
   ProviderAdapter,
@@ -34,6 +37,22 @@ const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
+
+async function waitForTerminalDashboard(root: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    try {
+      const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+        await readFile(dashboardCurrentPath(root), "utf8")
+      ) as unknown);
+      if (snapshot.state !== "running") return;
+    } catch {
+      // The first atomic snapshot may not have been published yet.
+    }
+    await new Promise(resolveDelay => { setTimeout(resolveDelay, 10); });
+  }
+  throw new Error("Dashboard did not publish a terminal snapshot");
+}
 
 function config(profile: ProjectConfig["profile"] = "standard", overrides: Partial<ProjectConfig> = {}): ProjectConfig {
   return ProjectConfigSchema.parse({
@@ -98,6 +117,13 @@ function roleOutput(role: RoleId, options: {
     verification: options.verification ?? [`${role} verification`],
     ...(role === "auditor" ? { verdict: options.verdict ?? "APPROVED" } : {})
   });
+}
+
+function roleRequestFromPrompt(prompt: string): Record<string, unknown> {
+  const decoded = JSON.parse(prompt) as Record<string, unknown>;
+  return "request" in decoded
+    ? decoded.request as Record<string, unknown>
+    : decoded;
 }
 
 type InvokeHandler = (
@@ -230,6 +256,332 @@ describe("workflow orchestration", () => {
     expect(roles).toEqual(["architect"]);
   });
 
+  it("completes a workflow when an adapter returns validated normalized usage", async () => {
+    const registry = registryFor((provider, invocation) => Promise.resolve({
+      ...completed(provider, invocation),
+      usage: {
+        inputTokens: 10,
+        outputTokens: 4,
+        totalTokens: 14,
+        reporting: "exact"
+      }
+    }));
+
+    const result = await runWorkflow(request(config("focused"), {
+      focusedRole: "architect"
+    }), { registry, disclose: vi.fn() });
+
+    expect(result).toMatchObject({
+      state: "completed",
+      recovery: [],
+      responses: [{ role: "architect", result: "architect result" }]
+    });
+  });
+
+  it("accounts for every dispatched provider call when a later call times out", async () => {
+    const invocations: ProviderInvocation[] = [];
+    const summaries: unknown[] = [];
+    const events: DashboardEvent[] = [];
+    const registry = registryFor((provider, invocation) => {
+      invocations.push(invocation);
+      if (invocation.role === "architect") {
+        return Promise.resolve({
+          ...completed(provider, invocation),
+          usage: {
+            inputTokens: 10,
+            outputTokens: 4,
+            totalTokens: 14,
+            reporting: "exact"
+          }
+        });
+      }
+      return Promise.resolve({
+        provider,
+        role: invocation.role,
+        modelId: invocation.modelId,
+        observedModelId: invocation.modelId,
+        state: "timed-out",
+        recovery: ["retry"]
+      });
+    });
+
+    const result = await runWorkflow(request(config()), {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      },
+      onEvent: event => { events.push(event); }
+    });
+
+    expect(result.state).toBe("timed-out");
+    expect(invocations.map(invocation => invocation.role)).toEqual(["architect", "auditor"]);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      usage: {
+        reporting: "not-reported",
+        coverage: {
+          completeInvocations: 1,
+          totalInvocations: 2
+        }
+      }
+    });
+    expect(events.find(event => event.type === "role-failed")).toMatchObject({
+      type: "role-failed",
+      role: "auditor",
+      state: "timed-out",
+      usage: { reporting: "not-reported" }
+    });
+  });
+
+  it("retains valid usage reported by a dispatched provider failure", async () => {
+    const invocations: ProviderInvocation[] = [];
+    const summaries: unknown[] = [];
+    const registry = registryFor((provider, invocation) => {
+      invocations.push(invocation);
+      return Promise.resolve({
+        provider,
+        role: invocation.role,
+        modelId: invocation.modelId,
+        observedModelId: invocation.modelId,
+        state: "timed-out",
+        recovery: ["retry"],
+        usage: {
+          inputTokens: 6,
+          outputTokens: 2,
+          totalTokens: 8,
+          reporting: "exact"
+        }
+      });
+    });
+
+    const result = await runWorkflow(request(config("focused"), {
+      focusedRole: "architect"
+    }), {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      }
+    });
+
+    expect(result.state).toBe("timed-out");
+    expect(invocations).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      usage: {
+        inputTokens: 6,
+        outputTokens: 2,
+        totalTokens: 8,
+        reporting: "exact",
+        coverage: {
+          completeInvocations: 1,
+          totalInvocations: 1
+        }
+      }
+    });
+  });
+
+  it("emits ordered workflow, role, handoff, audit, correction, and completion events", async () => {
+    const events: DashboardEvent[] = [];
+    let auditorCalls = 0;
+    const registry = registryFor((provider, invocation) => {
+      const verdict = invocation.role === "auditor"
+        ? (++auditorCalls === 1 ? "CHANGES_REQUIRED" : "APPROVED")
+        : undefined;
+      return Promise.resolve({
+        ...completed(provider, invocation, roleOutput(invocation.role, verdict === undefined ? {} : { verdict })),
+        usage: {
+          inputTokens: 10,
+          outputTokens: 4,
+          totalTokens: 14,
+          reporting: "exact"
+        }
+      });
+    });
+
+    const result = await runWorkflow(request(config()), {
+      registry,
+      disclose: vi.fn(),
+      onEvent: event => { events.push(event); }
+    });
+
+    expect(result.state).toBe("completed");
+    expect(result.auditRounds).toBe(1);
+    expect(result.responses.at(-1)).toMatchObject({ role: "auditor", verdict: "APPROVED" });
+    expect(events.map(event => event.type)).toEqual([
+      "workflow-started",
+      "role-started",
+      "provider-call-started",
+      "provider-call-completed",
+      "role-completed",
+      "role-started",
+      "provider-call-started",
+      "provider-call-completed",
+      "role-completed",
+      "audit-verdict",
+      "handoff-recorded",
+      "correction-started",
+      "role-started",
+      "provider-call-started",
+      "provider-call-completed",
+      "role-completed",
+      "role-started",
+      "provider-call-started",
+      "provider-call-completed",
+      "role-completed",
+      "audit-verdict",
+      "workflow-completed"
+    ]);
+    expect(events.filter(event => event.type === "role-completed")).toHaveLength(4);
+    expect(events.find(event => event.type === "handoff-recorded")).toMatchObject({ source: "auditor" });
+    expect(events.filter(event => event.type === "audit-verdict")).toEqual([
+      expect.objectContaining({ verdict: "CHANGES_REQUIRED", round: 0 }),
+      expect.objectContaining({ verdict: "APPROVED", round: 1 })
+    ]);
+    expect(events.every(event => Object.isFrozen(event))).toBe(true);
+  });
+
+  it("keeps observer failures from changing or repeating workflow results", async () => {
+    let providerCalls = 0;
+    let observerCalls = 0;
+    const registry = registryFor((provider, invocation) => {
+      providerCalls += 1;
+      return Promise.resolve(completed(provider, invocation));
+    });
+
+    const result = await runWorkflow(request(config()), {
+      registry,
+      disclose: vi.fn(),
+      onEvent: () => {
+        observerCalls += 1;
+        return Promise.reject(new Error("dashboard unavailable"));
+      }
+    });
+
+    expect(result.state).toBe("completed");
+    expect(result.responses.at(-1)).toMatchObject({ role: "auditor", verdict: "APPROVED" });
+    expect(providerCalls).toBe(2);
+    expect(observerCalls).toBeGreaterThan(0);
+  });
+
+  it("delivers every event in order when a healthy observer takes 300 ms", async () => {
+    const events: DashboardEvent["type"][] = [];
+    const registry = registryFor((provider, invocation) => Promise.resolve(completed(provider, invocation)));
+    let terminalReceived!: () => void;
+    const terminal = new Promise<void>(resolve => { terminalReceived = resolve; });
+
+    const result = await runWorkflow(request(config("focused"), {
+      focusedRole: "architect"
+    }), {
+      registry,
+      disclose: vi.fn(),
+      onEvent: async event => {
+        await new Promise(resolveDelay => { setTimeout(resolveDelay, 300); });
+        events.push(event.type);
+        if (event.type === "workflow-completed" || event.type === "workflow-failed") terminalReceived();
+      }
+    });
+    await terminal;
+
+    expect(result.state).toBe("completed");
+    expect(events).toEqual([
+      "workflow-started",
+      "role-started",
+      "provider-call-started",
+      "provider-call-completed",
+      "role-completed",
+      "workflow-completed"
+    ]);
+  });
+
+  it("abandons a never-settling observer without blocking or repeating provider execution", async () => {
+    let providerCalls = 0;
+    let observerCalls = 0;
+    const registry = registryFor((provider, invocation) => {
+      providerCalls += 1;
+      return Promise.resolve(completed(provider, invocation));
+    });
+    const workflow = runWorkflow(request(config("focused"), {
+      focusedRole: "architect"
+    }), {
+      registry,
+      disclose: vi.fn(),
+      onEvent: () => {
+        observerCalls += 1;
+        return new Promise<void>(() => undefined);
+      }
+    });
+
+    const outcome = await Promise.race([
+      workflow.then(result => ({ kind: "result" as const, result })),
+      new Promise<{ kind: "timed-out" }>(resolveTimeout => {
+        setTimeout(() => { resolveTimeout({ kind: "timed-out" }); }, 500);
+      })
+    ]);
+
+    expect(outcome).toMatchObject({
+      kind: "result",
+      result: {
+        state: "completed",
+        responses: [{ role: "architect", result: "architect result" }]
+      }
+    });
+    expect(providerCalls).toBe(1);
+    expect(observerCalls).toBe(1);
+  });
+
+  it("bounds queued activity while preserving the newest events and terminal result", async () => {
+    const received: DashboardEvent[] = [];
+    let releaseFirst!: () => void;
+    const firstBlocked = new Promise<void>(resolve => { releaseFirst = resolve; });
+    let terminalReceived!: () => void;
+    const terminal = new Promise<void>(resolve => { terminalReceived = resolve; });
+    let first = true;
+    const emit = createDashboardEventEmitter(async event => {
+      received.push(event);
+      if (first) {
+        first = false;
+        await firstBlocked;
+      }
+      if (event.type === "workflow-completed") terminalReceived();
+    });
+    expect(emit).toBeTypeOf("function");
+    if (emit === undefined) return;
+
+    await emit({
+      type: "workflow-started",
+      runId: "blocked",
+      expectedProviderCalls: 0,
+      maxAuditRounds: 0
+    });
+    for (let index = 0; index < 105; index += 1) {
+      await emit({
+        type: "handoff-recorded",
+        runId: `queued-${index.toString()}`,
+        source: "auditor"
+      });
+    }
+    await emit({
+      type: "workflow-completed",
+      runId: "terminal",
+      state: "completed",
+      auditRounds: 0,
+      changedFileCount: 0,
+      fallbackCount: 0,
+      recovery: []
+    });
+
+    expect(received.map(event => event.runId)).toEqual(["blocked"]);
+    releaseFirst();
+    await terminal;
+
+    expect(received).toHaveLength(101);
+    expect(received[1]?.runId).toBe("queued-6");
+    expect(received.at(-1)?.runId).toBe("terminal");
+  });
+
   it("keeps Focused bounded to the selected role", async () => {
     const invocations: ProviderInvocation[] = [];
     const registry = registryFor((provider, invocation) => {
@@ -259,7 +611,7 @@ describe("workflow orchestration", () => {
     let releaseAnalysis!: () => void;
     const analysisGate = new Promise<void>(resolveGate => { releaseAnalysis = resolveGate; });
     const registry = registryFor(async (provider, invocation) => {
-      const roleRequest = JSON.parse(invocation.prompt) as Record<string, unknown>;
+      const roleRequest = roleRequestFromPrompt(invocation.prompt);
       events.push(`invoke:${String(roleRequest.phase)}:${invocation.role}`);
       if (roleRequest.phase === "analysis") {
         analysisRoles.add(invocation.role);
@@ -314,6 +666,66 @@ describe("workflow orchestration", () => {
         { role: "visionary", result: "visionary position", evidence: ["visionary evidence"] }
       ]
     }]);
+  });
+
+  it("gives every role an explicit JSON-only response contract", async () => {
+    const invocations: ProviderInvocation[] = [];
+    const registry = registryFor((provider, invocation) => {
+      invocations.push(invocation);
+      return Promise.resolve(completed(provider, invocation, roleOutput(invocation.role, {
+        ...(invocation.role === "auditor" ? { verdict: "APPROVED" } : {})
+      })));
+    });
+
+    const result = await runWorkflow(request(config("full-council")), { registry, disclose: vi.fn() });
+
+    expect(result.state).toBe("completed");
+    expect(invocations.length).toBeGreaterThanOrEqual(3);
+    for (const invocation of invocations) {
+      const prompt = JSON.parse(invocation.prompt) as {
+        instructions?: string[];
+        request?: Record<string, unknown>;
+        responseSchema?: {
+          type?: string;
+          additionalProperties?: boolean;
+          required?: string[];
+          properties?: Record<string, Record<string, unknown>>;
+        };
+      };
+      expect(prompt.instructions).toEqual(expect.arrayContaining([
+        expect.stringContaining("exactly one JSON object"),
+        expect.stringContaining("No Markdown")
+      ]));
+      expect(prompt.request).toMatchObject({ role: invocation.role });
+      expect(prompt.responseSchema).toMatchObject({
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          role: { const: invocation.role },
+          result: { type: "string", pattern: "\\S" },
+          evidence: { type: "array", items: { type: "string", pattern: "\\S" } },
+          assumptions: { type: "array", items: { type: "string", pattern: "\\S" } },
+          risks: { type: "array", items: { type: "string", pattern: "\\S" } },
+          confidence: { enum: ["low", "medium", "high"] },
+          nextAction: { type: "string", pattern: "\\S" },
+          files: { type: "array", items: { type: "string", pattern: "\\S" } },
+          verification: { type: "array", items: { type: "string", pattern: "\\S" } }
+        }
+      });
+      expect((invocation as ProviderInvocation & { outputSchema?: string }).outputSchema)
+        .toBe(JSON.stringify(prompt.responseSchema));
+      expect(prompt.responseSchema?.required).toEqual(invocation.role === "auditor"
+        ? ["role", "result", "evidence", "assumptions", "risks", "confidence", "nextAction", "files", "verification", "verdict"]
+        : ["role", "result", "evidence", "assumptions", "risks", "confidence", "nextAction", "files", "verification"]);
+      if (invocation.role === "auditor") {
+        expect(prompt.responseSchema?.properties?.verdict).toEqual({
+          type: "string",
+          enum: ["APPROVED", "CHANGES_REQUIRED", "BLOCKED"]
+        });
+      } else {
+        expect(prompt.responseSchema?.properties).not.toHaveProperty("verdict");
+      }
+    }
   });
 
   it("discloses planned provider/model calls before dispatch for Focused and Standard workflows", async () => {
@@ -494,7 +906,7 @@ describe("workflow orchestration", () => {
     let reviews = 0;
     let correctionRequest: Record<string, unknown> | undefined;
     const registry = registryFor((provider, invocation) => {
-      const roleRequest = JSON.parse(invocation.prompt) as Record<string, unknown>;
+      const roleRequest = roleRequestFromPrompt(invocation.prompt);
       if (invocation.role === "architect" && roleRequest.phase === "correction") correctionRequest = roleRequest;
       if (invocation.role === "auditor") {
         const verdict = reviews++ === 0 ? "CHANGES_REQUIRED" : "APPROVED";
@@ -539,7 +951,7 @@ describe("workflow orchestration", () => {
     const disclosures: WorkflowDisclosure[] = [];
     let executionRequest: Record<string, unknown> | undefined;
     const registry = registryFor((provider, invocation) => {
-      const roleRequest = JSON.parse(invocation.prompt) as Record<string, unknown>;
+      const roleRequest = roleRequestFromPrompt(invocation.prompt);
       if (invocation.role === "architect" && roleRequest.phase === "execution") executionRequest = roleRequest;
       return Promise.resolve({
         ...completed(provider, invocation, roleOutput(invocation.role, {
@@ -583,7 +995,7 @@ describe("workflow orchestration", () => {
   it("treats an initial Full Council CHANGES_REQUIRED verdict as advisory before post-write auditing", async () => {
     const calls: Array<{ role: RoleId; phase: string }> = [];
     const registry = registryFor((provider, invocation) => {
-      const roleRequest = JSON.parse(invocation.prompt) as { phase: string };
+      const roleRequest = roleRequestFromPrompt(invocation.prompt) as { phase: string };
       calls.push({ role: invocation.role, phase: roleRequest.phase });
       const verdict = invocation.role === "auditor" && roleRequest.phase === "analysis"
         ? "CHANGES_REQUIRED" : "APPROVED";
@@ -624,16 +1036,117 @@ describe("workflow orchestration", () => {
       return Promise.resolve(completed(provider, invocation));
     });
     const projectConfig = config("focused");
-    projectConfig.roles.auditor = { ...projectConfig.roles.auditor, model: "gpt-4o" };
+    projectConfig.roles.auditor = { ...projectConfig.roles.auditor, model: "gpt-not-in-the-catalog" };
 
     const result = await runWorkflow(request(projectConfig, { focusedRole: "architect" }), { registry, disclose: vi.fn() });
 
     expect(result).toMatchObject({ state: "permission-denied", responses: [], providerCalls: [], recovery: ["stop"] });
     expect(invocations).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      name: "context scope denial",
+      makeRequest: () => request(config("focused"), {
+        focusedRole: "architect",
+        wholeRepository: false,
+        permittedPaths: ["src"],
+        context: {
+          entries: [{ kind: "file" as const, path: "src/index.ts", roles: ["architect" as const] }],
+          priorDecisions: []
+        }
+      })
+    },
+    {
+      name: "unsupported configured model",
+      makeRequest: () => {
+        const projectConfig = config("focused");
+        projectConfig.roles.architect = { ...projectConfig.roles.architect, model: "gpt-4o" };
+        return request(projectConfig, { focusedRole: "architect" });
+      }
+    }
+  ])("emits one start before one terminal event for $name", async ({ makeRequest }) => {
+    const events: DashboardEvent[] = [];
+    const invoke = vi.fn();
+
+    const result = await runWorkflow(makeRequest(), {
+      registry: registryFor((provider, invocation) => {
+        invoke(provider, invocation);
+        return Promise.resolve(completed(provider, invocation));
+      }),
+      disclose: vi.fn(),
+      onEvent: event => { events.push(event); }
+    });
+
+    expect(result).toMatchObject({ state: "permission-denied", providerCalls: [] });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(events.map(event => event.type)).toEqual(["workflow-started", "workflow-failed"]);
+  });
+
+  it("does not count a missing adapter as a dispatched or completed provider call", async () => {
+    const workflowRequest = request(config("focused"), { focusedRole: "architect" });
+    const observe = createDashboardObserver(workflowRequest.projectRoot, workflowRequest);
+    const events: DashboardEvent[] = [];
+    let terminalReceived!: () => void;
+    const terminal = new Promise<void>(resolve => { terminalReceived = resolve; });
+
+    const result = await runWorkflow(workflowRequest, {
+      registry: { get: vi.fn(() => undefined as never) },
+      disclose: vi.fn(),
+      onEvent: async event => {
+        events.push(event);
+        await observe(event);
+        if (event.type === "workflow-completed" || event.type === "workflow-failed") terminalReceived();
+      }
+    });
+    await terminal;
+
+    expect(result).toMatchObject({ state: "failed", providerCalls: [] });
+    expect(events.map(event => event.type)).toEqual([
+      "workflow-started",
+      "role-started",
+      "role-failed",
+      "workflow-failed"
+    ]);
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(workflowRequest.projectRoot), "utf8")
+    ) as unknown);
+    expect(snapshot.providerCalls).toEqual({
+      expected: 1,
+      dispatched: 0,
+      completed: 0,
+      failed: 0
+    });
+  });
 });
 
 describe("start command", () => {
+  it("completes a full workflow without dashboard snapshots when retention is none", async () => {
+    const projectConfig = config("focused", { retention: "none" });
+    const workflowRequest = request(projectConfig, { focusedRole: "architect" });
+    const registry = registryFor((provider, invocation) => Promise.resolve(completed(provider, invocation)));
+
+    const result = await runStart(workflowRequest.projectRoot, {
+      objective: workflowRequest.objective,
+      acceptanceCriteria: workflowRequest.acceptanceCriteria,
+      paths: [],
+      capabilityNeeds: [],
+      materialDeliverable: true,
+      wholeRepository: true,
+      focusedRole: "architect"
+    }, {
+      loadConfig: () => Promise.resolve(projectConfig),
+      createRunId: () => workflowRequest.runId,
+      registry,
+      disclose: vi.fn()
+    });
+
+    expect(result.state).toBe("completed");
+    expect(result.responses).toHaveLength(1);
+    await new Promise(resolveDelay => { setTimeout(resolveDelay, 100); });
+    await expect(access(dashboardCurrentPath(workflowRequest.projectRoot))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("parses each documented whole-repository start route into its intended request", async () => {
     const cases: ReadonlyArray<{
       name: string;
@@ -799,6 +1312,7 @@ describe("start command", () => {
       "multimodal",
       "--whole-repository"
     ], { services, writeOut: value => output.push(value) })).toBe(0);
+    await waitForTerminalDashboard(root);
 
     expect(invocations).toHaveLength(1);
     expect(invocations[0]).toMatchObject({
@@ -833,6 +1347,7 @@ describe("start command", () => {
       "--whole-repository",
       "--material"
     ], { services, writeOut: value => output.push(value) })).toBe(0);
+    await waitForTerminalDashboard(root);
 
     expect(invocations).toHaveLength(2);
     expect(invocations).toMatchObject([
@@ -888,7 +1403,7 @@ describe("start command", () => {
           result: attack("refresh_token=position-secret"),
           evidence: [attack("Server=db.example.test;Password=position-password;Database=three")]
         },
-        { role: "auditor", result: "Revise the change", evidence: ["Review evidence"], verdict: "BLOCKED" }
+        { role: "auditor", result: "Revise the change", evidence: ["Review evidence"], verdict: "CHANGES_REQUIRED" }
       ]
     }];
     result.recovery = ["retry", "reconfigure-role"];
@@ -920,7 +1435,7 @@ describe("start command", () => {
     expect(rendered).toContain("Confidence: medium\n");
     expect(rendered).toContain("Disagreements:\nTopic: Cookie: [REDACTED]\n");
     expect(rendered).toContain("- Architect: refresh_token=[REDACTED] visible | Evidence: Server=db.example.test;Password=[REDACTED];Database=three visible\n");
-    expect(rendered).toContain("- Auditor: Revise the change | Evidence: Review evidence | Verdict: BLOCKED\n");
+    expect(rendered).toContain("- Auditor: Revise the change | Evidence: Review evidence | Verdict: CHANGES_REQUIRED\n");
     expect(rendered).toContain("Recovery: retry, reconfigure-role\n");
     for (const secret of [
       "model-secret",
@@ -938,6 +1453,47 @@ describe("start command", () => {
     expect(rendered).not.toContain("\u001B");
     expect(rendered).not.toContain("\u202E");
     expect(rendered).not.toContain("https://example.invalid");
+  });
+
+  it("labels differing approved council responses as perspectives rather than disagreements", () => {
+    const result = resultForCli();
+    result.disagreements = [{
+      topic: "Release readiness",
+      positions: [
+        { role: "architect", result: "Ready to release", evidence: ["Build passed"] },
+        { role: "auditor", result: "Approved for release", evidence: ["Tests passed"], verdict: "APPROVED" },
+        { role: "visionary", result: "Release is ready", evidence: ["No open risks"] }
+      ]
+    }];
+
+    const rendered = presentWorkflowResult(result);
+    expect(rendered).toContain("Council perspectives:\nTopic: Release readiness\n");
+    expect(rendered).not.toContain("Disagreements:\n");
+  });
+
+  it("rejects missing, role-invalid, and uncorroborated council verdicts", () => {
+    const result = resultForCli();
+    result.responses.push({
+      role: "auditor",
+      verdict: "APPROVED",
+      result: "Approved for release",
+      evidence: ["Tests passed"],
+      assumptions: [],
+      risks: [],
+      confidence: "high",
+      nextAction: "Release",
+      files: [],
+      verification: ["npm test"]
+    });
+    const topic = "Release readiness";
+    const architect = { role: "architect", result: "Ready", evidence: ["Build passed"] } as const;
+    const auditor = { role: "auditor", result: "Approved", evidence: ["Tests passed"], verdict: "APPROVED" } as const;
+    const visionary = { role: "visionary", result: "Ready", evidence: ["No open risks"] } as const;
+
+    expect(WorkflowResultSchema.safeParse({ ...result, disagreements: [{ topic, positions: [architect, auditor, visionary] }] }).success).toBe(true);
+    expect(WorkflowResultSchema.safeParse({ ...result, disagreements: [{ topic, positions: [{ ...architect, verdict: "BLOCKED" }, auditor] }] }).success).toBe(false);
+    expect(WorkflowResultSchema.safeParse({ ...result, disagreements: [{ topic, positions: [architect, visionary] }] }).success).toBe(false);
+    expect(WorkflowResultSchema.safeParse({ ...result, disagreements: [{ topic, positions: [architect, { ...auditor, verdict: "BLOCKED" }] }] }).success).toBe(false);
   });
 
   it("collapses untrusted line breaks instead of allowing forged presenter lines", () => {

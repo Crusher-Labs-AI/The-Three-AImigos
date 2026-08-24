@@ -79,6 +79,70 @@ const unsafeItem = (eventType: string, item: Record<string, unknown>): boolean =
   return (typeof item.type === "string" && unsafeEventType(item.type)) || substitutionSignal(item);
 };
 
+const completedItemTypes = new Set([
+  "agent_message",
+  "reasoning",
+  "command_execution",
+  "file_change",
+  "mcp_tool_call",
+  "web_search",
+  "todo_list",
+  "error"
+]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const hasOwn = (record: Record<string, unknown>, property: string): boolean =>
+  Object.prototype.hasOwnProperty.call(record, property);
+
+const isOneOf = (value: unknown, options: readonly string[]): boolean =>
+  typeof value === "string" && options.includes(value);
+
+const validCompletedItem = (item: Record<string, unknown>): boolean => {
+  switch (item.type) {
+    case "agent_message":
+    case "reasoning":
+      return typeof item.text === "string";
+    case "command_execution":
+      return typeof item.command === "string"
+        && typeof item.aggregated_output === "string"
+        && isOneOf(item.status, ["completed", "failed", "declined"])
+        && (item.exit_code === undefined || (typeof item.exit_code === "number" && Number.isInteger(item.exit_code)));
+    case "file_change":
+      return Array.isArray(item.changes)
+        && item.changes.every(change => isRecord(change)
+          && typeof change.path === "string"
+          && isOneOf(change.kind, ["add", "delete", "update"]))
+        && isOneOf(item.status, ["completed", "failed"]);
+    case "mcp_tool_call": {
+      const resultValid = item.result === undefined
+        || (isRecord(item.result)
+          && Array.isArray(item.result.content)
+          && hasOwn(item.result, "structured_content"));
+      const errorValid = item.error === undefined
+        || (isRecord(item.error) && typeof item.error.message === "string");
+      return typeof item.server === "string"
+        && typeof item.tool === "string"
+        && hasOwn(item, "arguments")
+        && resultValid
+        && errorValid
+        && isOneOf(item.status, ["completed", "failed"]);
+    }
+    case "web_search":
+      return typeof item.query === "string";
+    case "todo_list":
+      return Array.isArray(item.items)
+        && item.items.every(todo => isRecord(todo)
+          && typeof todo.text === "string"
+          && typeof todo.completed === "boolean");
+    case "error":
+      return typeof item.message === "string";
+    default:
+      return false;
+  }
+};
+
 function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput {
   let output: string | undefined;
   let observedModelId: string | undefined;
@@ -106,15 +170,26 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
       turnFailed = true;
     }
     const item = event.item;
-    if (item && typeof item === "object" && unsafeItem(event.type, item as Record<string, unknown>)) turnFailed = true;
-    if (event.type === "item.completed" && item && typeof item === "object") {
-      const itemRecord = item as Record<string, unknown>;
+    if (event.type === "item.completed") {
+      if (!isRecord(item)) return malformedCodexOutput("openai-stream-invalid-event");
+      const itemTypeKnown = typeof item.type === "string" && completedItemTypes.has(item.type);
+      if (!validCompletedItem(item)) {
+        if (!itemTypeKnown && unsafeItem(event.type, item)) {
+          turnFailed = true;
+          continue;
+        }
+        return malformedCodexOutput("openai-stream-invalid-event");
+      }
+      if (unsafeItem(event.type, item)) turnFailed = true;
+      const itemRecord = item;
       if (itemRecord.type === "agent_message" && typeof itemRecord.text === "string") {
         if (turnCompleted || turnFailed) invalidOrder = true;
         messageCount += 1;
         if (messageCount > 1 && !allowProgressMessages) invalidOrder = true;
         output = itemRecord.text;
       }
+    } else if (isRecord(item) && unsafeItem(event.type, item)) {
+      turnFailed = true;
     }
   }
   if (turnFailed) return { state: "failed", diagnostics: "openai-stream-unsafe" };

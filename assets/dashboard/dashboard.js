@@ -12,7 +12,6 @@
   const providerNames = Object.freeze({
     anthropic: "Claude",
     openai: "Codex",
-    "google-antigravity": "Antigravity",
     "google-gemini": "Gemini",
     xai: "Grok"
   });

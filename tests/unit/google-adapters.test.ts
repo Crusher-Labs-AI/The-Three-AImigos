@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createGoogleAntigravityAdapter } from "../../src/providers/google-antigravity.js";
 import { createGoogleGeminiAdapter } from "../../src/providers/google-gemini.js";
-import { createProviderRegistry, detectConfiguredGoogleBackend } from "../../src/providers/registry.js";
 import type { ProviderProcessRunner } from "../../src/providers/types.js";
 import type { ProcessRequest, ProcessResult } from "../../src/runtime/process-runner.js";
 
@@ -381,42 +379,6 @@ describe("Google adapters", () => {
   it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("prescribes retry when Gemini detection is interrupted", async processResult => {
     const h = harness([processResult]);
     await expect(createGoogleGeminiAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run })).resolves.toMatchObject({ auth: "unknown", health: "unavailable", recovery: ["retry"] });
-  });
-
-  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("prescribes retry when Antigravity detection is interrupted", async processResult => {
-    const h = harness([processResult]);
-    await expect(createGoogleAntigravityAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run })).resolves.toMatchObject({ auth: "unknown", health: "unavailable", recovery: ["retry"] });
-  });
-
-  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("preserves retry when Antigravity validation detection is interrupted", async processResult => {
-    const h = harness([processResult]);
-    await expect(createGoogleAntigravityAdapter(h.run).validateModel("agy-explicit", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } })).resolves.toEqual({ modelId: "agy-explicit", availability: "unavailable", recovery: ["retry"] });
-  });
-
-  it("fails closed for Antigravity invocation when help has no confirmed surface", async () => {
-    const h = harness([ok("agy 1.2.3"), ok("Usage: agy [command]")]);
-    const adapter = createGoogleAntigravityAdapter(h.run);
-    await expect(adapter.invoke({ role: "architect", modelId: "agy-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true }))
-      .resolves.toMatchObject({ state: "unsupported-command-surface", recovery: ["reconfigure-google-backend"] });
-    expect(h.requests.map(request => request.args)).toEqual([["--help"]]);
-  });
-
-  it("never substitutes Gemini for configured Antigravity", async () => {
-    const agy = harness([{ ...ok(), exitCode: 1 }]);
-    const gemini = harness([ok("gemini 0.51.0"), ok("Authenticated")]);
-    const registry = createProviderRegistry([createGoogleAntigravityAdapter(agy.run), createGoogleGeminiAdapter(gemini.run)]);
-    const result = await detectConfiguredGoogleBackend("google-antigravity", { cwd: "C:/repo", runProcess: agy.run }, registry);
-    expect(result.health).toBe("unavailable");
-    expect(result.recovery).toContain("reconfigure-google-backend");
-    expect(gemini.requests).toEqual([]);
-  });
-
-  it("never substitutes Antigravity for configured Gemini", async () => {
-    const gemini = harness([ok("gemini 0.51.0")]);
-    const agy = harness([ok("agy 1.2.3")]);
-    const registry = createProviderRegistry([createGoogleAntigravityAdapter(agy.run), createGoogleGeminiAdapter(gemini.run)]);
-    await detectConfiguredGoogleBackend("google-gemini", { cwd: "C:/repo", runProcess: gemini.run }, registry);
-    expect(agy.requests).toEqual([]);
   });
 
   it.each(["", "   ", "--help", " -x "])("rejects invalid Gemini model validation before any process call", async modelId => {
@@ -819,14 +781,6 @@ describe("Google adapters", () => {
     const h = harness([ok("gemini 0.51.0"), processResult]);
     await expect(createGoogleGeminiAdapter(h.run).validateModel("gemini-3.5-flash", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "gemini-3.5-flash", availability: "unavailable", recovery: ["retry"] });
-  });
-
-  it.each([
-    [{ ...ok(), timedOut: true }, "timed-out"],
-    [{ ...ok(), canceled: true }, "canceled"]
-  ] as const)("normalizes interrupted Antigravity help as retryable", async (processResult, state) => {
-    const h = harness([processResult]);
-    await expect(createGoogleAntigravityAdapter(h.run).invoke({ role: "visionary", modelId: "agy-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: true })).resolves.toMatchObject({ state, recovery: ["retry"] });
   });
 
   it("rejects Gemini error envelopes even when they contain a response", async () => {

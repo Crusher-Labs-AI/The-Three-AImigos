@@ -33,7 +33,7 @@ The built-in catalog contains 45 active, general-purpose, reasoning, or coding m
 
 - `grok-4.6`, `grok-4.3`, `grok-build-0.1`
 
-The catalog deliberately excludes retired, deprecated, invitation-only, embedding, moderation, image-generation, audio-only, realtime, and other media-only endpoints. Google Antigravity remains detection-only and is not a selectable execution provider.
+The catalog deliberately excludes retired, deprecated, invitation-only, embedding, moderation, image-generation, audio-only, realtime, and other media-only endpoints.
 
 These are catalog entries, not guaranteed account entitlements or fixed defaults for a role. `init` and `configure` record the user's explicit Architect, Auditor, and Visionary assignments. GPT-5.5, Claude Opus 4.8, Gemini 3.5 Flash, and Grok 4.3 remain established baseline choices while the additional versions are available under `Show all compatible models`.
 
@@ -67,7 +67,7 @@ Access probes run from a fresh temporary working directory and do not load the t
 
 ## Selection and fallback
 
-Three AImigos uses the configured assignment or stops with an explicit state and recovery action. There is no silent fallback between model IDs, providers, or required and optional roles. Google Antigravity is detection-only in the current runtime and cannot be selected or invoked; Gemini CLI is the supported Google execution route. Use `three-aimigos configure` to make an intentional supported selection change.
+Three AImigos uses the configured assignment or stops with an explicit state and recovery action. There is no silent fallback between model IDs, providers, or required and optional roles. Gemini CLI is the supported Google execution route. Use `three-aimigos configure` to make an intentional supported selection change.
 
 The Auditor is cross-provider by default. Reducing that independence requires an explicit configuration decision; it is not a model availability fallback.
 

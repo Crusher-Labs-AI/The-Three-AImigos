@@ -1974,7 +1974,7 @@ describe("xAI adapter and default registry", () => {
 
   it("builds the complete default registry and still rejects duplicates", () => {
     const registry = createDefaultProviderRegistry();
-    expect(registry.all().map(adapter => adapter.id)).toEqual(["anthropic", "openai", "google-antigravity", "google-gemini", "xai"]);
+    expect(registry.all().map(adapter => adapter.id)).toEqual(["anthropic", "openai", "google-gemini", "xai"]);
     expect(() => createDefaultProviderRegistry([createXAIAdapter(), createXAIAdapter()])).toThrow(/duplicate/i);
 });
 

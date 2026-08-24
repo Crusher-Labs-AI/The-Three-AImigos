@@ -298,7 +298,6 @@ All notable project changes will be recorded here.
 ### Corrected
 
 - Clarified that executable workflows currently require whole-repository permission and that `--path` cannot execute provider work.
-- Marked Google Antigravity as detection-only and non-selectable.
 - Defined the Visionary boundary as no project mutation without claiming that provider hosts cannot perform terminal reads.
 - Documented `models refresh --allow-probe` as transient diagnostic verification that does not persist or configure roles.
 

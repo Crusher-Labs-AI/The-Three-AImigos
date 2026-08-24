@@ -242,7 +242,6 @@ The OpenAI adapter uses Codex CLI. Only models accepted by the installed Codex e
 
 The Google adapter supports two provider-owned backends:
 
-- Antigravity CLI (`agy`) for personal Google AI Pro, Ultra, and free-tier terminal access.
 - Gemini CLI (`gemini`) for supported enterprise, Google Cloud, or paid API-key access.
 
 The wizard explains the distinction and chooses neither silently. The project configuration records the selected backend so later runs remain predictable.
@@ -511,8 +510,6 @@ A failed release is deprecated in npm and replaced with the last known-good vers
 - Claude model overview: https://platform.claude.com/docs/en/about-claude/models/overview
 - OpenAI model catalog: https://developers.openai.com/api/docs/models/all
 - Gemini CLI model selection: https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/model.md
-- Google transition to Antigravity CLI: https://github.com/google-gemini/gemini-cli/discussions/27274
-- Antigravity CLI: https://github.com/google-antigravity/antigravity-cli
 - xAI CLI reference: https://docs.x.ai/build/cli/reference
 - xAI model API: https://docs.x.ai/developers/rest-api-reference/inference/models
 - Claude Code plugins: https://code.claude.com/docs/en/plugins

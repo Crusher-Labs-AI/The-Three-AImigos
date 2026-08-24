@@ -64,6 +64,16 @@ describe("project configuration", () => {
     })).toThrow(/different provider/i);
   });
 
+  it("rejects the removed Antigravity provider from project configuration", () => {
+    expect(() => ProjectConfigSchema.parse({
+      ...validConfig,
+      roles: {
+        ...validConfig.roles,
+        visionary: { provider: "google-antigravity", model: "antigravity", availability: "known" }
+      }
+    })).toThrow();
+  });
+
   it("writes project config atomically without secrets", async () => {
     const untrustedConfig = { ...validConfig, apiKey: "must-not-be-stored" };
 

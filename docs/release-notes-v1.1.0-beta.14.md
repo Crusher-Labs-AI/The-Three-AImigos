@@ -14,7 +14,7 @@
 - Uses Codex's `--output-last-message` receipt to identify the final answer while allowing normal progress messages before it.
 - Continues to fail closed on provider errors, reroutes, model substitution, malformed events, missing structured payloads, schema failures, and receipt mismatches.
 
-Google Gemini and Google Antigravity keep the explicit JSON-only prompt contract and strict post-response validation because their supported CLI surfaces do not currently expose the same native schema flag.
+Google Gemini keeps the explicit JSON-only prompt contract and strict post-response validation because its supported CLI surface does not currently expose the same native schema flag.
 
 ## Retained compatibility boundaries
 

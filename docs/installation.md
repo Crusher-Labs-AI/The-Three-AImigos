@@ -122,7 +122,7 @@ gemini --version
 
 Source: [Gemini CLI installation documentation](https://geminicli.com/docs/get-started/installation/).
 
-Gemini CLI is the supported Google execution route. Google Antigravity detection is diagnostic only: the current runtime may report whether it is present, but Antigravity cannot be selected for a role or invoked by Three AImigos. It is never substituted for Gemini CLI.
+Gemini CLI is the supported Google execution route.
 
 ### Step 4: Install Grok Build
 

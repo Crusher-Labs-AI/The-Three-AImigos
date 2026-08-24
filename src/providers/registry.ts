@@ -3,7 +3,6 @@ import type { ProviderAdapter } from "./types.js";
 import type { ProviderContext, ProviderStatus } from "./types.js";
 import { anthropicAdapter } from "./anthropic.js";
 import { openAIAdapter } from "./openai.js";
-import { googleAntigravityAdapter } from "./google-antigravity.js";
 import { googleGeminiAdapter } from "./google-gemini.js";
 import { xaiAdapter } from "./xai.js";
 
@@ -32,13 +31,13 @@ export function requiredProviderGroups(): readonly (readonly ProviderId[])[] {
   return [
     ["anthropic"],
     ["openai"],
-    ["google-antigravity", "google-gemini"]
+    ["google-gemini"]
   ];
 }
 
-export function createDefaultProviderRegistry(adapters: readonly ProviderAdapter[] = [anthropicAdapter, openAIAdapter, googleAntigravityAdapter, googleGeminiAdapter, xaiAdapter]): ProviderRegistry { return createProviderRegistry(adapters); }
+export function createDefaultProviderRegistry(adapters: readonly ProviderAdapter[] = [anthropicAdapter, openAIAdapter, googleGeminiAdapter, xaiAdapter]): ProviderRegistry { return createProviderRegistry(adapters); }
 
-export async function detectConfiguredGoogleBackend(id: "google-antigravity" | "google-gemini", context: ProviderContext, registry: ProviderRegistry = createDefaultProviderRegistry()): Promise<ProviderStatus & { health: "healthy" | "unavailable" }> {
+export async function detectConfiguredGoogleBackend(id: "google-gemini", context: ProviderContext, registry: ProviderRegistry = createDefaultProviderRegistry()): Promise<ProviderStatus & { health: "healthy" | "unavailable" }> {
   const adapter = registry.get(id); if (adapter === undefined) return { provider: id, installed: false, auth: "unknown", health: "unavailable", recovery: ["reconfigure-google-backend"] };
   const status = await adapter.detect(context); if (status.installed && status.auth === "authenticated") return { ...status, health: "healthy" };
   return { ...status, health: "unavailable", recovery: [...new Set([...status.recovery, "reconfigure-google-backend" as const])] };

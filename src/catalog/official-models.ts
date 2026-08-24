@@ -1,7 +1,7 @@
 import type { ProviderId } from "../config/schema.js";
 import type { CatalogModel, ModelCapabilities } from "./types.js";
 
-type SelectableProvider = Exclude<ProviderId, "google-antigravity">;
+type SelectableProvider = ProviderId;
 
 const observedAt = "2026-08-16T00:00:00.000Z";
 const sourceUrls: Readonly<Record<SelectableProvider, string>> = {

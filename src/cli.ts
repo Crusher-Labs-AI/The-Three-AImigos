@@ -62,7 +62,7 @@ export interface CliServices {
   uninstall?(request: { dryRun: boolean; removeProjectConfig: boolean }): Promise<UninstallResult>;
 }
 export interface CliOptions { services: CliServices; writeOut(value: string): void; writeErr?(value: string): void; writeError?(value: string): void }
-export interface ProviderAccessDependencies { registry?: ProviderRegistry; context?: ProviderContext; candidates?: readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[]; now?: () => string }
+export interface ProviderAccessDependencies { registry?: ProviderRegistry; context?: ProviderContext; candidates?: readonly { provider: "anthropic" | "openai" | "google-gemini" | "xai"; id: string }[]; now?: () => string }
 
 const providerAccessKeys = new Set(["registry", "context", "candidates", "now"]);
 
@@ -85,13 +85,13 @@ function snapshotProviderAccessDependencies(value: unknown): ProviderAccessDepen
 
 const candidateIdSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/).refine(value => !value.includes("://"));
 const observedAtSchema = z.iso.datetime({ offset: true }).transform(value => new Date(value).toISOString());
-const providerIds = new Set(["anthropic", "openai", "google-antigravity", "google-gemini", "xai"]);
+const providerIds = new Set(["anthropic", "openai", "google-gemini", "xai"]);
 
-function snapshotCandidates(value: unknown): readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[] {
+function snapshotCandidates(value: unknown): readonly { provider: "anthropic" | "openai" | "google-gemini" | "xai"; id: string }[] {
   try {
     if (!Array.isArray(value) || isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length === 0) throw new Error("Invalid probe candidates");
   } catch { throw new Error("Invalid probe candidates"); }
-  const snapshots: { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[] = [];
+  const snapshots: { provider: "anthropic" | "openai" | "google-gemini" | "xai"; id: string }[] = [];
   const seen = new Set<string>();
   for (let index = 0; index < value.length; index += 1) {
     let indexDescriptor: PropertyDescriptor | undefined;
@@ -181,7 +181,7 @@ export async function withIsolatedProbeContext<T>(context: ProviderContext, acti
   }
 }
 
-function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly { provider: "anthropic" | "openai" | "google-antigravity" | "google-gemini" | "xai"; id: string }[]) {
+function snapshotProbeTargets(registry: ProviderRegistry, candidates: readonly { provider: "anthropic" | "openai" | "google-gemini" | "xai"; id: string }[]) {
   if (isProxy(registry) || Object.getPrototypeOf(registry) !== Object.prototype) throw new Error("Invalid provider registry");
   const getDescriptor = Object.getOwnPropertyDescriptor(registry, "get");
   if (getDescriptor === undefined || !("value" in getDescriptor) || typeof getDescriptor.value !== "function") throw new Error("Invalid provider registry");
@@ -240,7 +240,7 @@ export function createDefaultCliServices(root: string = process.cwd(), access: P
       root,
       io: createPromptWizardIO(writeOut),
       environment: () => ({ root, platform: process.platform, nodeVersion: process.version }),
-      inspectProviderHealth: async () => ({ providers: await Promise.all((["anthropic", "openai", "google-antigravity", "google-gemini", "xai"] as const).map(async provider => {
+      inspectProviderHealth: async () => ({ providers: await Promise.all((["anthropic", "openai", "google-gemini", "xai"] as const).map(async provider => {
         try {
           const result = await registry.get(provider)?.detect({ cwd: root, runProcess });
           return { provider, status: result === undefined ? "unavailable" : `${result.installed ? "installed" : "not installed"}, ${result.auth}` };

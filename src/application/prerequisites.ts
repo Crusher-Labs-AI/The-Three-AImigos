@@ -224,7 +224,6 @@ async function configuredRequirement(loadConfig: PrerequisitesDependencies["load
     const parsed = ProjectConfigSchema.safeParse(await loadConfig());
     if (!parsed.success) return { requirement: bootstrapRequirement, unsafe: true };
     const configured = new Set(Object.values(parsed.data.roles).map(role => role.provider));
-    if (configured.has("google-antigravity")) return { requirement: bootstrapRequirement, unsafe: true };
     const providers = providerIds.filter(id => configured.has(id));
     return providers.length === 0
       ? { requirement: bootstrapRequirement, unsafe: true }

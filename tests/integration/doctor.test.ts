@@ -59,11 +59,11 @@ describe("doctor", () => {
     expect(forged.providers.anthropic.status).toBe("unknown");
   });
 
-  it("reports each backend separately and succeeds when required providers are healthy", async () => {
+  it("reports Gemini as the sole Google execution provider when required providers are healthy", async () => {
     const report = await runDoctor(healthy());
     expect(report.exitCode).toBe(0);
     expect(report.providers.google.selectedBackend).toBe("google-gemini");
-    expect(report.providers.google.alternate?.provider).toBe("google-antigravity");
+    expect(report.providers.google.alternate).toBeNull();
     expect(report.providers.xai.required).toBe(false);
     expect(report.providers.anthropic).toMatchObject({ recoveryAction: null, recoveryCommand: null });
   });
@@ -140,24 +140,7 @@ describe("doctor", () => {
     expect(report.providers.xai.required).toBe(true);
   });
 
-  it("marks both Google backends required when both have configured roles", async () => {
-    const dualGoogleConfig = {
-      ...config,
-      roles: {
-        architect: { provider: "anthropic", model: "claude", availability: "known" },
-        auditor: { provider: "google-gemini", model: "gemini", availability: "known" },
-        visionary: { provider: "google-antigravity", model: "antigravity", availability: "known" }
-      }
-    } as const;
-    const report = await runDoctor(healthy({ loadConfig: () => Promise.resolve(dualGoogleConfig) }));
-
-    expect(report).toMatchObject({ overall: "healthy", exitCode: 0 });
-    expect(report.providers.google.selected).toMatchObject({ required: true, status: "healthy" });
-    expect(report.providers.google.alternate).toMatchObject({ required: true, status: "healthy" });
-    expect(report.providers.openai.required).toBe(false);
-  });
-
-  it("does not substitute the alternate Google backend or fail for optional xAI", async () => {
+  it("does not substitute Gemini or fail for optional xAI", async () => {
     const report = await runDoctor(healthy({ detectProvider: id => Promise.resolve({
       provider: id, installed: id !== "xai", auth: id === "google-gemini" ? "unauthenticated" : id === "xai" ? "unknown" : "authenticated",
       recovery: id === "google-gemini" ? ["authenticate"] : id === "xai" ? ["continue-without-role"] : []
@@ -165,7 +148,7 @@ describe("doctor", () => {
     expect(report.exitCode).toBe(1);
     expect(report.providers.google.selected?.status).toBe("auth-required");
     expect(report.providers.google.selected).toMatchObject({ recoveryAction: "authenticate", recoveryCommand: "Authenticate with the provider CLI, then run three-aimigos doctor" });
-    expect(report.providers.google.alternate?.status).toBe("healthy");
+    expect(report.providers.google.alternate).toBeNull();
     expect(report.providers.xai.status).not.toBe("healthy");
     expect(report.providers.xai).toMatchObject({ recoveryAction: "continue-without-role", recoveryCommand: "Run three-aimigos configure" });
   });
@@ -234,11 +217,10 @@ describe("doctor", () => {
     expect(JSON.stringify(sanitized)).not.toMatch(/SECRET_LABEL|SECRET_COMMAND/);
   });
 
-  it("rejects swapped provider identities and Google selected/alternate mismatches", async () => {
+  it("rejects swapped provider identities", async () => {
     const valid = await runDoctor(healthy());
     const swapped = structuredClone(valid);
     swapped.providers.anthropic.provider = "openai";
-    swapped.providers.google.selectedBackend = "google-antigravity";
     expect(sanitizeHealthReport(swapped).exitCode).toBe(2);
   });
 

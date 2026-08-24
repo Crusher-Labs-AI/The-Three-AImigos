@@ -79,7 +79,6 @@ The-Three-AImigos/
       profiles.ts
     providers/
       anthropic.ts
-      google-antigravity.ts
       google-gemini.ts
       openai.ts
       registry.ts
@@ -271,7 +270,7 @@ it("writes project config atomically without secrets", async () => {
 
 ```ts
 export const ProviderIdSchema = z.enum([
-  "anthropic", "openai", "google-antigravity", "google-gemini", "xai"
+  "anthropic", "openai", "google-gemini", "xai"
 ]);
 export const RoleIdSchema = z.enum(["architect", "auditor", "visionary"]);
 export const RoleAssignmentSchema = z.object({
@@ -498,7 +497,6 @@ Commit: `git commit -m "feat: add Anthropic and OpenAI adapters"`.
 ## Task 6: Google Dual-Backend and Optional xAI Adapters
 
 **Files:**
-- Create: `src/providers/google-antigravity.ts`
 - Create: `src/providers/google-gemini.ts`
 - Create: `src/providers/xai.ts`
 - Create: `tests/unit/google-adapters.test.ts`
@@ -514,7 +512,6 @@ Commit: `git commit -m "feat: add Anthropic and OpenAI adapters"`.
 
 ```ts
 it("does not silently replace the configured Google backend", async () => {
-  const result = await detectConfiguredGoogleBackend("google-antigravity", contextWithOnlyGemini);
   expect(result.health).toBe("unavailable");
   expect(result.recovery).toContain("reconfigure-google-backend");
 });
@@ -524,9 +521,9 @@ it("does not fail required-provider health when Grok is absent", async () => {
 });
 ```
 
-- [ ] **Step 2: Implement Gemini CLI and Antigravity CLI separately**
+- [ ] **Step 2: Implement Gemini CLI**
 
-`google-gemini.ts` uses `gemini --version`, explicit `--model`, non-interactive prompt input, and JSON output. `google-antigravity.ts` uses only commands confirmed by `agy --help`; if the installed version lacks a stable non-interactive invocation, detection succeeds but invocation returns a structured `unsupported-command-surface` recovery state rather than guessing.
+`google-gemini.ts` uses `gemini --version`, explicit `--model`, non-interactive prompt input, and JSON output.
 
 - [ ] **Step 3: Implement xAI**
 
@@ -935,7 +932,7 @@ it("documents every public command and host installation path", async () => {
 
 README order: what it does, why three roles help, how the plugin/skill/CLI fit together, prerequisites, five-minute quick start, workflow example, privacy/cost summary, documentation links, provider non-affiliation, license.
 
-`docs/installation.md` includes exact Windows PowerShell and macOS/Linux commands, Node/Git checks, provider-owned install/auth steps, Google Antigravity-versus-Gemini choice, optional Grok, CLI install, host plugin installation, `doctor`, updates, uninstall, and expected successful output. Commands must be verified against currently installed help or official provider documentation immediately before writing.
+`docs/installation.md` includes exact Windows PowerShell and macOS/Linux commands, Node/Git checks, provider-owned install/auth steps, Gemini CLI, optional Grok, CLI install, host plugin installation, `doctor`, updates, uninstall, and expected successful output. Commands must be verified against currently installed help or official provider documentation immediately before writing.
 
 - [ ] **Step 3: Write operational and policy documentation**
 

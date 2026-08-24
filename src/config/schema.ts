@@ -3,7 +3,6 @@ import { z } from "zod";
 export const ProviderIdSchema = z.enum([
   "anthropic",
   "openai",
-  "google-antigravity",
   "google-gemini",
   "xai"
 ]);

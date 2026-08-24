@@ -14,7 +14,7 @@ const report = await runDoctor({
   loadConfig: () => Promise.resolve({ schemaVersion: 1, profile: "standard", roles: {
     architect: { provider: "anthropic", model: "a", availability: "known" },
     auditor: { provider: "openai", model: "o", availability: "known" },
-    visionary: { provider: "google-antigravity", model: "g", availability: "known" }
+    visionary: { provider: "google-gemini", model: "g", availability: "known" }
   }, requireCrossProviderAuditor: true, maxAuditRounds: 2, retention: "summary", allowFullCouncil: true }),
   inspectState: () => Promise.resolve("healthy"),
   detectProvider: id => Promise.resolve({ provider: id, installed: true, auth: "authenticated", recovery: [] })

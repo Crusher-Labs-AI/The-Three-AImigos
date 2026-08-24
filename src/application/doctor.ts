@@ -4,7 +4,7 @@ import { ProviderStatusSchema, type RecoveryState } from "../providers/types.js"
 
 export type ReportExitCode = 0 | 1 | 2;
 export type SafeProviderStatus = "healthy" | "install-required" | "auth-required" | "unavailable" | "unknown";
-export type GoogleBackend = "google-antigravity" | "google-gemini";
+export type GoogleBackend = "google-gemini";
 export interface ProviderReport { provider: ProviderId; label: string; required: boolean; status: SafeProviderStatus; recoveryAction: RecoveryState | null; recoveryCommand: string | null }
 export interface HealthReport {
   schemaVersion: 1;
@@ -19,11 +19,11 @@ export interface HealthReport {
   };
 }
 
-const ProviderReportSchema = z.object({ provider: z.enum(["anthropic", "openai", "google-antigravity", "google-gemini", "xai"]), label: z.string(), required: z.boolean(), status: z.enum(["healthy", "install-required", "auth-required", "unavailable", "unknown"]), recoveryAction: z.enum(["install-provider", "authenticate", "retry", "choose-model", "reconfigure-role", "reconfigure-google-backend", "continue-without-role", "stop"]).nullable(), recoveryCommand: z.string().nullable() }).strict();
+const ProviderReportSchema = z.object({ provider: z.enum(["anthropic", "openai", "google-gemini", "xai"]), label: z.string(), required: z.boolean(), status: z.enum(["healthy", "install-required", "auth-required", "unavailable", "unknown"]), recoveryAction: z.enum(["install-provider", "authenticate", "retry", "choose-model", "reconfigure-role", "reconfigure-google-backend", "continue-without-role", "stop"]).nullable(), recoveryCommand: z.string().nullable() }).strict();
 export const HealthReportSchema = z.object({
   schemaVersion: z.literal(1), command: z.enum(["doctor", "status"]), overall: z.enum(["healthy", "repairable", "unsafe"]), exitCode: z.union([z.literal(0), z.literal(1), z.literal(2)]),
   config: z.object({ status: z.enum(["healthy", "invalid", "unavailable", "unsafe"]) }).strict(),
-  providers: z.object({ anthropic: ProviderReportSchema, openai: ProviderReportSchema, google: z.object({ selectedBackend: z.enum(["google-antigravity", "google-gemini"]).nullable(), selected: ProviderReportSchema.nullable(), alternateBackend: z.enum(["google-antigravity", "google-gemini"]).nullable(), alternate: ProviderReportSchema.nullable() }).strict(), xai: ProviderReportSchema }).strict()
+  providers: z.object({ anthropic: ProviderReportSchema, openai: ProviderReportSchema, google: z.object({ selectedBackend: z.literal("google-gemini").nullable(), selected: ProviderReportSchema.nullable(), alternateBackend: z.literal("google-gemini").nullable(), alternate: ProviderReportSchema.nullable() }).strict(), xai: ProviderReportSchema }).strict()
 }).strict();
 
 export interface HealthDependencies {
@@ -33,7 +33,7 @@ export interface HealthDependencies {
 }
 
 const labels: Readonly<Record<ProviderId, string>> = {
-  anthropic: "Anthropic", openai: "OpenAI", "google-antigravity": "Google Antigravity", "google-gemini": "Google Gemini", xai: "xAI"
+  anthropic: "Anthropic", openai: "OpenAI", "google-gemini": "Google Gemini", xai: "xAI"
 };
 const recoveryCommands: Readonly<Record<string, string>> = {
   "install-provider": "Install the provider CLI, then run three-aimigos doctor",
@@ -50,7 +50,7 @@ const validRecoveryAction = (provider: ProviderId, status: SafeProviderStatus, a
   : status === "install-required" ? action === "install-provider"
   : status === "auth-required" ? action === "authenticate"
   : status === "unknown" ? action === "retry" || action === "authenticate"
-  : provider === "google-antigravity" || provider === "google-gemini" ? action === "reconfigure-google-backend" || action === "retry"
+  : provider === "google-gemini" ? action === "reconfigure-google-backend" || action === "retry"
   : provider === "xai" ? action === "continue-without-role" || action === "retry"
   : action === "retry";
 const canonicalProvider = (provider: ProviderId, required: boolean, status: SafeProviderStatus, recoveryAction: RecoveryState | null): ProviderReport => ({
@@ -70,9 +70,8 @@ export function sanitizeHealthReport(value: unknown, command?: "doctor" | "statu
     const google = data.providers.google;
     const googlePaired = google.selectedBackend === null
       ? google.selected === null && google.alternateBackend === null && google.alternate === null
-      : google.selected !== null && fixed(google.selected, google.selectedBackend, true)
-        && google.alternateBackend === (google.selectedBackend === "google-gemini" ? "google-antigravity" : "google-gemini")
-        && google.alternate !== null && fixed(google.alternate, google.alternateBackend);
+      : google.selected !== null && fixed(google.selected, "google-gemini", true)
+        && google.alternateBackend === null && google.alternate === null;
     if (!fixed(data.providers.anthropic, "anthropic")
       || !fixed(data.providers.openai, "openai")
       || !fixed(data.providers.xai, "xai")
@@ -80,7 +79,7 @@ export function sanitizeHealthReport(value: unknown, command?: "doctor" | "statu
       || ((data.config.status === "invalid" || data.config.status === "unavailable") && google.selectedBackend !== null)
     ) return unsafeReport(command ?? data.command);
     const providerReports = [data.providers.anthropic, data.providers.openai, data.providers.xai,
-      ...(google.selected === null ? [] : [google.selected]), ...(google.alternate === null ? [] : [google.alternate])];
+      ...(google.selected === null ? [] : [google.selected])];
     const requiredReports = providerReports.filter(report => report.required);
     const requiredHealthy = data.config.status === "healthy" && requiredReports.length > 0
       && requiredReports.every(report => report.status === "healthy");
@@ -116,7 +115,7 @@ function sanitizeStatus(expected: ProviderId, required: boolean, value: unknown)
   const candidate = parsed.data;
   const recoveryValues: RecoveryState[] = candidate.recovery;
   const oneOf = (...values: RecoveryState[]): boolean => recoveryValues.length === 1 && values.includes(recoveryValues[0] as RecoveryState);
-  const googleRecovery = (expected === "google-antigravity" || expected === "google-gemini") && oneOf("reconfigure-google-backend");
+  const googleRecovery = expected === "google-gemini" && oneOf("reconfigure-google-backend");
   const transientRecovery = oneOf("retry") || googleRecovery;
   let status: SafeProviderStatus | undefined;
   let recoveryAction: RecoveryState | null = recoveryValues[0] ?? null;
@@ -154,7 +153,7 @@ export async function runDoctor(dependencies: HealthDependencies): Promise<Healt
     if (!parsed.success) configStatus = "invalid";
     else {
       requiredProviders = new Set(Object.values(parsed.data.roles).map(role => role.provider));
-      const google = [...new Set(Object.values(parsed.data.roles).map(role => role.provider).filter((id): id is GoogleBackend => id === "google-antigravity" || id === "google-gemini"))];
+      const google = [...new Set(Object.values(parsed.data.roles).map(role => role.provider).filter((id): id is GoogleBackend => id === "google-gemini"))];
       selected = google[0] ?? null;
     }
   } catch (error) {
@@ -163,8 +162,8 @@ export async function runDoctor(dependencies: HealthDependencies): Promise<Healt
     configStatus = code === "ENOENT" ? "unavailable" : "invalid";
   }
   try { if (await dependencies.inspectState() !== "healthy") configStatus = "unsafe"; } catch { configStatus = "unsafe"; }
-  const alternate: GoogleBackend | null = selected === "google-gemini" ? "google-antigravity" : selected === "google-antigravity" ? "google-gemini" : null;
-  const ids: ProviderId[] = selected === null || alternate === null ? ["anthropic", "openai", "xai"] : ["anthropic", "openai", selected, alternate, "xai"];
+  const alternate: GoogleBackend | null = null;
+  const ids: ProviderId[] = selected === null ? ["anthropic", "openai", "xai"] : ["anthropic", "openai", selected, "xai"];
   const isRequired = (id: ProviderId): boolean => requiredProviders.has(id);
   const results = new Map<ProviderId, { report: ProviderReport; unsafe: boolean }>();
   await Promise.all(ids.map(async id => {
@@ -174,10 +173,10 @@ export async function runDoctor(dependencies: HealthDependencies): Promise<Healt
   const anthropic = results.get("anthropic")?.report ?? fallback("anthropic", isRequired("anthropic"));
   const openai = results.get("openai")?.report ?? fallback("openai", isRequired("openai"));
   const selectedResult = selected === null ? { report: null, unsafe: false } : results.get(selected) ?? { report: fallback(selected, isRequired(selected)), unsafe: true };
-  const alternateResult = alternate === null ? { report: null, unsafe: false } : results.get(alternate) ?? { report: fallback(alternate, isRequired(alternate)), unsafe: true };
+  const alternateResult = { report: null, unsafe: false };
   const xai = results.get("xai")?.report ?? fallback("xai", isRequired("xai"));
   const unsafe = configStatus === "invalid" || configStatus === "unsafe" || [...results.values()].some(result => result.unsafe);
-  const providerReports = [anthropic, openai, xai, ...(selectedResult.report === null ? [] : [selectedResult.report]), ...(alternateResult.report === null ? [] : [alternateResult.report])];
+  const providerReports = [anthropic, openai, xai, ...(selectedResult.report === null ? [] : [selectedResult.report])];
   const requiredHealthy = configStatus === "healthy" && providerReports.some(item => item.required)
     && providerReports.filter(item => item.required).every(item => item.status === "healthy");
   const exitCode: ReportExitCode = unsafe ? 2 : requiredHealthy ? 0 : 1;

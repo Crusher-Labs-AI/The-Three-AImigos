@@ -172,11 +172,11 @@ describe("provider registry", () => {
     expect(() => createProviderRegistry([adapter, fixtureAdapter()])).toThrow(/duplicate provider/i);
   });
 
-  it("requires Anthropic, OpenAI, and either Google backend but not xAI", () => {
+  it("requires Anthropic, OpenAI, and Gemini but not xAI", () => {
     expect(requiredProviderGroups()).toEqual([
       ["anthropic"],
       ["openai"],
-      ["google-antigravity", "google-gemini"]
+      ["google-gemini"]
     ]);
   });
 

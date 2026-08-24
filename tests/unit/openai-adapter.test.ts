@@ -338,6 +338,29 @@ describe("OpenAI adapter", () => {
   });
 
   it.each([
+    ["completed", { result: { content: [], structured_content: null }, error: null }],
+    ["failed", { result: null, error: { message: "sensitive-inherited-status-error" } }]
+  ] as const)("rejects a status-less MCP record when %s is inherited", async (status, arm) => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, "status");
+    Object.defineProperty(Object.prototype, "status", { configurable: true, value: status, writable: true });
+    try {
+      const stdout = [
+        JSON.stringify({ type: "item.completed", item: { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, ...arm } }),
+        '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"sensitive-answer"}}',
+        '{"type":"turn.completed","usage":{}}'
+      ].join("\n");
+      const result = await harness([ok(stdout)]).adapter.invoke({
+        role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+      });
+      expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+      expect(JSON.stringify(result)).not.toMatch(/sensitive-inherited-status-error|sensitive-answer/);
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(Object.prototype, "status");
+      else Object.defineProperty(Object.prototype, "status", previous);
+    }
+  });
+
+  it.each([
     ["completed with a transport error", { result: null, error: { message: "sensitive-mcp-error" }, status: "completed" }],
     ["completed with both result and error", { result: { content: [], structured_content: null }, error: { message: "sensitive-mcp-error" }, status: "completed" }],
     ["completed without a result", { result: null, error: null, status: "completed" }],

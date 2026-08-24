@@ -166,6 +166,7 @@ const validMcpToolCall = (item: Record<string, unknown>): boolean => {
     && hasOwn(item, "arguments")
     && hasOwn(item, "result")
     && hasOwn(item, "error")
+    && hasOwn(item, "status")
     && (validCompletedArm || validFailedResultArm || validFailedErrorArm);
 };
 

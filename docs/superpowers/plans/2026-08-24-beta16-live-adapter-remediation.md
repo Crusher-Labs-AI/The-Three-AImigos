@@ -228,3 +228,70 @@ The second whole-branch review at `1fdebc3` confirmed the first three Important 
 - Regenerate the complete `origin/main..HEAD` package and obtain a fresh independent whole-branch review.
 - Only after a clean review may the one approved live Full Council smoke run under unchanged target configuration.
 - All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.
+
+## Whole-Branch Review Round 3 Remediation Addendum
+
+The third whole-branch review at `7885b76` confirmed every prior finding was addressed, then found three additional Important provider-contract gaps and one Minor changelog-link defect. The controlled live smoke remains blocked.
+
+### Task 13: Missing-xAI Installation Recovery Contract
+
+**Files:**
+- Modify: `src/providers/xai.ts`
+- Modify: `tests/unit/xai-adapter.test.ts`
+- Modify: `tests/unit/prerequisites.test.ts`
+
+**Behavior:**
+- Reconcile the real xAI missing-CLI detector output with prerequisite classification so an ordinary absent configured Grok CLI yields `install-required` and exact installation guidance.
+- Prefer the provider detector's normal missing-executable/nonzero version check returning exact `install-provider`; do not broadly trust ambiguous `continue-without-role` records.
+- Preserve fail-closed handling for retry, contradictory, empty, unsupported, or multi-action recovery shapes.
+- Cover configured-required xAI and two-of-four bootstrap production-shaped scenarios, including status, action, report state, and exit code.
+
+### Task 14: Gemini Invocation Identity-Evidence Agreement
+
+**Files:**
+- Modify: `src/providers/google-gemini.ts`
+- Modify: `tests/unit/google-adapters.test.ts`
+- Modify orchestration persistence tests only if needed to prove the safe mismatch code
+
+**Behavior:**
+- Separate optional usage parsing from identity validation.
+- An identity-free documented response remains compatible.
+- When top-level `model` or `stats.models` is present, every present identity source must agree with the selected model.
+- Permit documented auxiliary statistics only when the selected model entry is valid.
+- Contradictory identity must fail closed with an allowlisted safe diagnostic instead of falling back to estimated usage.
+
+**Tests:**
+- First witness substitute-only `stats.models` completing with estimated usage.
+- Cover selected-plus-auxiliary success, selected top-level plus substitute-only stats rejection, substituted top-level plus selected stats rejection, substitute-only stats rejection, and identity-free success.
+
+### Task 15: Symmetric xAI Per-Frame Identity Schema
+
+**Files:**
+- Modify: `src/providers/xai.ts`
+- Modify: `tests/unit/xai-adapter.test.ts`
+
+**Behavior:**
+- Define one explicit identity schema for every accepted init, assistant, result, user, and compact-boundary frame.
+- Validate each expected identity location and reject identity-bearing fields in every unexpected location unless the CLI formally documents that location.
+- Preserve exact selected/exact-`-build` equivalence only and reject substitutes/build-extra lookalikes.
+
+**Tests:**
+- First witness contradictory top-level/nested identity fields on init, assistant, and result completing.
+- Add a cross-product matrix injecting top-level `model`, `message.model`, and `modelUsage` into every non-owning frame with selected, exact-build, substitute, and build-extra values.
+
+### Task 16: Changelog Reference Integrity
+
+**Files:**
+- Modify: `CHANGELOG.md`
+
+**Behavior:**
+- Add the missing beta.16 release-tag reference definition.
+- Remove or neutralize the stale linked Unreleased reference while this branch remains local-only; do not invent a remote compare branch.
+- Preserve the accurate Unreleased content and published beta.16 asset/checksum statements.
+
+### Task 17: Final Verification, Review, and Controlled Smoke
+
+- Run focused prerequisite, Gemini, xAI, and orchestration persistence suites; the combined high-risk suite; and standalone `npm run verify`.
+- Regenerate the full `origin/main..HEAD` package and obtain another independent whole-branch review.
+- Only a clean review permits the one approved live Full Council smoke under unchanged target configuration.
+- All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

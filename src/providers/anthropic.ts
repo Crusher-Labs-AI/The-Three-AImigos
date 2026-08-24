@@ -36,18 +36,37 @@ function anthropicAuth(value: string): ProviderAuthentication {
   return "unknown";
 }
 
-function observedAnthropicModel(envelope: Record<string, unknown>, requestedModelId: string): string | undefined {
+type AnthropicIdentityInspection = "selected" | "absent-or-invalid" | "contradiction";
+type AnthropicIdentityEvidence = "absent" | "invalid" | "selected" | "contradiction";
+
+function observedAnthropicModel(envelope: Record<string, unknown>, requestedModelId: string): AnthropicIdentityInspection {
   const hasModel = Object.prototype.hasOwnProperty.call(envelope, "model");
   const hasModelUsage = Object.prototype.hasOwnProperty.call(envelope, "modelUsage");
-  if (!hasModel && !hasModelUsage) return undefined;
-  if (hasModel && (typeof envelope.model !== "string" || envelope.model.trim() === "" || envelope.model !== requestedModelId)) return undefined;
-  if (hasModelUsage) {
-    const modelUsage = envelope.modelUsage;
-    if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return undefined;
-    const requestedUsage = (modelUsage as Record<string, unknown>)[requestedModelId];
-    if (requestedUsage === null || typeof requestedUsage !== "object" || Array.isArray(requestedUsage)) return undefined;
+  let model: AnthropicIdentityEvidence = "absent";
+  if (hasModel) {
+    model = typeof envelope.model !== "string" || envelope.model.trim() === ""
+      ? "invalid"
+      : envelope.model === requestedModelId ? "selected" : "contradiction";
   }
-  return requestedModelId;
+
+  let modelUsage: AnthropicIdentityEvidence = "absent";
+  if (hasModelUsage) {
+    const usage = envelope.modelUsage;
+    modelUsage = "invalid";
+    if (usage && typeof usage === "object" && !Array.isArray(usage)) {
+      const entries = Object.entries(usage as Record<string, unknown>);
+      const requestedUsage = (usage as Record<string, unknown>)[requestedModelId];
+      if (requestedUsage !== null && typeof requestedUsage === "object" && !Array.isArray(requestedUsage)) {
+        modelUsage = "selected";
+      } else if (entries.length > 0 && entries.every(([modelId, value]) => modelId.trim() !== "" && value !== null && typeof value === "object" && !Array.isArray(value))) {
+        modelUsage = "contradiction";
+      }
+    }
+  }
+
+  if (model === "contradiction" || modelUsage === "contradiction") return "contradiction";
+  if (model === "invalid" || modelUsage === "invalid") return "absent-or-invalid";
+  return model === "selected" || modelUsage === "selected" ? "selected" : "absent-or-invalid";
 }
 
 function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderInvocationResult["state"] | undefined {
@@ -102,23 +121,20 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       const result = await invokeProcess({ command: "claude", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
       const state = processState(result);
       if (state !== undefined) return { ...base, state, recovery: ["retry"] };
-      try {
-        const parsed: unknown = JSON.parse(result.stdout);
-        const envelope = parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : undefined;
-        const success = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false;
-        const output = !success
-          ? undefined
-          : request.outputSchema === undefined
-            ? typeof envelope.result === "string" && envelope.result.trim() !== "" ? envelope.result : undefined
-            : structuredOutput(envelope);
-        // Claude Code 2.1.232 reports the selected model through `modelUsage`; auxiliary
-        // models may also appear, so require the requested id rather than requiring one key.
-        const observedModelId = envelope === undefined ? undefined : observedAnthropicModel(envelope, request.modelId);
-        if (output === undefined || observedModelId === undefined) throw new Error("missing result");
-        return { ...base, observedModelId, state: "completed", output, usage: parseTokenUsage(envelope?.usage) ?? estimateVisibleTextUsage(request.prompt, output), recovery: [] };
-      } catch {
-        return { ...base, state: "malformed-response", recovery: ["retry"] };
+      let parsed: unknown;
+      try { parsed = JSON.parse(result.stdout); } catch {
+        return { ...base, state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] };
       }
+      const envelope = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+      const success = envelope?.type === "result" && envelope.subtype === "success" && envelope.is_error === false;
+      if (!success) return { ...base, state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] };
+      const identity = observedAnthropicModel(envelope, request.modelId);
+      if (identity === "contradiction") return { ...base, state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] };
+      const output = request.outputSchema === undefined
+        ? typeof envelope.result === "string" && envelope.result.trim() !== "" ? envelope.result : undefined
+        : structuredOutput(envelope);
+      if (identity !== "selected" || output === undefined) return { ...base, state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] };
+      return { ...base, observedModelId: request.modelId, state: "completed", output, usage: parseTokenUsage(envelope.usage) ?? estimateVisibleTextUsage(request.prompt, output), recovery: [] };
   }
 
   async function validateModel(modelId: string, options: { allowBillableProbe: boolean; context: ProviderContext }): Promise<ModelAccess> {

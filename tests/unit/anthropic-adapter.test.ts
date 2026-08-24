@@ -255,30 +255,61 @@ describe("Anthropic adapter", () => {
   ])("rejects a non-success Anthropic envelope", async stdout => {
     const h = harness([ok(stdout)]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", recovery: ["retry"] });
+      .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
   });
 
-  it("rejects a reported substitute model before completion", async () => {
-    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-substitute","result":"answer"}')]);
-    await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toMatchObject({ state: "malformed-response" });
+  it("reports a substituted top-level Anthropic identity as an identity mismatch without retaining it", async () => {
+    const substitute = "claude-substitute-identity-secret";
+    const h = harness([ok(JSON.stringify({
+      type: "result", subtype: "success", is_error: false, model: substitute, result: "answer",
+      modelUsage: { "claude-explicit": { inputTokens: 1, outputTokens: 1 } }
+    }))]);
+    const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+    expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toContain(substitute);
   });
 
-  it("rejects an empty Anthropic result", async () => {
-    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"   "}')]);
+  it("reports substitute-only Anthropic model usage as an identity mismatch", async () => {
+    const h = harness([ok(claudeCodeResult("answer", {
+      modelUsage: { "claude-substitute": { inputTokens: 1, outputTokens: 1 } }
+    }))]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toMatchObject({ state: "malformed-response" });
+      .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
+  });
+
+  it("reports selected top-level identity with substitute-only Anthropic usage as an identity mismatch", async () => {
+    const h = harness([ok(claudeCodeResult("answer", {
+      model: "claude-explicit",
+      modelUsage: { "claude-substitute": { inputTokens: 1, outputTokens: 1 } }
+    }))]);
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
+      .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
   });
 
   it.each([
-    [{ ...ok(), exitCode: 7, stderr: "token=secret" }, "failed"],
-    [{ ...ok(), timedOut: true }, "timed-out"],
-    [{ ...ok(), canceled: true }, "canceled"],
-    [ok("not-json"), "malformed-response"]
-  ] as const)("normalizes failures without raw output", async (processResult, state) => {
+    claudeCodeResult("answer", { modelUsage: {} }),
+    claudeCodeResult("answer", { model: "claude-explicit", modelUsage: [] })
+  ])("reports absent or invalid Anthropic identity evidence as invalid output", async stdout => {
+    const h = harness([ok(stdout)]);
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
+      .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
+  });
+
+  it("reports an invalid Anthropic output as invalid output", async () => {
+    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"   "}')]);
+    await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
+      .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
+  });
+
+  it.each([
+    [{ ...ok(), exitCode: 7, stderr: "token=secret" }, "failed", undefined],
+    [{ ...ok(), timedOut: true }, "timed-out", undefined],
+    [{ ...ok(), canceled: true }, "canceled", undefined],
+    [ok("not-json"), "malformed-response", "provider-output-invalid"]
+  ] as const)("normalizes failures without raw output", async (processResult, state, diagnostics) => {
     const h = harness([processResult]);
     const result = await h.adapter.invoke({ role: "architect", modelId: "claude-explicit", cwd: "C:/repo", prompt: "design", timeoutMs: 100, readOnly: false });
-    expect(result).toEqual({ provider: "anthropic", role: "architect", modelId: "claude-explicit", state, recovery: ["retry"] });
+    expect(result).toEqual({ provider: "anthropic", role: "architect", modelId: "claude-explicit", state, ...(diagnostics === undefined ? {} : { diagnostics }), recovery: ["retry"] });
     expect(JSON.stringify(result)).not.toMatch(/secret|not-json/);
   });
 });

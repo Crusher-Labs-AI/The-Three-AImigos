@@ -25,6 +25,7 @@ import type {
 } from "../../src/orchestration/contracts.js";
 import { WorkflowResultSchema } from "../../src/orchestration/contracts.js";
 import { createDashboardEventEmitter, runWorkflow } from "../../src/orchestration/orchestrator.js";
+import { createAnthropicAdapter } from "../../src/providers/anthropic.js";
 import { createGoogleGeminiAdapter } from "../../src/providers/google-gemini.js";
 import { ProviderDiagnosticCodeSchema } from "../../src/providers/diagnostics.js";
 import { createOpenAIAdapter } from "../../src/providers/openai.js";
@@ -548,6 +549,98 @@ describe("workflow orchestration", () => {
       diagnostics: [expect.objectContaining({ role: "visionary", provider: "google-gemini", model: "gemini-3.5-flash", state: "malformed-response", code: "provider-output-invalid" })]
     })]);
     expect(JSON.stringify({ result, snapshot, summaries })).not.toContain(deniedMessage);
+  });
+
+  it("persists a real Anthropic identity contradiction without its model text", async () => {
+    const substitute = "claude-substitute-identity-secret";
+    const summaries: unknown[] = [];
+    const workflow = request(config("focused"), { focusedRole: "architect" });
+    const observe = createDashboardObserver(workflow.projectRoot, workflow);
+    const anthropic = createAnthropicAdapter(() => Promise.resolve({
+      exitCode: 0,
+      stdout: JSON.stringify({
+        type: "result", subtype: "success", is_error: false, model: substitute, result: "raw response",
+        modelUsage: { "claude-opus-4-8": { inputTokens: 1, outputTokens: 1 } },
+        structured_output: { role: "architect" }
+      }),
+      stderr: "",
+      timedOut: false,
+      canceled: false
+    }));
+    const registry = registryFor((provider, invocation) => provider === "anthropic"
+      ? anthropic.invoke(invocation)
+      : Promise.resolve(completed(provider, invocation)));
+
+    const result = await runWorkflow(workflow, {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      },
+      onEvent: observe
+    });
+
+    expect(result).toMatchObject({ state: "malformed-response", responses: [] });
+    await waitForTerminalDashboard(workflow.projectRoot);
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(workflow.projectRoot), "utf8")
+    ) as unknown);
+    expect(snapshot.activity.filter(activity => activity.type === "provider-call-failed" || activity.type === "role-failed"))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "architect", state: "malformed-response", diagnostic: "provider-identity-mismatch" }),
+        expect.objectContaining({ role: "architect", state: "malformed-response", diagnostic: "provider-identity-mismatch" })
+      ]));
+    expect(summaries).toEqual([expect.objectContaining({
+      diagnostics: [expect.objectContaining({ role: "architect", provider: "anthropic", model: "claude-opus-4-8", state: "malformed-response", code: "provider-identity-mismatch" })]
+    })]);
+    expect(JSON.stringify({ result, snapshot, summaries })).not.toContain(substitute);
+  });
+
+  it("persists a real Anthropic invalid output without its raw envelope text", async () => {
+    const rawOutput = "Anthropic raw output secret";
+    const summaries: unknown[] = [];
+    const workflow = request(config("focused"), { focusedRole: "architect" });
+    const observe = createDashboardObserver(workflow.projectRoot, workflow);
+    const anthropic = createAnthropicAdapter(() => Promise.resolve({
+      exitCode: 0,
+      stdout: JSON.stringify({
+        type: "result", subtype: "success", is_error: false, model: "claude-opus-4-8", result: rawOutput,
+        modelUsage: { "claude-opus-4-8": { inputTokens: 1, outputTokens: 1 } },
+        structured_output: "not-an-object"
+      }),
+      stderr: "",
+      timedOut: false,
+      canceled: false
+    }));
+    const registry = registryFor((provider, invocation) => provider === "anthropic"
+      ? anthropic.invoke(invocation)
+      : Promise.resolve(completed(provider, invocation)));
+
+    const result = await runWorkflow(workflow, {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      },
+      onEvent: observe
+    });
+
+    expect(result).toMatchObject({ state: "malformed-response", responses: [] });
+    await waitForTerminalDashboard(workflow.projectRoot);
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(workflow.projectRoot), "utf8")
+    ) as unknown);
+    expect(snapshot.activity.filter(activity => activity.type === "provider-call-failed" || activity.type === "role-failed"))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "architect", state: "malformed-response", diagnostic: "provider-output-invalid" }),
+        expect.objectContaining({ role: "architect", state: "malformed-response", diagnostic: "provider-output-invalid" })
+      ]));
+    expect(summaries).toEqual([expect.objectContaining({
+      diagnostics: [expect.objectContaining({ role: "architect", provider: "anthropic", model: "claude-opus-4-8", state: "malformed-response", code: "provider-output-invalid" })]
+    })]);
+    expect(JSON.stringify({ result, snapshot, summaries })).not.toContain(rawOutput);
   });
 
   it("replaces arbitrary provider diagnostic text without persisting it", async () => {

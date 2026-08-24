@@ -55,6 +55,62 @@ function grokLiveMixedIdentityStream(output = "answer"): string {
   ].map(value => JSON.stringify(value)).join("\n");
 }
 
+function documentedGrokEmptyModelUsageStream(): string {
+  return [
+    {
+      type: "system",
+      subtype: "init",
+      session_id: "abc123",
+      apiKeySource: "user",
+      model: "grok-4.6",
+      cwd: "C:/repo",
+      permissionMode: "dontAsk",
+      tools: ["read_file"],
+      slash_commands: ["review"],
+      mcp_servers: [{ name: "linear", status: "connected" }],
+      skills: [],
+      uuid: "init-uuid"
+    },
+    {
+      type: "assistant",
+      message: {
+        id: "msg_0",
+        type: "message",
+        role: "assistant",
+        model: "grok-4.6-build",
+        content: [{ type: "text", text: "answer" }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 812, output_tokens: 210, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+      },
+      parent_tool_use_id: null,
+      session_id: "abc123",
+      uuid: "assistant-uuid"
+    },
+    {
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      duration_ms: 17,
+      duration_api_ms: 11,
+      num_turns: 1,
+      result: "answer",
+      stop_reason: "end_turn",
+      total_cost_usd: 0.0127,
+      usage: {
+        input_tokens: 812,
+        output_tokens: 210,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        server_tool_use: { web_search_requests: 0 }
+      },
+      modelUsage: {},
+      session_id: "abc123",
+      uuid: "result-uuid"
+    }
+  ].map(value => JSON.stringify(value)).join("\n");
+}
+
 function mutateGrokStream(mutate: (records: Record<string, unknown>[]) => void): string {
   const records = grokStream().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
   mutate(records);
@@ -84,10 +140,18 @@ function grokStreamWithAssistantToolUse(): Record<string, unknown> {
   return {
     type: "assistant",
     message: {
+      id: "tool-message",
+      type: "message",
+      role: "assistant",
       model: "grok-4.6",
       content: [{ type: "tool_use", id: "tool", name: "read_file", input: {} }],
-      stop_reason: "tool_use"
-    }
+      stop_reason: "tool_use",
+      stop_sequence: null,
+      usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 0 }
+    },
+    parent_tool_use_id: null,
+    session_id: "session",
+    uuid: "tool-assistant"
   };
 }
 
@@ -142,10 +206,18 @@ function grokStreamWithAssistantContent(stopReason: "tool_use" | "end_turn", con
     const assistant: Record<string, unknown> = {
       type: "assistant",
       message: {
+        id: stopReason === "tool_use" ? "tool-message" : "message",
+        type: "message",
+        role: "assistant",
         model: "grok-4.6",
         content,
-        stop_reason: stopReason
-      }
+        stop_reason: stopReason,
+        stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 0 }
+      },
+      parent_tool_use_id: null,
+      session_id: "session",
+      uuid: stopReason === "tool_use" ? "tool-assistant" : "assistant"
     };
     if (stopReason === "tool_use") records.splice(1, 0, assistant);
     else records[1] = assistant;
@@ -188,6 +260,143 @@ async function withObjectPrototypeProperty(name: "signature" | "error" | "errors
     else Object.defineProperty(Object.prototype, name, previous);
   }
 }
+
+interface OwnedFieldCase {
+  name: string;
+  stream: () => string;
+  lineIndex: number;
+  ownerPath: readonly (string | number)[];
+  field: string;
+  inheritedValue: unknown;
+  diagnostics: string;
+}
+
+function recordAtPath(value: unknown, path: readonly (string | number)[]): Record<string, unknown> {
+  let current = value;
+  for (const segment of path) {
+    if (typeof segment === "number") {
+      if (!Array.isArray(current)) throw new Error(`expected array before index ${String(segment)}`);
+      current = current[segment];
+    } else {
+      if (current === null || typeof current !== "object" || Array.isArray(current)) throw new Error(`expected record before ${segment}`);
+      current = (current as Record<string, unknown>)[segment];
+    }
+  }
+  if (current === null || typeof current !== "object" || Array.isArray(current)) throw new Error("expected owned-field record");
+  return current as Record<string, unknown>;
+}
+
+function withoutOwnedField(testCase: OwnedFieldCase): string {
+  const records = testCase.stream().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
+  const record = records[testCase.lineIndex];
+  if (record === undefined) throw new Error(`missing stream line ${String(testCase.lineIndex)}`);
+  const owner = recordAtPath(record, testCase.ownerPath);
+  if (!Reflect.deleteProperty(owner, testCase.field)) throw new Error(`could not delete ${testCase.name}`);
+  return records.map(value => JSON.stringify(value)).join("\n");
+}
+
+async function withParsedInheritedField(testCase: OwnedFieldCase, stdout: string, action: () => Promise<void>): Promise<void> {
+  const parseDescriptor = Object.getOwnPropertyDescriptor(JSON, "parse");
+  if (parseDescriptor === undefined || typeof parseDescriptor.value !== "function") throw new Error("missing JSON.parse descriptor");
+  const originalParse = parseDescriptor.value as (text: string, reviver?: (this: unknown, key: string, value: unknown) => unknown) => unknown;
+  let lineIndex = 0;
+  Object.defineProperty(JSON, "parse", {
+    ...parseDescriptor,
+    value: (text: string, reviver?: (this: unknown, key: string, value: unknown) => unknown) => {
+      const parsed: unknown = originalParse(text, reviver);
+      if (lineIndex === testCase.lineIndex) {
+        const owner = recordAtPath(parsed, testCase.ownerPath);
+        const prototype = Object.create(Reflect.getPrototypeOf(owner)) as Record<string, unknown>;
+        Object.defineProperty(prototype, testCase.field, { configurable: true, enumerable: true, writable: true, value: testCase.inheritedValue });
+        Object.setPrototypeOf(owner, prototype);
+      }
+      lineIndex += 1;
+      return parsed;
+    }
+  });
+  try {
+    await action();
+  } finally {
+    Object.defineProperty(JSON, "parse", parseDescriptor);
+  }
+}
+
+const assistantUsage = { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 0 };
+const assistantMessage = {
+  id: "message",
+  type: "message",
+  role: "assistant",
+  model: "grok-4.6",
+  content: [{ type: "text", text: "answer" }],
+  stop_reason: "end_turn",
+  stop_sequence: null,
+  usage: assistantUsage
+};
+
+const assistantOwnedFieldCases: readonly OwnedFieldCase[] = [
+  { name: "assistant.type", stream: () => grokStream(), lineIndex: 1, ownerPath: [], field: "type", inheritedValue: "assistant", diagnostics: "xai-stream-invalid-order" },
+  { name: "assistant.message", stream: () => grokStream(), lineIndex: 1, ownerPath: [], field: "message", inheritedValue: assistantMessage, diagnostics: "xai-stream-model-mismatch" },
+  { name: "assistant.parent_tool_use_id", stream: () => grokStream(), lineIndex: 1, ownerPath: [], field: "parent_tool_use_id", inheritedValue: null, diagnostics: "xai-stream-terminal-invalid" },
+  { name: "assistant.session_id", stream: () => grokStream(), lineIndex: 1, ownerPath: [], field: "session_id", inheritedValue: "session", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "assistant.uuid", stream: () => grokStream(), lineIndex: 1, ownerPath: [], field: "uuid", inheritedValue: "assistant", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "assistant.message.id", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message"], field: "id", inheritedValue: "message", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "assistant.message.type", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message"], field: "type", inheritedValue: "message", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "assistant.message.role", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message"], field: "role", inheritedValue: "assistant", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "assistant.message.model", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message"], field: "model", inheritedValue: "grok-4.6", diagnostics: "xai-stream-model-mismatch" },
+  { name: "assistant.message.content", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message"], field: "content", inheritedValue: [{ type: "text", text: "answer" }], diagnostics: "xai-stream-terminal-invalid" },
+  { name: "assistant.message.stop_reason", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message"], field: "stop_reason", inheritedValue: "end_turn", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "assistant.message.stop_sequence", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message"], field: "stop_sequence", inheritedValue: null, diagnostics: "xai-stream-terminal-invalid" },
+  { name: "assistant.message.usage", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message"], field: "usage", inheritedValue: assistantUsage, diagnostics: "xai-stream-terminal-invalid" }
+];
+
+const resultOwnedFieldCases: readonly OwnedFieldCase[] = [
+  { name: "result.type", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "type", inheritedValue: "result", diagnostics: "xai-stream-invalid-order" },
+  { name: "result.subtype", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "subtype", inheritedValue: "success", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "result.is_error", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "is_error", inheritedValue: false, diagnostics: "xai-stream-terminal-invalid" },
+  { name: "result.duration_ms", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "duration_ms", inheritedValue: 1, diagnostics: "xai-stream-terminal-invalid" },
+  { name: "result.duration_api_ms", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "duration_api_ms", inheritedValue: 1, diagnostics: "xai-stream-terminal-invalid" },
+  { name: "result.num_turns", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "num_turns", inheritedValue: 1, diagnostics: "xai-stream-terminal-invalid" },
+  { name: "result.result", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "result", inheritedValue: "answer", diagnostics: "xai-stream-output-mismatch" },
+  { name: "result.stop_reason", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "stop_reason", inheritedValue: "end_turn", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "result.total_cost_usd", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "total_cost_usd", inheritedValue: 0, diagnostics: "xai-stream-terminal-invalid" },
+  { name: "result.usage", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "usage", inheritedValue: assistantUsage, diagnostics: "xai-stream-usage-invalid" },
+  { name: "result.modelUsage", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "modelUsage", inheritedValue: { "grok-4.6": { inputTokens: 10, outputTokens: 4 } }, diagnostics: "xai-stream-model-mismatch" },
+  { name: "result.session_id", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "session_id", inheritedValue: "session", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "result.uuid", stream: () => grokStream(), lineIndex: 2, ownerPath: [], field: "uuid", inheritedValue: "result", diagnostics: "xai-stream-terminal-invalid" }
+];
+
+function inlineWebSearchStream(content: unknown): string {
+  return grokStreamWithAssistantContent("end_turn", [
+    { type: "server_tool_use", id: "search-1", name: "web_search", input: { query: "example" } },
+    { type: "web_search_tool_result", tool_use_id: "search-1", content },
+    { type: "text", text: "answer" }
+  ]);
+}
+
+const contentBlockOwnedFieldCases: readonly OwnedFieldCase[] = [
+  { name: "text.type", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message", "content", 0], field: "type", inheritedValue: "text", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "text.text", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message", "content", 0], field: "text", inheritedValue: "answer", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "thinking.type", stream: () => grokStreamWithAssistantContent("end_turn", [{ type: "thinking", thinking: "Conclude.", signature: "signed" }, { type: "text", text: "answer" }]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "type", inheritedValue: "thinking", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "thinking.thinking", stream: () => grokStreamWithAssistantContent("end_turn", [{ type: "thinking", thinking: "Conclude.", signature: "signed" }, { type: "text", text: "answer" }]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "thinking", inheritedValue: "Conclude.", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "thinking.signature", stream: () => grokStreamWithAssistantContent("end_turn", [{ type: "thinking", thinking: "Conclude.", signature: "signed" }, { type: "text", text: "answer" }]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "signature", inheritedValue: "signed", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "tool_use.type", stream: () => grokStreamWithAssistantContent("tool_use", [{ type: "tool_use", id: "call-1", name: "read_file", input: {} }]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "type", inheritedValue: "tool_use", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "tool_use.id", stream: () => grokStreamWithAssistantContent("tool_use", [{ type: "tool_use", id: "call-1", name: "read_file", input: {} }]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "id", inheritedValue: "call-1", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "tool_use.name", stream: () => grokStreamWithAssistantContent("tool_use", [{ type: "tool_use", id: "call-1", name: "read_file", input: {} }]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "name", inheritedValue: "read_file", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "tool_use.input", stream: () => grokStreamWithAssistantContent("tool_use", [{ type: "tool_use", id: "call-1", name: "read_file", input: {} }]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "input", inheritedValue: {}, diagnostics: "xai-stream-terminal-invalid" },
+  { name: "server_tool_use.type", stream: () => inlineWebSearchStream([]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "type", inheritedValue: "server_tool_use", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "server_tool_use.id", stream: () => inlineWebSearchStream([]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "id", inheritedValue: "search-1", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "server_tool_use.name", stream: () => inlineWebSearchStream([]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "name", inheritedValue: "web_search", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "server_tool_use.input", stream: () => inlineWebSearchStream([]), lineIndex: 1, ownerPath: ["message", "content", 0], field: "input", inheritedValue: { query: "example" }, diagnostics: "xai-stream-terminal-invalid" },
+  { name: "server_tool_use.input.query", stream: () => inlineWebSearchStream([]), lineIndex: 1, ownerPath: ["message", "content", 0, "input"], field: "query", inheritedValue: "example", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "web_search_tool_result.type", stream: () => inlineWebSearchStream([]), lineIndex: 1, ownerPath: ["message", "content", 1], field: "type", inheritedValue: "web_search_tool_result", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "web_search_tool_result.tool_use_id", stream: () => inlineWebSearchStream([]), lineIndex: 1, ownerPath: ["message", "content", 1], field: "tool_use_id", inheritedValue: "search-1", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "web_search_tool_result.content", stream: () => inlineWebSearchStream([]), lineIndex: 1, ownerPath: ["message", "content", 1], field: "content", inheritedValue: [], diagnostics: "xai-stream-terminal-invalid" },
+  { name: "web_search_result.type", stream: () => inlineWebSearchStream([{ type: "web_search_result", url: "https://example.test", title: "Example" }]), lineIndex: 1, ownerPath: ["message", "content", 1, "content", 0], field: "type", inheritedValue: "web_search_result", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "web_search_result.url", stream: () => inlineWebSearchStream([{ type: "web_search_result", url: "https://example.test", title: "Example" }]), lineIndex: 1, ownerPath: ["message", "content", 1, "content", 0], field: "url", inheritedValue: "https://example.test", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "web_search_result.title", stream: () => inlineWebSearchStream([{ type: "web_search_result", url: "https://example.test", title: "Example" }]), lineIndex: 1, ownerPath: ["message", "content", 1, "content", 0], field: "title", inheritedValue: "Example", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "web_search_tool_result_error.type", stream: () => inlineWebSearchStream({ type: "web_search_tool_result_error", error_code: "unavailable" }), lineIndex: 1, ownerPath: ["message", "content", 1, "content"], field: "type", inheritedValue: "web_search_tool_result_error", diagnostics: "xai-stream-terminal-invalid" },
+  { name: "web_search_tool_result_error.error_code", stream: () => inlineWebSearchStream({ type: "web_search_tool_result_error", error_code: "unavailable" }), lineIndex: 1, ownerPath: ["message", "content", 1, "content"], field: "error_code", inheritedValue: "unavailable", diagnostics: "xai-stream-terminal-invalid" }
+];
 
 describe("xAI adapter and default registry", () => {
   it("reports missing xAI as optional-unavailable", async () => {
@@ -466,6 +675,133 @@ describe("xAI adapter and default registry", () => {
 
     await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
       .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it("accepts Grok 1.0.5's documented complete result with an empty modelUsage breakdown", async () => {
+    const h = harness([ok(grokHelp), ok(documentedGrokEmptyModelUsageStream())]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({
+        state: "completed",
+        output: "answer",
+        observedModelId: "grok-4.6",
+        usage: { inputTokens: 812, cachedInputTokens: 0, outputTokens: 210, reporting: "exact" }
+      });
+  });
+
+  it.each(assistantOwnedFieldCases)("rejects a missing required $name field", async testCase => {
+    const h = harness([ok(grokHelp), ok(withoutOwnedField(testCase))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: testCase.diagnostics });
+  });
+
+  it.each(assistantOwnedFieldCases)("rejects an inherited required $name field", async testCase => {
+    const stdout = withoutOwnedField(testCase);
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await withParsedInheritedField(testCase, stdout, async () => {
+      await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: testCase.diagnostics });
+    });
+  });
+
+  it.each(resultOwnedFieldCases)("rejects a missing required $name field", async testCase => {
+    const h = harness([ok(grokHelp), ok(withoutOwnedField(testCase))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: testCase.diagnostics });
+  });
+
+  it.each(resultOwnedFieldCases)("rejects an inherited required $name field", async testCase => {
+    const stdout = withoutOwnedField(testCase);
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await withParsedInheritedField(testCase, stdout, async () => {
+      await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: testCase.diagnostics });
+    });
+  });
+
+  it.each(contentBlockOwnedFieldCases)("rejects a missing required $name field", async testCase => {
+    const h = harness([ok(grokHelp), ok(withoutOwnedField(testCase))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: testCase.diagnostics });
+  });
+
+  it.each(contentBlockOwnedFieldCases)("rejects an inherited required $name field", async testCase => {
+    const stdout = withoutOwnedField(testCase);
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await withParsedInheritedField(testCase, stdout, async () => {
+      await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: testCase.diagnostics });
+    });
+  });
+
+  it.each([
+    ["assistant.parent_tool_use_id", [], "parent_tool_use_id", 7],
+    ["assistant.session_id", [], "session_id", " "],
+    ["assistant.uuid", [], "uuid", ""],
+    ["assistant.message.id", ["message"], "id", " "],
+    ["assistant.message.type", ["message"], "type", "future-message"],
+    ["assistant.message.role", ["message"], "role", "user"],
+    ["assistant.message.stop_sequence", ["message"], "stop_sequence", "unexpected"],
+    ["assistant.message.usage", ["message"], "usage", []]
+  ] as const)("rejects a structurally invalid required %s field", async (_name, ownerPath, field, value) => {
+    const stdout = mutateGrokStream(records => { recordAtPath(requiredGrokRecord(records, 1), ownerPath)[field] = value; });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
+  });
+
+  it.each([
+    ["duration_ms", -1],
+    ["duration_api_ms", -1],
+    ["num_turns", -1],
+    ["num_turns", 1.5],
+    ["total_cost_usd", -0.01],
+    ["session_id", " "],
+    ["uuid", ""]
+  ] as const)("rejects an invalid successful-result %s value", async (field, value) => {
+    const stdout = mutateGrokStream(records => { requiredGrokRecord(records, 2)[field] = value; });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
+  });
+
+  it.each([
+    ["primitive", 7, "xai-stream-model-mismatch"],
+    ["array", [], "xai-stream-model-mismatch"],
+    ["selected primitive detail", { "grok-4.6": 7 }, "xai-stream-usage-invalid"],
+    ["selected array detail", { "grok-4.6": [] }, "xai-stream-usage-invalid"],
+    ["selected plus substitute", { "grok-4.6": {}, "grok-4.3": {} }, "xai-stream-model-mismatch"],
+    ["unknown identity arm", { future: {} }, "xai-stream-model-mismatch"]
+  ] as const)("rejects a %s modelUsage shape", async (_case, modelUsage, diagnostics) => {
+    const stdout = mutateGrokStream(records => { requiredGrokRecord(records, 2).modelUsage = modelUsage; });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics });
+  });
+
+  it.each([
+    ["missing initialization identity", (records: Record<string, unknown>[]) => { Reflect.deleteProperty(requiredGrokRecord(records, 0), "model"); }],
+    ["substituted initialization identity", (records: Record<string, unknown>[]) => { requiredGrokRecord(records, 0).model = "grok-4.3"; }],
+    ["missing terminal assistant identity", (records: Record<string, unknown>[]) => { Reflect.deleteProperty(recordAtPath(requiredGrokRecord(records, 1), ["message"]), "model"); }],
+    ["substituted terminal assistant identity", (records: Record<string, unknown>[]) => { recordAtPath(requiredGrokRecord(records, 1), ["message"]).model = "grok-4.3"; }]
+  ] as const)("does not let empty modelUsage replace %s", async (_case, breakPriorIdentity) => {
+    const stdout = mutateGrokStream(records => {
+      requiredGrokRecord(records, 2).modelUsage = {};
+      breakPriorIdentity(records);
+    });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
   });
 
   it.each(["user", "compact-boundary", "assistant-tool-use", "second-init", "unknown"] as const)("rejects an identity-valid post-terminal %s frame", async type => {

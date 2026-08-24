@@ -169,6 +169,14 @@ function hasOwn(record: Record<string, unknown>, property: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, property);
 }
 
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return isNonNegativeFiniteNumber(value) && Number.isInteger(value);
+}
+
 function validUserToolResults(record: Record<string, unknown>): boolean {
   if (!hasOwn(record, "message") || !isPlainRecord(record.message)) return false;
   const message = record.message;
@@ -195,23 +203,51 @@ function validUserToolResults(record: Record<string, unknown>): boolean {
 function validWebSearchResultContent(value: unknown): boolean {
   if (Array.isArray(value)) {
     return value.every(entry => isPlainRecord(entry)
+      && hasOwn(entry, "type")
       && entry.type === "web_search_result"
+      && hasOwn(entry, "url")
       && isNonBlankString(entry.url)
+      && hasOwn(entry, "title")
       && typeof entry.title === "string");
   }
   return isPlainRecord(value)
+    && hasOwn(value, "type")
     && value.type === "web_search_tool_result_error"
+    && hasOwn(value, "error_code")
     && value.error_code === "unavailable";
 }
 
 function textFromAssistant(record: Record<string, unknown>, modelId: string): AssistantTextResult {
+  if (
+    !hasOwn(record, "message")
+    || !hasOwn(record, "parent_tool_use_id")
+    || !(record.parent_tool_use_id === null || isNonBlankString(record.parent_tool_use_id))
+    || !hasOwn(record, "session_id")
+    || !isNonBlankString(record.session_id)
+    || !hasOwn(record, "uuid")
+    || !isNonBlankString(record.uuid)
+  ) return { diagnostics: "xai-stream-terminal-invalid" };
   const message = record.message;
   if (!isPlainRecord(message)) return { diagnostics: "xai-stream-terminal-invalid" };
   const messageRecord = message;
   if (hasOwn(messageRecord, "error")) return { diagnostics: "xai-stream-terminal-invalid" };
-  if (!isSelectedOrBuildModel(messageRecord.model, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
-  if (!Array.isArray(messageRecord.content)) return { diagnostics: "xai-stream-terminal-invalid" };
-  if (messageRecord.stop_reason !== "tool_use" && messageRecord.stop_reason !== "end_turn") return { diagnostics: "xai-stream-terminal-invalid" };
+  if (!hasOwn(messageRecord, "model") || !isSelectedOrBuildModel(messageRecord.model, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
+  if (
+    !hasOwn(messageRecord, "id")
+    || !isNonBlankString(messageRecord.id)
+    || !hasOwn(messageRecord, "type")
+    || messageRecord.type !== "message"
+    || !hasOwn(messageRecord, "role")
+    || messageRecord.role !== "assistant"
+    || !hasOwn(messageRecord, "content")
+    || !Array.isArray(messageRecord.content)
+    || !hasOwn(messageRecord, "stop_reason")
+    || (messageRecord.stop_reason !== "tool_use" && messageRecord.stop_reason !== "end_turn")
+    || !hasOwn(messageRecord, "stop_sequence")
+    || messageRecord.stop_sequence !== null
+    || !hasOwn(messageRecord, "usage")
+    || parseTokenUsage(messageRecord.usage) === undefined
+  ) return { diagnostics: "xai-stream-terminal-invalid" };
   if (messageRecord.content.length === 0) return { diagnostics: "xai-stream-terminal-invalid" };
   let text = "";
   let hasTextBlock = false;
@@ -219,36 +255,48 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): As
   let pendingServerToolUseId: string | undefined;
   for (const block of messageRecord.content) {
     if (!isPlainRecord(block)) return { diagnostics: "xai-stream-terminal-invalid" };
-    if (Object.prototype.hasOwnProperty.call(block, "error")) return { diagnostics: "xai-stream-terminal-invalid" };
+    if (hasOwn(block, "error") || !hasOwn(block, "type")) return { diagnostics: "xai-stream-terminal-invalid" };
     if (pendingServerToolUseId !== undefined && block.type !== "web_search_tool_result") {
       return { diagnostics: "xai-stream-terminal-invalid" };
     }
     switch (block.type) {
       case "text":
-        if (typeof block.text !== "string") return { diagnostics: "xai-stream-terminal-invalid" };
+        if (!hasOwn(block, "text") || typeof block.text !== "string") return { diagnostics: "xai-stream-terminal-invalid" };
         hasTextBlock = true;
         text += block.text;
         break;
       case "thinking":
         if (
-          typeof block.thinking !== "string"
-          || !Object.prototype.hasOwnProperty.call(block, "signature")
+          !hasOwn(block, "thinking")
+          || typeof block.thinking !== "string"
+          || !hasOwn(block, "signature")
           || !isNonBlankString(block.signature)
         ) {
           return { diagnostics: "xai-stream-terminal-invalid" };
         }
         break;
       case "tool_use":
-        if (!isNonBlankString(block.id) || !isNonBlankString(block.name) || !isPlainRecord(block.input)) {
+        if (
+          !hasOwn(block, "id")
+          || !isNonBlankString(block.id)
+          || !hasOwn(block, "name")
+          || !isNonBlankString(block.name)
+          || !hasOwn(block, "input")
+          || !isPlainRecord(block.input)
+        ) {
           return { diagnostics: "xai-stream-terminal-invalid" };
         }
         hasClientToolUse = true;
         break;
       case "server_tool_use":
         if (
-          !isNonBlankString(block.id)
+          !hasOwn(block, "id")
+          || !isNonBlankString(block.id)
+          || !hasOwn(block, "name")
           || block.name !== "web_search"
+          || !hasOwn(block, "input")
           || !isPlainRecord(block.input)
+          || !hasOwn(block.input, "query")
           || !isNonBlankString(block.input.query)
         ) return { diagnostics: "xai-stream-terminal-invalid" };
         pendingServerToolUseId = block.id;
@@ -256,7 +304,9 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): As
       case "web_search_tool_result":
         if (
           pendingServerToolUseId === undefined
+          || !hasOwn(block, "tool_use_id")
           || block.tool_use_id !== pendingServerToolUseId
+          || !hasOwn(block, "content")
           || !validWebSearchResultContent(block.content)
         ) return { diagnostics: "xai-stream-terminal-invalid" };
         pendingServerToolUseId = undefined;
@@ -296,17 +346,39 @@ function identityModelUsageMismatch(present: boolean, value: unknown, expectatio
   if (!present) return expectation === "required";
   if (expectation === "forbidden" || value === null || typeof value !== "object" || Array.isArray(value)) return true;
   const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0) return false;
   return entries.length !== 1 || !isSelectedOrBuildModel(entries[0]?.[0], modelId);
 }
 
 function frameIdentityMismatch(record: Record<string, unknown>, modelId: string, schema: FrameIdentitySchema): boolean {
   const message = record.message;
-  const messageRecord = message !== null && typeof message === "object" && !Array.isArray(message)
+  const messageRecord = hasOwn(record, "message") && message !== null && typeof message === "object" && !Array.isArray(message)
     ? message as Record<string, unknown>
     : undefined;
-  return identityFieldMismatch("model" in record, record.model, schema.model, modelId)
-    || identityFieldMismatch(messageRecord !== undefined && "model" in messageRecord, messageRecord?.model, schema.messageModel, modelId)
-    || identityModelUsageMismatch("modelUsage" in record, record.modelUsage, schema.modelUsage, modelId);
+  return identityFieldMismatch(hasOwn(record, "model"), record.model, schema.model, modelId)
+    || identityFieldMismatch(messageRecord !== undefined && hasOwn(messageRecord, "model"), messageRecord?.model, schema.messageModel, modelId)
+    || identityModelUsageMismatch(hasOwn(record, "modelUsage"), record.modelUsage, schema.modelUsage, modelId);
+}
+
+function validSuccessfulResultEnvelope(record: Record<string, unknown>): boolean {
+  return hasOwn(record, "subtype")
+    && record.subtype === "success"
+    && hasOwn(record, "is_error")
+    && record.is_error === false
+    && hasOwn(record, "duration_ms")
+    && isNonNegativeFiniteNumber(record.duration_ms)
+    && hasOwn(record, "duration_api_ms")
+    && isNonNegativeFiniteNumber(record.duration_api_ms)
+    && hasOwn(record, "num_turns")
+    && isNonNegativeInteger(record.num_turns)
+    && hasOwn(record, "stop_reason")
+    && record.stop_reason === "end_turn"
+    && hasOwn(record, "total_cost_usd")
+    && isNonNegativeFiniteNumber(record.total_cost_usd)
+    && hasOwn(record, "session_id")
+    && isNonBlankString(record.session_id)
+    && hasOwn(record, "uuid")
+    && isNonBlankString(record.uuid);
 }
 
 function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
@@ -318,7 +390,7 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
   let resultRecord: Record<string, unknown> | undefined;
 
   for (const record of records) {
-    if (typeof record.type !== "string" || lifecycle === "completed") return { diagnostics: "xai-stream-invalid-order" };
+    if (!hasOwn(record, "type") || typeof record.type !== "string" || lifecycle === "completed") return { diagnostics: "xai-stream-invalid-order" };
 
     if (lifecycle === "awaiting-result") {
       if (record.type !== "result") return { diagnostics: "xai-stream-invalid-order" };
@@ -369,20 +441,21 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
 
   if (
     resultRecord === undefined
-    || resultRecord.subtype !== "success"
-    || resultRecord.is_error !== false
-    || resultRecord.stop_reason !== "end_turn"
+    || !validSuccessfulResultEnvelope(resultRecord)
   ) return { diagnostics: "xai-stream-terminal-invalid" };
   if (terminalAssistantText === undefined) return { diagnostics: "xai-stream-terminal-invalid" };
   const modelUsage = resultRecord.modelUsage;
   if (modelUsage === null || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return { diagnostics: "xai-stream-model-mismatch" };
   const modelUsageEntries = Object.entries(modelUsage as Record<string, unknown>);
-  if (modelUsageEntries.length !== 1 || !isSelectedOrBuildModel(modelUsageEntries[0]?.[0], modelId)) return { diagnostics: "xai-stream-model-mismatch" };
-  const usageDetails = modelUsageEntries[0]?.[1];
-  if (usageDetails === null || typeof usageDetails !== "object" || Array.isArray(usageDetails)) return { diagnostics: "xai-stream-usage-invalid" };
-  if (typeof resultRecord.result !== "string" || resultRecord.result.trim() === "" || terminalAssistantText !== resultRecord.result) {
+  if (modelUsageEntries.length > 0) {
+    if (modelUsageEntries.length !== 1 || !isSelectedOrBuildModel(modelUsageEntries[0]?.[0], modelId)) return { diagnostics: "xai-stream-model-mismatch" };
+    const usageDetails = modelUsageEntries[0]?.[1];
+    if (usageDetails === null || typeof usageDetails !== "object" || Array.isArray(usageDetails)) return { diagnostics: "xai-stream-usage-invalid" };
+  }
+  if (!hasOwn(resultRecord, "result") || typeof resultRecord.result !== "string" || resultRecord.result.trim() === "" || terminalAssistantText !== resultRecord.result) {
     return { diagnostics: "xai-stream-output-mismatch" };
   }
+  if (!hasOwn(resultRecord, "usage")) return { diagnostics: "xai-stream-usage-invalid" };
   const usage = parseTokenUsage(resultRecord.usage);
   if (usage === undefined) return { diagnostics: "xai-stream-usage-invalid" };
   return { parsed: { output: resultRecord.result, observedModelId: modelId, usage } };

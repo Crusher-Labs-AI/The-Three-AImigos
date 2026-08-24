@@ -38,10 +38,9 @@ const claudeModelUsage = {
   maxOutputTokens: 64_000
 };
 
-// The exact field set Claude Code emits for `--print --output-format json`, taken from the CLI's
-// own result schema. It reports the model only through `modelUsage` keys, never as a top-level
-// `model` field, so an adapter that requires `model` can never verify a real Claude response.
-const claudeCodeResult = (result: string, extra: Record<string, unknown> = {}): string => JSON.stringify({
+// Complete literal SDKResultSuccess fixture, grounded in the installed Claude Agent SDK 0.3.220
+// declaration. This intentionally does not share field lists or builders with production code.
+const claudeCodeSuccessEnvelope = (result: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   type: "result",
   subtype: "success",
   duration_ms: 3120,
@@ -51,12 +50,54 @@ const claudeCodeResult = (result: string, extra: Record<string, unknown> = {}): 
   result,
   stop_reason: "end_turn",
   total_cost_usd: 0.0009,
-  usage: { input_tokens: 11, cache_read_input_tokens: 0, output_tokens: 1 },
-  modelUsage: { "claude-fable-5": claudeModelUsage },
+  usage: {
+    cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 0,
+    inference_geo: "us-west",
+    input_tokens: 11,
+    iterations: [],
+    output_tokens: 1,
+    output_tokens_details: { thinking_tokens: 0 },
+    server_tool_use: { web_fetch_requests: 0, web_search_requests: 0 },
+    service_tier: "standard",
+    speed: "standard"
+  },
+  modelUsage: { "claude-fable-5": { ...claudeModelUsage } },
   permission_denials: [],
   uuid: "6c9d1f6e-63ec-4b2e-93a2-9d1a2fd4d1bb",
   session_id: "a0f1c8f4-0a2f-4c53-9f4c-2c0a1f7b6d31",
   ...extra
+});
+
+const claudeCodeResult = (result: string, extra: Record<string, unknown> = {}): string =>
+  JSON.stringify(claudeCodeSuccessEnvelope(result, extra));
+
+const claudeCodeResultForModel = (modelId: string, result: string, extra: Record<string, unknown> = {}): string =>
+  claudeCodeResult(result, { modelUsage: { [modelId]: { ...claudeModelUsage } }, ...extra });
+
+function recordAtPath(root: Record<string, unknown>, path: readonly string[]): Record<string, unknown> {
+  let current: unknown = root;
+  for (const segment of path) {
+    if (current === null || typeof current !== "object" || Array.isArray(current)) throw new Error(`Expected record at ${path.join(".")}`);
+    current = (current as Record<string, unknown>)[segment];
+  }
+  if (current === null || typeof current !== "object" || Array.isArray(current)) throw new Error(`Expected record at ${path.join(".")}`);
+  return current as Record<string, unknown>;
+}
+
+async function invokeEnvelope(envelope: Record<string, unknown>, modelId = "claude-fable-5") {
+  const h = harness([ok(JSON.stringify(envelope))]);
+  return h.adapter.invoke({ role: "auditor", modelId, cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+}
+
+const invalidInvocation = (modelId = "claude-fable-5") => ({
+  provider: "anthropic" as const,
+  role: "auditor" as const,
+  modelId,
+  state: "malformed-response" as const,
+  diagnostics: "provider-output-invalid" as const,
+  recovery: ["retry" as const]
 });
 
 describe("Anthropic adapter", () => {
@@ -68,6 +109,48 @@ describe("Anthropic adapter", () => {
     expect(JSON.stringify(status)).not.toMatch(/email|orgId|token|example\.com|secret/i);
   });
 
+  it.each([
+    ["loggedIn", true, "authenticated"],
+    ["loggedIn", false, "unauthenticated"],
+    ["authenticated", true, "authenticated"],
+    ["authenticated", false, "unauthenticated"]
+  ] as const)("uses an owned, boolean %s authentication field", async (field, value, auth) => {
+    const h = harness([ok("1.0.0"), ok(JSON.stringify({ [field]: value }))]);
+
+    await expect(h.adapter.detect({ cwd: "C:/repo", runProcess: h.run }))
+      .resolves.toMatchObject({ installed: true, auth, recovery: auth === "authenticated" ? [] : ["authenticate"] });
+  });
+
+  it.each(["loggedIn", "authenticated"] as const)("does not trust inherited %s authentication evidence", async field => {
+    const h = harness([ok("1.0.0"), ok("{}")]);
+
+    const status = await withPollutedObjectPrototype({ [field]: true }, () =>
+      h.adapter.detect({ cwd: "C:/repo", runProcess: h.run }));
+
+    expect(status).toMatchObject({ installed: true, auth: "unknown", recovery: ["authenticate"] });
+  });
+
+  it.each([
+    ["loggedIn", "true"],
+    ["loggedIn", 1],
+    ["loggedIn", null],
+    ["authenticated", "authenticated"],
+    ["authenticated", 1],
+    ["authenticated", null]
+  ] as const)("does not certify malformed owned %s authentication evidence", async (field, value) => {
+    const h = harness([ok("1.0.0"), ok(JSON.stringify({ [field]: value }))]);
+
+    await expect(h.adapter.detect({ cwd: "C:/repo", runProcess: h.run }))
+      .resolves.toMatchObject({ installed: true, auth: "unknown", recovery: ["authenticate"] });
+  });
+
+  it("does not certify contradictory owned authentication evidence", async () => {
+    const h = harness([ok("1.0.0"), ok('{"loggedIn":true,"authenticated":false}')]);
+
+    await expect(h.adapter.detect({ cwd: "C:/repo", runProcess: h.run }))
+      .resolves.toMatchObject({ installed: true, auth: "unknown", recovery: ["authenticate"] });
+  });
+
   it("returns no invented models and safely validates without a billable probe", async () => {
     const h = harness([ok("1.0.0"), ok('{"loggedIn":true}')]);
     await expect(h.adapter.discoverModels({ cwd: "C:/repo", runProcess: h.run })).resolves.toEqual([]);
@@ -76,7 +159,7 @@ describe("Anthropic adapter", () => {
   });
 
   it("verifies the supported model only through an explicitly approved read-only probe", async () => {
-    const h = harness([ok("1.0.0"), ok('{"loggedIn":true}'), ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-opus-4-8","result":"OK"}')]);
+    const h = harness([ok("1.0.0"), ok('{"loggedIn":true}'), ok(claudeCodeResultForModel("claude-opus-4-8", "OK"))]);
     await expect(h.adapter.validateModel("claude-opus-4-8", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-opus-4-8", availability: "verified", recovery: [] });
     expect(h.requests.map(request => request.args)).toEqual([["--version"], ["auth", "status"], ["--print", "--model", "claude-opus-4-8", "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--tools", "Read,Glob,Grep", "--permission-mode", "plan"]]);
@@ -84,7 +167,7 @@ describe("Anthropic adapter", () => {
   });
 
   it("verifies another documented Claude version with the exact selected model", async () => {
-    const h = harness([ok("1.0.0"), ok('{"loggedIn":true}'), ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-sonnet-5","result":"OK"}')]);
+    const h = harness([ok("1.0.0"), ok('{"loggedIn":true}'), ok(claudeCodeResultForModel("claude-sonnet-5", "OK"))]);
     await expect(h.adapter.validateModel("claude-sonnet-5", { allowBillableProbe: true, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-sonnet-5", availability: "verified", recovery: [] });
     expect(h.requests.at(-1)?.args).toEqual(["--print", "--model", "claude-sonnet-5", "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--tools", "Read,Glob,Grep", "--permission-mode", "plan"]);
@@ -131,6 +214,293 @@ describe("Anthropic adapter", () => {
       "--setting-sources", "", "--strict-mcp-config",
       "--tools", "Read,Glob,Grep,Edit,Write,Bash"
     ]);
+    expect(result).toMatchObject({ state: "completed", output: '{"role":"architect"}' });
+  });
+
+  it.each([
+    "type",
+    "subtype",
+    "duration_ms",
+    "duration_api_ms",
+    "is_error",
+    "num_turns",
+    "result",
+    "stop_reason",
+    "total_cost_usd",
+    "usage",
+    "modelUsage",
+    "permission_denials",
+    "uuid",
+    "session_id"
+  ])("rejects a success envelope missing its own required %s field", async field => {
+    const envelope = claudeCodeSuccessEnvelope("answer");
+    Reflect.deleteProperty(envelope, field);
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each([
+    "type",
+    "subtype",
+    "duration_ms",
+    "duration_api_ms",
+    "is_error",
+    "num_turns",
+    "result",
+    "stop_reason",
+    "total_cost_usd",
+    "usage",
+    "modelUsage",
+    "permission_denials",
+    "uuid",
+    "session_id"
+  ])("rejects a success envelope whose required %s field is inherited", async field => {
+    const envelope = claudeCodeSuccessEnvelope("answer");
+    const inherited = envelope[field];
+    Reflect.deleteProperty(envelope, field);
+
+    const result = await withPollutedObjectPrototype({ [field]: inherited }, () => invokeEnvelope(envelope));
+
+    expect(result).toEqual(invalidInvocation());
+  });
+
+  it.each([
+    { name: "usage.cache_creation", ownerPath: ["usage"], field: "cache_creation" },
+    { name: "usage.cache_creation_input_tokens", ownerPath: ["usage"], field: "cache_creation_input_tokens" },
+    { name: "usage.cache_read_input_tokens", ownerPath: ["usage"], field: "cache_read_input_tokens" },
+    { name: "usage.inference_geo", ownerPath: ["usage"], field: "inference_geo" },
+    { name: "usage.input_tokens", ownerPath: ["usage"], field: "input_tokens" },
+    { name: "usage.iterations", ownerPath: ["usage"], field: "iterations" },
+    { name: "usage.output_tokens", ownerPath: ["usage"], field: "output_tokens" },
+    { name: "usage.output_tokens_details", ownerPath: ["usage"], field: "output_tokens_details" },
+    { name: "usage.server_tool_use", ownerPath: ["usage"], field: "server_tool_use" },
+    { name: "usage.service_tier", ownerPath: ["usage"], field: "service_tier" },
+    { name: "usage.speed", ownerPath: ["usage"], field: "speed" },
+    { name: "usage.cache_creation.ephemeral_1h_input_tokens", ownerPath: ["usage", "cache_creation"], field: "ephemeral_1h_input_tokens" },
+    { name: "usage.cache_creation.ephemeral_5m_input_tokens", ownerPath: ["usage", "cache_creation"], field: "ephemeral_5m_input_tokens" },
+    { name: "usage.output_tokens_details.thinking_tokens", ownerPath: ["usage", "output_tokens_details"], field: "thinking_tokens" },
+    { name: "usage.server_tool_use.web_fetch_requests", ownerPath: ["usage", "server_tool_use"], field: "web_fetch_requests" },
+    { name: "usage.server_tool_use.web_search_requests", ownerPath: ["usage", "server_tool_use"], field: "web_search_requests" },
+    { name: "modelUsage.inputTokens", ownerPath: ["modelUsage", "claude-fable-5"], field: "inputTokens" },
+    { name: "modelUsage.outputTokens", ownerPath: ["modelUsage", "claude-fable-5"], field: "outputTokens" },
+    { name: "modelUsage.cacheReadInputTokens", ownerPath: ["modelUsage", "claude-fable-5"], field: "cacheReadInputTokens" },
+    { name: "modelUsage.cacheCreationInputTokens", ownerPath: ["modelUsage", "claude-fable-5"], field: "cacheCreationInputTokens" },
+    { name: "modelUsage.webSearchRequests", ownerPath: ["modelUsage", "claude-fable-5"], field: "webSearchRequests" },
+    { name: "modelUsage.costUSD", ownerPath: ["modelUsage", "claude-fable-5"], field: "costUSD" },
+    { name: "modelUsage.contextWindow", ownerPath: ["modelUsage", "claude-fable-5"], field: "contextWindow" },
+    { name: "modelUsage.maxOutputTokens", ownerPath: ["modelUsage", "claude-fable-5"], field: "maxOutputTokens" }
+  ])("rejects a success envelope missing nested required $name", async ({ ownerPath, field }) => {
+    const envelope = claudeCodeSuccessEnvelope("answer");
+    Reflect.deleteProperty(recordAtPath(envelope, ownerPath), field);
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each([
+    { name: "usage.input_tokens", ownerPath: ["usage"], field: "input_tokens" },
+    { name: "usage.cache_creation.ephemeral_1h_input_tokens", ownerPath: ["usage", "cache_creation"], field: "ephemeral_1h_input_tokens" },
+    { name: "usage.output_tokens_details.thinking_tokens", ownerPath: ["usage", "output_tokens_details"], field: "thinking_tokens" },
+    { name: "usage.server_tool_use.web_fetch_requests", ownerPath: ["usage", "server_tool_use"], field: "web_fetch_requests" },
+    { name: "modelUsage.inputTokens", ownerPath: ["modelUsage", "claude-fable-5"], field: "inputTokens" },
+    { name: "modelUsage.costUSD", ownerPath: ["modelUsage", "claude-fable-5"], field: "costUSD" }
+  ])("rejects inherited nested required $name", async ({ ownerPath, field }) => {
+    const envelope = claudeCodeSuccessEnvelope("answer");
+    const owner = recordAtPath(envelope, ownerPath);
+    const inherited = owner[field];
+    Reflect.deleteProperty(owner, field);
+
+    const result = await withPollutedObjectPrototype({ [field]: inherited }, () => invokeEnvelope(envelope));
+
+    expect(result).toEqual(invalidInvocation());
+  });
+
+  it.each([
+    ["duration_ms", "3120"],
+    ["duration_api_ms", null],
+    ["num_turns", "1"],
+    ["result", { text: "answer" }],
+    ["stop_reason", 1],
+    ["total_cost_usd", "0.0009"],
+    ["usage", []],
+    ["modelUsage", []],
+    ["permission_denials", {}],
+    ["uuid", 7],
+    ["session_id", []]
+  ] as const)("rejects wrong-type required %s evidence", async (field, value) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", { [field]: value });
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each([
+    [[], "duration_ms", -1],
+    [[], "duration_api_ms", -1],
+    [[], "num_turns", 0],
+    [[], "num_turns", 1.5],
+    [[], "num_turns", Number.MAX_SAFE_INTEGER + 1],
+    [[], "total_cost_usd", -0.01],
+    [["usage"], "input_tokens", -1],
+    [["usage"], "output_tokens", 1.5],
+    [["usage"], "cache_creation_input_tokens", Number.MAX_SAFE_INTEGER + 1],
+    [["usage", "cache_creation"], "ephemeral_1h_input_tokens", -1],
+    [["usage", "output_tokens_details"], "thinking_tokens", -1],
+    [["usage", "server_tool_use"], "web_fetch_requests", -1],
+    [["modelUsage", "claude-fable-5"], "inputTokens", -1],
+    [["modelUsage", "claude-fable-5"], "costUSD", -1],
+    [["modelUsage", "claude-fable-5"], "contextWindow", 0],
+    [["modelUsage", "claude-fable-5"], "maxOutputTokens", 0]
+  ] as const)("rejects out-of-domain numeric evidence at %j.%s", async (ownerPath, field, value) => {
+    const envelope = claudeCodeSuccessEnvelope("answer");
+    recordAtPath(envelope, ownerPath)[field] = value;
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each([
+    ["cache_creation", null],
+    ["cache_creation", []],
+    ["iterations", {}],
+    ["output_tokens_details", []],
+    ["server_tool_use", "none"]
+  ] as const)("rejects the wrong container for usage.%s", async (field, value) => {
+    const envelope = claudeCodeSuccessEnvelope("answer");
+    recordAtPath(envelope, ["usage"])[field] = value;
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each([
+    {},
+    { type: "message", cache_creation: null, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, input_tokens: 1, output_tokens: 1 },
+    { type: "compaction", cache_creation: null, cache_creation_input_tokens: -1, cache_read_input_tokens: 0, input_tokens: 1, output_tokens: 1 },
+    { type: "unknown", cache_creation: null, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, input_tokens: 1, output_tokens: 1 }
+  ])("rejects malformed usage iteration evidence", async iteration => {
+    const envelope = claudeCodeSuccessEnvelope("answer");
+    recordAtPath(envelope, ["usage"]).iterations = [iteration];
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it("accepts every documented usage iteration arm", async () => {
+    const envelope = claudeCodeSuccessEnvelope("answer");
+    const common = { cache_creation: null, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, input_tokens: 1, output_tokens: 1 };
+    recordAtPath(envelope, ["usage"]).iterations = [
+      { ...common, type: "message", model: "claude-fable-5" },
+      { ...common, type: "compaction" },
+      { ...common, type: "advisor_message", model: "claude-fable-5" },
+      { ...common, type: "fallback_message", model: "claude-fable-5" }
+    ];
+
+    await expect(invokeEnvelope(envelope)).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each(["tool_name", "tool_use_id", "tool_input"])("rejects a permission denial missing its own %s field", async field => {
+    const envelope = claudeCodeSuccessEnvelope("answer", {
+      permission_denials: [{ tool_name: "Read", tool_use_id: "tool-1", tool_input: { path: "private" } }]
+    });
+    const denials = envelope.permission_denials as Record<string, unknown>[];
+    Reflect.deleteProperty(denials[0] as Record<string, unknown>, field);
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each(["tool_name", "tool_use_id", "tool_input"])("rejects an inherited permission-denial %s field", async field => {
+    const envelope = claudeCodeSuccessEnvelope("answer", {
+      permission_denials: [{ tool_name: "Read", tool_use_id: "tool-1", tool_input: { path: "private" } }]
+    });
+    const denials = envelope.permission_denials as Record<string, unknown>[];
+    const denial = denials[0] as Record<string, unknown>;
+    const inherited = denial[field];
+    Reflect.deleteProperty(denial, field);
+
+    const result = await withPollutedObjectPrototype({ [field]: inherited }, () => invokeEnvelope(envelope));
+
+    expect(result).toEqual(invalidInvocation());
+  });
+
+  it("accepts a complete permission denial without retaining its contents", async () => {
+    const envelope = claudeCodeSuccessEnvelope("answer", {
+      permission_denials: [{ tool_name: "Read", tool_use_id: "tool-secret", tool_input: { path: "permission-secret" } }]
+    });
+
+    const result = await invokeEnvelope(envelope);
+
+    expect(result).toMatchObject({ state: "completed", output: "answer" });
+    expect(JSON.stringify(result)).not.toMatch(/tool-secret|permission-secret/);
+  });
+
+  it("accepts valid optional SDKResultSuccess fields and ignores unknown extras", async () => {
+    const envelope = claudeCodeSuccessEnvelope("answer", {
+      ttft_ms: 10,
+      ttft_stream_ms: 11,
+      time_to_request_ms: 12,
+      user_message_uuid: "7f4aa734-23d6-4e4e-a64e-07f690387305",
+      request_sent_wall_ms: 1_700_000_000_000,
+      time_to_request_from_spawn_ms: 13,
+      warm_spare_claimed: false,
+      time_origin_ms: 1_700_000_000_000,
+      api_error_status: null,
+      deferred_tool_use: { id: "tool-1", name: "Read", input: { path: "opaque" } },
+      terminal_reason: "completed",
+      fast_mode_state: "off",
+      fast_mode_disabled_reason: "preference",
+      origin: { kind: "peer", from: "peer-1", name: "Peer", verifiedPeerPid: 42 },
+      structured_output: "opaque-without-schema",
+      future_sdk_field: { nested: true },
+      response_secret: "must-not-leak"
+    });
+
+    const result = await invokeEnvelope(envelope);
+
+    expect(result).toMatchObject({ state: "completed", output: "answer" });
+    expect(JSON.stringify(result)).not.toMatch(/opaque|future_sdk_field|response_secret|must-not-leak/);
+  });
+
+  it.each([
+    ["ttft_ms", -1],
+    ["ttft_stream_ms", "11"],
+    ["time_to_request_ms", -1],
+    ["user_message_uuid", 7],
+    ["request_sent_wall_ms", -1],
+    ["time_to_request_from_spawn_ms", -1],
+    ["warm_spare_claimed", "false"],
+    ["time_origin_ms", -1],
+    ["api_error_status", "500"],
+    ["deferred_tool_use", []],
+    ["terminal_reason", "unknown-terminal"],
+    ["fast_mode_state", "fast"],
+    ["fast_mode_disabled_reason", "other"],
+    ["origin", { kind: "peer" }]
+  ] as const)("rejects malformed optional %s evidence", async (field, value) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", { [field]: value });
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it.each([
+    ["uuid", "not-a-uuid"],
+    ["uuid", ""],
+    ["session_id", "   "]
+  ] as const)("rejects malformed %s identity metadata", async (field, value) => {
+    const envelope = claudeCodeSuccessEnvelope("answer", { [field]: value });
+
+    await expect(invokeEnvelope(envelope)).resolves.toEqual(invalidInvocation());
+  });
+
+  it("accepts a blank prose result only when a requested structured object is present", async () => {
+    const envelope = claudeCodeSuccessEnvelope("   ", { structured_output: { role: "architect" } });
+    const h = harness([ok(JSON.stringify(envelope))]);
+
+    const result = await h.adapter.invoke({
+      role: "architect",
+      modelId: "claude-fable-5",
+      cwd: "C:/repo",
+      prompt: "implement",
+      timeoutMs: 100,
+      readOnly: false,
+      outputSchema: '{"type":"object"}'
+    });
+
     expect(result).toMatchObject({ state: "completed", output: '{"role":"architect"}' });
   });
 
@@ -278,7 +648,7 @@ describe("Anthropic adapter", () => {
   });
 
   it("uses Claude plan mode with isolated, role-appropriate read tools", async () => {
-    const h = harness(Array.from({ length: 3 }, () => ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"normalized answer","email":"must-not-leak@example.com"}')));
+    const h = harness(Array.from({ length: 3 }, () => ok(claudeCodeResultForModel("claude-explicit", "normalized answer", { email: "must-not-leak@example.com" }))));
     const controller = new AbortController();
     const roles = ["architect", "visionary", "auditor"] as const;
     const results = await Promise.all(roles.map(role => h.adapter.invoke({ role, modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 1234, readOnly: true, cancelSignal: controller.signal })));
@@ -295,11 +665,14 @@ describe("Anthropic adapter", () => {
       timeoutMs: 1234,
       cancelSignal: controller.signal
     })));
-    expect(results).toEqual(roles.map(role => ({ provider: "anthropic", role, modelId: "claude-explicit", observedModelId: "claude-explicit", state: "completed", output: "normalized answer", usage: { inputTokens: 2, outputTokens: 5, totalTokens: 7, reporting: "partial-estimate" }, recovery: [] })));
+    expect(results).toEqual(roles.map(role => ({ provider: "anthropic", role, modelId: "claude-explicit", observedModelId: "claude-explicit", state: "completed", output: "normalized answer", usage: { inputTokens: 11, cachedInputTokens: 0, outputTokens: 1, reporting: "exact" }, recovery: [] })));
   });
 
   it("maps only Anthropic's structured usage fields without retaining the envelope", async () => {
-    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"answer","usage":{"input_tokens":10,"cache_read_input_tokens":3,"output_tokens":4,"total_tokens":14,"api_key":"must-not-leak"}}')]);
+    const complete = claudeCodeSuccessEnvelope("answer", { modelUsage: { "claude-explicit": claudeModelUsage } });
+    const usage = recordAtPath(complete, ["usage"]);
+    Object.assign(usage, { input_tokens: 10, cache_read_input_tokens: 3, output_tokens: 4, total_tokens: 14, api_key: "must-not-leak" });
+    const h = harness([ok(JSON.stringify(complete))]);
     const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
     expect(result).toMatchObject({ state: "completed", usage: { inputTokens: 10, cachedInputTokens: 3, outputTokens: 4, totalTokens: 14, reporting: "exact" } });
     expect(JSON.stringify(result)).not.toMatch(/api_key|must-not-leak/);
@@ -307,7 +680,7 @@ describe("Anthropic adapter", () => {
 
   it("forwards a copied explicit invocation environment", async () => {
     const environment = { ANTHROPIC_CONFIG_DIR: "C:/isolated" };
-    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"answer"}')]);
+    const h = harness([ok(claudeCodeResultForModel("claude-explicit", "answer"))]);
     await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true, environment });
     expect(h.requests[0]?.env).toEqual(environment);
     expect(h.requests[0]?.env).not.toBe(environment);
@@ -325,10 +698,7 @@ describe("Anthropic adapter", () => {
 
   it("reports a substituted top-level Anthropic identity as an identity mismatch without retaining it", async () => {
     const substitute = "claude-substitute-identity-secret";
-    const h = harness([ok(JSON.stringify({
-      type: "result", subtype: "success", is_error: false, model: substitute, result: "answer",
-      modelUsage: { "claude-explicit": claudeModelUsage }
-    }))]);
+    const h = harness([ok(claudeCodeResultForModel("claude-explicit", "answer", { model: substitute }))]);
     const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
     expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
     expect(JSON.stringify(result)).not.toContain(substitute);
@@ -442,7 +812,7 @@ describe("Anthropic adapter", () => {
   });
 
   it("reports an invalid Anthropic output as invalid output", async () => {
-    const h = harness([ok('{"type":"result","subtype":"success","is_error":false,"model":"claude-explicit","result":"   "}')]);
+    const h = harness([ok(claudeCodeResultForModel("claude-explicit", "   "))]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "claude-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
       .resolves.toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
   });

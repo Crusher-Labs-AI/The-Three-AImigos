@@ -92,6 +92,41 @@ describe("OpenAI adapter", () => {
   });
 
   it.each([
+    ["an own error", { error: { message: "sensitive-event-error" } }],
+    ["an own failed status", { status: "failed" }]
+  ])("rejects item.completed with %s without retaining the event or answer payload", async (_label, additions) => {
+    const stdout = [
+      JSON.stringify({
+        type: "item.completed",
+        item: { id: "item_message", type: "agent_message", text: "sensitive-answer" },
+        ...additions
+      }),
+      '{"type":"turn.completed","usage":{}}'
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "failed", diagnostics: "openai-stream-unsafe", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/sensitive-event-error|sensitive-answer/);
+  });
+
+  it.each([
+    ["a malformed agent item", { id: "item_message", type: "agent_message", error: { message: "nested-secret" } }],
+    ["an incoherent MCP arm", { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, result: null, error: { message: "nested-secret" }, status: "completed" }]
+  ])("preserves invalid nested-shape precedence over an unsafe item.completed envelope for %s", async (_label, item) => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item, error: { message: "event-secret" } }),
+      '{"type":"item.completed","item":{"id":"item_valid","type":"agent_message","text":"sensitive-answer"}}',
+      '{"type":"turn.completed","usage":{}}'
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/nested-secret|event-secret|sensitive-answer/);
+  });
+
+  it.each([
     ["reasoning", { id: "item_reasoning", type: "reasoning", text: "summary", error: null }],
     ["successful command", { id: "item_command", type: "command_execution", command: "pwd", aggregated_output: "C:/repo", exit_code: 0, status: "completed", error: null }],
     ["successful file change", { id: "item_file", type: "file_change", changes: [{ path: "README.md", kind: "update" }], status: "completed", error: null }],
@@ -143,8 +178,8 @@ describe("OpenAI adapter", () => {
 
   it("preserves harmless own metadata on agent-message and completed-turn success records", async () => {
     const stdout = [
-      JSON.stringify({ type: "item.completed", item: { id: "item_message", type: "agent_message", text: "answer", status: "completed", metadata: { sequence: 1 } } }),
-      JSON.stringify({ type: "turn.completed", usage: {}, status: "completed", metadata: { sequence: 2 } })
+      JSON.stringify({ type: "item.completed", item: { id: "item_message", type: "agent_message", text: "answer", status: "completed", metadata: { sequence: 1 } }, status: "completed", metadata: { sequence: 2 } }),
+      JSON.stringify({ type: "turn.completed", usage: {}, status: "completed", metadata: { sequence: 3 } })
     ].join("\n");
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
@@ -285,6 +320,40 @@ describe("OpenAI adapter", () => {
     await expect(harness([ok(stdout)]).adapter.invoke({
       role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
     })).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each([
+    ["a completed result", { result: { content: [], structured_content: null }, error: null, status: "completed" }],
+    ["a failed MCP-level result", { result: { content: [{ type: "text", text: "tool error" }], structured_content: null }, error: null, status: "failed" }],
+    ["a failed transport", { result: null, error: { message: "unavailable" }, status: "failed" }]
+  ])("accepts the producer-shaped MCP arm for %s as recoverable progress", async (_label, arm) => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item: { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, ...arm } }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"answer"}}',
+      '{"type":"turn.completed","usage":{}}'
+    ].join("\n");
+    await expect(harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    })).resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it.each([
+    ["completed with a transport error", { result: null, error: { message: "sensitive-mcp-error" }, status: "completed" }],
+    ["completed with both result and error", { result: { content: [], structured_content: null }, error: { message: "sensitive-mcp-error" }, status: "completed" }],
+    ["completed without a result", { result: null, error: null, status: "completed" }],
+    ["failed with both result and error", { result: { content: [], structured_content: null }, error: { message: "sensitive-mcp-error" }, status: "failed" }],
+    ["failed without either arm", { result: null, error: null, status: "failed" }]
+  ])("rejects an MCP item that is %s without retaining tool or answer payloads", async (_label, arm) => {
+    const stdout = [
+      JSON.stringify({ type: "item.completed", item: { id: "item_mcp", type: "mcp_tool_call", server: "repo", tool: "read", arguments: {}, ...arm } }),
+      '{"type":"item.completed","item":{"id":"item_message","type":"agent_message","text":"sensitive-answer"}}',
+      '{"type":"turn.completed","usage":{}}'
+    ].join("\n");
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-event", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/sensitive-mcp-error|sensitive-answer/);
   });
 
   it.each([

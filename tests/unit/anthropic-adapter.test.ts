@@ -314,8 +314,8 @@ describe("Anthropic adapter", () => {
 });
 
   it.each([
-    [{ ...ok(), timedOut: true }, ["retry"]],
-    [{ ...ok(), canceled: true }, ["retry"]],
+    [{ ...ok(), exitCode: 1, timedOut: true }, ["retry"]],
+    [{ ...ok(), exitCode: 1, canceled: true }, ["retry"]],
     [{ ...ok(), exitCode: 1 }, ["install-provider"]]
   ] as const)("classifies the first Claude version probe recovery precisely", async (versionResult, recovery) => {
     const h = harness([versionResult]);
@@ -324,7 +324,7 @@ describe("Anthropic adapter", () => {
     expect(h.requests.map(request => request.args)).toEqual([["--version"]]);
   });
 
-  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("preserves interrupted Claude version recovery during model validation", async versionResult => {
+  it.each([{ ...ok(), exitCode: 1, timedOut: true }, { ...ok(), exitCode: 1, canceled: true }])("preserves interrupted Claude version recovery during model validation", async versionResult => {
     const h = harness([versionResult]);
     await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "claude-fable-5", availability: "unavailable", recovery: ["retry"] });

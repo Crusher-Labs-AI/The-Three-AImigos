@@ -218,7 +218,7 @@ describe("xAI adapter and default registry", () => {
     expect(h.requests).toHaveLength(1);
   });
 
-  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("prescribes retry when xAI detection is interrupted", async processResult => {
+  it.each([{ ...ok(), exitCode: 1, timedOut: true }, { ...ok(), exitCode: 1, canceled: true }])("prescribes retry when xAI detection is interrupted", async processResult => {
     const h = harness([processResult]);
     await expect(createXAIAdapter(h.run).detect({ cwd: "C:/repo", runProcess: h.run })).resolves.toMatchObject({ auth: "unknown", recovery: ["retry"] });
   });
@@ -597,7 +597,7 @@ describe("xAI adapter and default registry", () => {
     expect(() => createDefaultProviderRegistry([createXAIAdapter(), createXAIAdapter()])).toThrow(/duplicate/i);
 });
 
-  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("preserves interrupted Grok version recovery during model validation", async versionResult => {
+  it.each([{ ...ok(), exitCode: 1, timedOut: true }, { ...ok(), exitCode: 1, canceled: true }])("preserves interrupted Grok version recovery during model validation", async versionResult => {
     const h = harness([versionResult]);
     await expect(createXAIAdapter(h.run).validateModel("grok-4.6", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
       .resolves.toEqual({ modelId: "grok-4.6", availability: "unavailable", recovery: ["retry"] });

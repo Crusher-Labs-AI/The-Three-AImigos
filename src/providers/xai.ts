@@ -1,5 +1,6 @@
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
 import { isOfficialModel } from "../catalog/official-models.js";
+import type { ProviderDiagnosticCode } from "./diagnostics.js";
 import { parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
 import type {
   ModelAccess,
@@ -34,6 +35,10 @@ interface ParsedStream {
   observedModelId: string;
   usage: ProviderTokenUsage;
 }
+
+type StreamParseResult = { parsed: ParsedStream } | { diagnostics: ProviderDiagnosticCode };
+type StreamRecordsResult = { records: Record<string, unknown>[] } | { diagnostics: ProviderDiagnosticCode };
+type AssistantTextResult = { text: string; terminal: boolean } | { diagnostics: ProviderDiagnosticCode };
 
 function versionFrom(value: string): string | undefined {
   return value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
@@ -130,63 +135,70 @@ function helpSupportsInvocation(help: string, request: ProviderInvocation): bool
   return required.every(name => names.has(name));
 }
 
-function streamRecords(stdout: string): Record<string, unknown>[] | undefined {
+function streamRecords(stdout: string): StreamRecordsResult {
   const lines = stdout.split(/\r?\n/);
   if (lines.at(-1) === "") lines.pop();
-  if (lines.length === 0 || lines.some(line => line === "")) return undefined;
+  if (lines.length === 0 || lines.some(line => line === "")) return { diagnostics: "xai-stream-invalid-json" };
   const records: Record<string, unknown>[] = [];
   try {
     for (const line of lines) {
       const value: unknown = JSON.parse(line);
-      if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+      if (value === null || typeof value !== "object" || Array.isArray(value)) return { diagnostics: "xai-stream-invalid-json" };
       records.push(value as Record<string, unknown>);
     }
   } catch {
-    return undefined;
+    return { diagnostics: "xai-stream-invalid-json" };
   }
-  return records;
+  return { records };
 }
 
-function textFromAssistant(record: Record<string, unknown>, modelId: string): { text: string; terminal: boolean } | undefined {
+function isSelectedOrBuildModel(reportedModelId: unknown, selectedModelId: string): boolean {
+  return reportedModelId === selectedModelId || reportedModelId === `${selectedModelId}-build`;
+}
+
+function textFromAssistant(record: Record<string, unknown>, modelId: string): AssistantTextResult {
   const message = record.message;
-  if (message === null || typeof message !== "object" || Array.isArray(message)) return undefined;
+  if (message === null || typeof message !== "object" || Array.isArray(message)) return { diagnostics: "xai-stream-terminal-invalid" };
   const messageRecord = message as Record<string, unknown>;
-  if (messageRecord.model !== modelId || !Array.isArray(messageRecord.content)) return undefined;
-  if (messageRecord.stop_reason !== "tool_use" && messageRecord.stop_reason !== "end_turn") return undefined;
+  if (!isSelectedOrBuildModel(messageRecord.model, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
+  if (!Array.isArray(messageRecord.content)) return { diagnostics: "xai-stream-terminal-invalid" };
+  if (messageRecord.stop_reason !== "tool_use" && messageRecord.stop_reason !== "end_turn") return { diagnostics: "xai-stream-terminal-invalid" };
   let text = "";
   for (const block of messageRecord.content) {
-    if (block === null || typeof block !== "object" || Array.isArray(block)) return undefined;
+    if (block === null || typeof block !== "object" || Array.isArray(block)) return { diagnostics: "xai-stream-terminal-invalid" };
     const content = block as Record<string, unknown>;
     if (content.type === "text") {
-      if (typeof content.text !== "string") return undefined;
+      if (typeof content.text !== "string") return { diagnostics: "xai-stream-terminal-invalid" };
       text += content.text;
     }
   }
   return { text, terminal: messageRecord.stop_reason === "end_turn" };
 }
 
-function parseGrokStream(stdout: string, modelId: string): ParsedStream | undefined {
-  const records = streamRecords(stdout);
-  if (records === undefined) return undefined;
+function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
+  const recordsResult = streamRecords(stdout);
+  if ("diagnostics" in recordsResult) return recordsResult;
+  const { records } = recordsResult;
   let initialized = false;
   let terminalAssistantText: string | undefined;
   let resultRecord: Record<string, unknown> | undefined;
 
   for (const record of records) {
-    if (resultRecord !== undefined || typeof record.type !== "string") return undefined;
+    if (resultRecord !== undefined || typeof record.type !== "string") return { diagnostics: "xai-stream-invalid-order" };
     if (record.type === "system") {
       if (record.subtype === "init") {
-        if (initialized || record.model !== modelId) return undefined;
+        if (initialized) return { diagnostics: "xai-stream-invalid-order" };
+        if (!isSelectedOrBuildModel(record.model, modelId)) return { diagnostics: "xai-stream-model-mismatch" };
         initialized = true;
-      } else if (record.subtype !== "compact_boundary" || !initialized) return undefined;
+      } else if (record.subtype !== "compact_boundary" || !initialized) return { diagnostics: "xai-stream-invalid-order" };
       continue;
     }
-    if (!initialized) return undefined;
+    if (!initialized) return { diagnostics: "xai-stream-invalid-order" };
     if (record.type === "assistant") {
       const assistant = textFromAssistant(record, modelId);
-      if (assistant === undefined) return undefined;
+      if ("diagnostics" in assistant) return assistant;
       if (assistant.terminal) {
-        if (terminalAssistantText !== undefined) return undefined;
+        if (terminalAssistantText !== undefined) return { diagnostics: "xai-stream-terminal-invalid" };
         terminalAssistantText = assistant.text;
       }
       continue;
@@ -196,7 +208,7 @@ function parseGrokStream(stdout: string, modelId: string): ParsedStream | undefi
       resultRecord = record;
       continue;
     }
-    return undefined;
+    return { diagnostics: "xai-stream-invalid-order" };
   }
 
   if (
@@ -204,19 +216,20 @@ function parseGrokStream(stdout: string, modelId: string): ParsedStream | undefi
     || resultRecord.subtype !== "success"
     || resultRecord.is_error !== false
     || resultRecord.stop_reason !== "end_turn"
-  ) return undefined;
-  let output: string | undefined;
-  if (
-    typeof resultRecord.result === "string"
-    && resultRecord.result.trim() !== ""
-    && terminalAssistantText === resultRecord.result
-  ) {
-    output = resultRecord.result;
+  ) return { diagnostics: "xai-stream-terminal-invalid" };
+  if (terminalAssistantText === undefined) return { diagnostics: "xai-stream-terminal-invalid" };
+  const modelUsage = resultRecord.modelUsage;
+  if (modelUsage === null || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return { diagnostics: "xai-stream-model-mismatch" };
+  const modelUsageEntries = Object.entries(modelUsage as Record<string, unknown>);
+  if (modelUsageEntries.length !== 1 || !isSelectedOrBuildModel(modelUsageEntries[0]?.[0], modelId)) return { diagnostics: "xai-stream-model-mismatch" };
+  const usageDetails = modelUsageEntries[0]?.[1];
+  if (usageDetails === null || typeof usageDetails !== "object" || Array.isArray(usageDetails)) return { diagnostics: "xai-stream-usage-invalid" };
+  if (typeof resultRecord.result !== "string" || resultRecord.result.trim() === "" || terminalAssistantText !== resultRecord.result) {
+    return { diagnostics: "xai-stream-output-mismatch" };
   }
-  if (typeof output !== "string" || output.trim() === "") return undefined;
   const usage = parseTokenUsage(resultRecord.usage);
-  if (usage === undefined) return undefined;
-  return { output, observedModelId: modelId, usage };
+  if (usage === undefined) return { diagnostics: "xai-stream-usage-invalid" };
+  return { parsed: { output: resultRecord.result, observedModelId: modelId, usage } };
 }
 
 function requestOptions(context: ProviderContext, requestTimeoutMs = detectionTimeoutMs) {
@@ -308,8 +321,8 @@ export function createXAIAdapter(invokeProcess: ProviderProcessRunner = defaultR
     if (result.timedOut) return { ...base, state: "timed-out", recovery: ["retry"] };
     if (result.exitCode !== 0) return { ...base, state: "failed", recovery: ["retry"] };
     const parsed = parseGrokStream(result.stdout, modelId);
-    if (parsed === undefined) return { ...base, state: "malformed-response", recovery: ["retry"] };
-    return { ...base, observedModelId: parsed.observedModelId, state: "completed", output: parsed.output, usage: parsed.usage, recovery: [] };
+    if ("diagnostics" in parsed) return { ...base, state: "malformed-response", diagnostics: parsed.diagnostics, recovery: ["retry"] };
+    return { ...base, observedModelId: parsed.parsed.observedModelId, state: "completed", output: parsed.parsed.output, usage: parsed.parsed.usage, recovery: [] };
   }
 
   async function validateModel(modelId: string, options: { allowBillableProbe: boolean; context: ProviderContext }): Promise<ModelAccess> {

@@ -47,6 +47,20 @@ function grokStream(modelId = "grok-4.6", output = "answer", structuredOutput?: 
   ].map(value => JSON.stringify(value)).join("\n");
 }
 
+function grokLiveMixedIdentityStream(output = "answer"): string {
+  return [
+    { type: "system", subtype: "init", session_id: "session", apiKeySource: "oauth", model: "grok-4.6", cwd: "C:/repo", permissionMode: "dontAsk", tools: [], slash_commands: [], mcp_servers: [], skills: [], uuid: "init" },
+    { type: "assistant", message: { id: "message", type: "message", role: "assistant", model: "grok-4.6-build", content: [{ type: "text", text: output }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 0 } }, parent_tool_use_id: null, session_id: "session", uuid: "assistant" },
+    { type: "result", subtype: "success", is_error: false, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: output, stop_reason: "end_turn", total_cost_usd: 0, usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 2, cache_creation_input_tokens: 0 }, modelUsage: { "grok-4.6-build": { inputTokens: 10, outputTokens: 4 } }, session_id: "session", uuid: "result" }
+  ].map(value => JSON.stringify(value)).join("\n");
+}
+
+function mutateGrokStream(mutate: (records: Record<string, unknown>[]) => void): string {
+  const records = grokStream().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
+  mutate(records);
+  return records.map(record => JSON.stringify(record)).join("\n");
+}
+
 describe("xAI adapter and default registry", () => {
   it("reports missing xAI as optional-unavailable", async () => {
     const h = harness([{ ...ok(), exitCode: 1 }]);
@@ -310,6 +324,57 @@ describe("xAI adapter and default registry", () => {
     const h = harness([ok(grokHelp), ok(grokStream("grok-4.6", "  answer\n"))]);
     const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
     expect(result).toMatchObject({ state: "completed", output: "  answer\n", observedModelId: "grok-4.6" });
+  });
+
+  it("accepts the live selected-alias and build-identity stream", async () => {
+    const h = harness([ok(grokHelp), ok(grokLiveMixedIdentityStream())]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it.each(["grok-4.6", "grok-4.6-build"])("accepts a stream reporting the exact selected or build identity %s", async reportedModelId => {
+    const h = harness([ok(grokHelp), ok(grokStream(reportedModelId))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+  });
+
+  it.each(["grok-4.3", "grok-4.6-build-extra"])("rejects substituted xAI identity %s", async reportedModelId => {
+    const h = harness([ok(grokHelp), ok(grokStream(reportedModelId))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+  });
+
+  it.each([
+    ["initialization", (records: Record<string, unknown>[]) => delete records[0]?.model],
+    ["terminal assistant", (records: Record<string, unknown>[]) => {
+      const message = records[1]?.message;
+      if (message !== null && typeof message === "object" && !Array.isArray(message)) delete (message as Record<string, unknown>).model;
+    }],
+    ["result model usage", (records: Record<string, unknown>[]) => delete records[2]?.modelUsage]
+  ])("rejects a missing %s identity", async (_frame, mutate) => {
+    const h = harness([ok(grokHelp), ok(mutateGrokStream(mutate))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+  });
+
+  it.each([
+    ["invalid JSON", "not-json", "xai-stream-invalid-json"],
+    ["invalid order", mutateGrokStream(records => records.reverse()), "xai-stream-invalid-order"],
+    ["invalid terminal", mutateGrokStream(records => {
+      const message = records[1]?.message;
+      if (message !== null && typeof message === "object" && !Array.isArray(message)) (message as Record<string, unknown>).stop_reason = "refusal";
+    }), "xai-stream-terminal-invalid"],
+    ["output mismatch", mutateGrokStream(records => { const result = records[2]; if (result !== undefined) result.result = "different"; }), "xai-stream-output-mismatch"],
+    ["invalid usage", mutateGrokStream(records => { const result = records[2]; if (result !== undefined) result.usage = {}; }), "xai-stream-usage-invalid"]
+  ])("returns the narrow diagnostic for %s", async (_name, stdout, diagnostics) => {
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics });
   });
 
   it("fails closed when Grok reports a different model", async () => {

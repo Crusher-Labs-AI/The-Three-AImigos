@@ -347,6 +347,28 @@ describe("xAI adapter and default registry", () => {
       .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
   });
 
+  it.each(["grok-4.3", "grok-4.6-build-extra"])("rejects a substituted terminal assistant identity %s after selected initialization", async reportedModelId => {
+    const stdout = mutateGrokStream(records => {
+      const message = records[1]?.message;
+      if (message !== null && typeof message === "object" && !Array.isArray(message)) (message as Record<string, unknown>).model = reportedModelId;
+    });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+  });
+
+  it.each(["grok-4.3", "grok-4.6-build-extra"])("rejects a substituted result model usage identity %s after selected frames", async reportedModelId => {
+    const stdout = mutateGrokStream(records => {
+      const result = records[2];
+      if (result !== undefined) result.modelUsage = { [reportedModelId]: { inputTokens: 10, outputTokens: 4 } };
+    });
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
+  });
+
   it.each([
     ["initialization", (records: Record<string, unknown>[]) => delete records[0]?.model],
     ["terminal assistant", (records: Record<string, unknown>[]) => {

@@ -108,6 +108,45 @@ describe("Anthropic adapter", () => {
     expect(result).toMatchObject({ state: "completed", output: '{"role":"architect"}' });
   });
 
+  it.each([
+    { shape: "prose", kind: "null", error: null, secret: undefined },
+    { shape: "prose", kind: "primitive", error: "provider-denied-prose-secret", secret: "provider-denied-prose-secret" },
+    { shape: "prose", kind: "object", error: { message: "provider-denied-prose-object-secret" }, secret: "provider-denied-prose-object-secret" },
+    { shape: "structured", kind: "null", error: null, secret: undefined },
+    { shape: "structured", kind: "primitive", error: "provider-denied-structured-secret", secret: "provider-denied-structured-secret" },
+    { shape: "structured", kind: "object", error: { message: "provider-denied-structured-object-secret" }, secret: "provider-denied-structured-object-secret" }
+  ])("rejects a contradictory $shape Claude success envelope carrying a $kind error field", async ({ shape, error, secret }) => {
+    const h = harness([ok(claudeCodeResult("answer", {
+      ...(shape === "structured" ? { structured_output: { role: "architect" } } : {}),
+      error
+    }))]);
+    const invocation: ProviderInvocation = {
+      role: "auditor",
+      modelId: "claude-fable-5",
+      cwd: "C:/repo",
+      prompt: "audit",
+      timeoutMs: 100,
+      readOnly: true,
+      ...(shape === "structured" ? { outputSchema: '{"type":"object"}' } : {})
+    };
+
+    const result = await h.adapter.invoke(invocation);
+
+    expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-fable-5", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
+    if (secret !== undefined) expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  it("keeps an explicit model contradiction causal when provider error evidence is also present", async () => {
+    const substitute = "claude-substitute-identity-secret";
+    const denied = "provider-denied-secret";
+    const h = harness([ok(claudeCodeResult("answer", { model: substitute, error: { message: denied } }))]);
+
+    const result = await h.adapter.invoke({ role: "auditor", modelId: "claude-fable-5", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
+
+    expect(result).toEqual({ provider: "anthropic", role: "auditor", modelId: "claude-fable-5", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
+    expect(JSON.stringify(result)).not.toMatch(/substitute-identity|provider-denied/);
+  });
+
   it("does not fall back to Claude prose when structured output is missing", async () => {
     const h = harness([ok(claudeCodeResult("Unvalidated prose"))]);
     const invocation = {

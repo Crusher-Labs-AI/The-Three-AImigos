@@ -133,6 +133,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
       if (!success) return { ...base, state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] };
       const identity = observedAnthropicModel(envelope, request.modelId);
       if (identity === "contradiction") return { ...base, state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] };
+      if (Object.prototype.hasOwnProperty.call(envelope, "error")) return { ...base, state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] };
       const output = request.outputSchema === undefined
         ? typeof envelope.result === "string" && envelope.result.trim() !== "" ? envelope.result : undefined
         : structuredOutput(envelope);

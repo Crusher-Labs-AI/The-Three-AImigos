@@ -267,7 +267,9 @@ function activityFor(event: DashboardEvent, sequence: number, at: string): Dashb
         category: "provider",
         text: `${roleNames[event.role]} provider call failed`,
         role: event.role,
-        phase: event.phase
+        phase: event.phase,
+        state: event.state,
+        ...(event.diagnostic === undefined ? {} : { diagnostic: event.diagnostic })
       };
     case "role-completed":
       return {
@@ -287,7 +289,9 @@ function activityFor(event: DashboardEvent, sequence: number, at: string): Dashb
         category: "role",
         text: `${roleNames[event.role]} failed during ${event.phase}`,
         role: event.role,
-        phase: event.phase
+        phase: event.phase,
+        state: event.state,
+        ...(event.diagnostic === undefined ? {} : { diagnostic: event.diagnostic })
       };
     case "handoff-recorded":
       return {

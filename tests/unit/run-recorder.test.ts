@@ -13,7 +13,8 @@ import type {
 import {
   FullRunRecordSchema,
   recordFullRun,
-  recordRunSummary
+  recordRunSummary,
+  RunSummaryRecordSchema
 } from "../../src/runtime/run-recorder.js";
 
 const roots: string[] = [];
@@ -90,7 +91,6 @@ function completedInvocation(invocation: ProviderInvocation): ProviderInvocation
       files: ["src/index.ts"],
       verification: ["npm test with workflow-secret"]
     }),
-    diagnostics: "OPENAI_API_KEY=workflow-secret",
     recovery: []
   };
 }
@@ -173,6 +173,25 @@ async function readJson(path: string): Promise<unknown> {
 }
 
 describe("privacy-preserving run records", () => {
+  it("parses legacy summaries that do not include diagnostics", () => {
+    expect(RunSummaryRecordSchema.parse({
+      runId: "run-legacy-summary",
+      startedAt: "2026-08-13T12:00:00.000Z",
+      completedAt: "2026-08-13T12:00:03.000Z",
+      profile: "focused",
+      roles: [{
+        role: "architect",
+        provider: "anthropic",
+        model: "claude-opus-4-8",
+        availability: "verified"
+      }],
+      filePaths: ["src/index.ts"],
+      verdict: null,
+      state: "completed",
+      errorCategory: null
+    })).not.toHaveProperty("diagnostics");
+  });
+
   it("constructs summary records from an allowlist and omits all supplied content", async () => {
     const root = await temporaryRoot();
 
@@ -674,7 +693,7 @@ describe("workflow run recording", () => {
       modelId: invocation.modelId,
       observedModelId: invocation.modelId,
       state: "failed",
-      diagnostics: "Authorization: Bearer failure-secret",
+      diagnostics: "provider-invocation-failed",
       recovery: ["retry"]
     }));
 
@@ -747,7 +766,6 @@ describe("workflow run recording", () => {
         observedModelId: invocation.modelId,
         state: "completed",
         output: "not json: password=provider-secret",
-        diagnostics: "Authorization: Bearer diagnostics-secret",
         recovery: []
       })),
       disclose: vi.fn(),
@@ -806,7 +824,7 @@ describe("workflow run recording", () => {
                 modelId: invocation.modelId,
                 observedModelId: invocation.modelId,
                 state: "failed",
-                diagnostics: "Authorization: Bearer correction-failure-secret",
+                diagnostics: "provider-invocation-failed",
                 recovery: ["retry"]
               });
             }

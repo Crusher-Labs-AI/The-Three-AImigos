@@ -11,9 +11,11 @@ import {
 } from "../config/schema.js";
 import {
   AuditorVerdictSchema,
+  WorkflowPhaseSchema,
   WorkflowStateSchema,
   type WorkflowState
 } from "../orchestration/contracts.js";
+import { ProviderDiagnosticCodeSchema } from "../providers/diagnostics.js";
 import { ProviderTokenUsageSchema } from "../providers/token-usage.js";
 import { redactSensitiveText } from "./redact.js";
 
@@ -26,6 +28,7 @@ const RunIdSchema = z.string()
   .refine(value => !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/iu.test(value));
 const TimestampSchema = z.iso.datetime();
 const MAX_ROLE_RECORDS = 1_000;
+const MAX_DIAGNOSTIC_RECORDS = 100;
 const MAX_FILE_PATHS = 10_000;
 const MAX_FULL_RECORD_ARRAY = 10_000;
 const MAX_FULL_RECORD_KEYS = 10_000;
@@ -58,6 +61,22 @@ export const RunRoleRecordSchema = z.object({
   provider: ProviderIdSchema,
   model: SafeTextSchema,
   availability: z.enum(["verified", "known"])
+}).strict();
+
+export const RunDiagnosticRecordSchema = z.object({
+  role: RoleIdSchema,
+  provider: ProviderIdSchema,
+  model: SafeTextSchema,
+  phase: WorkflowPhaseSchema,
+  state: z.enum([
+    "failed",
+    "timed-out",
+    "malformed-response",
+    "canceled",
+    "unsupported-command-surface",
+    "permission-denied"
+  ]),
+  code: ProviderDiagnosticCodeSchema
 }).strict();
 
 export const RunErrorCategorySchema = z.enum([
@@ -99,7 +118,8 @@ export const RunSummaryRecordSchema = z.object({
   verdict: AuditorVerdictSchema.nullable(),
   state: WorkflowStateSchema,
   errorCategory: RunErrorCategorySchema.nullable(),
-  usage: ProviderTokenUsageSchema.optional()
+  usage: ProviderTokenUsageSchema.optional(),
+  diagnostics: z.array(RunDiagnosticRecordSchema).max(MAX_DIAGNOSTIC_RECORDS).optional()
 }).strict().superRefine((record, context) => {
   if (Date.parse(record.completedAt) < Date.parse(record.startedAt)) {
     context.addIssue({
@@ -162,6 +182,7 @@ export const FullRunRecordSchema = z.object({
 });
 
 export type RunSummaryRecord = z.infer<typeof RunSummaryRecordSchema>;
+export type RunDiagnosticRecord = z.infer<typeof RunDiagnosticRecordSchema>;
 export type FullRunRecord = z.infer<typeof FullRunRecordSchema>;
 
 interface SummaryInput {
@@ -280,6 +301,28 @@ function constructUsage(input: unknown): z.infer<typeof ProviderTokenUsageSchema
   });
 }
 
+function constructDiagnostic(input: unknown): RunDiagnosticRecord {
+  const source = plainObject(input, "Run diagnostic");
+  requireOnlyFields(source, ["role", "provider", "model", "phase", "state", "code"], "Run diagnostic");
+  return RunDiagnosticRecordSchema.parse({
+    role: dataProperty(source, "role", "Run diagnostic"),
+    provider: dataProperty(source, "provider", "Run diagnostic"),
+    model: redactSensitiveText(SafeTextSchema.parse(dataProperty(source, "model", "Run diagnostic"))),
+    phase: dataProperty(source, "phase", "Run diagnostic"),
+    state: dataProperty(source, "state", "Run diagnostic"),
+    code: dataProperty(source, "code", "Run diagnostic")
+  });
+}
+
+const diagnosticRoleOrder = { architect: 0, auditor: 1, visionary: 2 } as const;
+
+function compareDiagnostics(left: RunDiagnosticRecord, right: RunDiagnosticRecord): number {
+  return diagnosticRoleOrder[left.role] - diagnosticRoleOrder[right.role]
+    || left.phase.localeCompare(right.phase)
+    || left.state.localeCompare(right.state)
+    || left.code.localeCompare(right.code);
+}
+
 function constructSummary(input: unknown): SummaryInput {
   const source = plainObject(input, "Run summary");
   const roles = dataArray(dataProperty(source, "roles", "Run summary"), "Run roles", MAX_ROLE_RECORDS)
@@ -287,6 +330,12 @@ function constructSummary(input: unknown): SummaryInput {
   const filePaths = dataArray(dataProperty(source, "filePaths", "Run summary"), "Run file paths", MAX_FILE_PATHS)
     .map(path => RelativeFilePathSchema.parse(redactSensitiveText(RelativeFilePathSchema.parse(path))));
   const usageInput = dataProperty(source, "usage", "Run summary", false);
+  const diagnosticsInput = dataProperty(source, "diagnostics", "Run summary", false);
+  const diagnostics = diagnosticsInput === undefined || !Array.isArray(diagnosticsInput)
+    ? undefined
+    : dataArray(diagnosticsInput, "Run diagnostics", MAX_DIAGNOSTIC_RECORDS)
+      .map(constructDiagnostic)
+      .sort(compareDiagnostics);
   const record = RunSummaryRecordSchema.parse({
     runId: dataProperty(source, "runId", "Run summary"),
     startedAt: dataProperty(source, "startedAt", "Run summary"),
@@ -297,7 +346,8 @@ function constructSummary(input: unknown): SummaryInput {
     verdict: dataProperty(source, "verdict", "Run summary"),
     state: dataProperty(source, "state", "Run summary"),
     errorCategory: dataProperty(source, "errorCategory", "Run summary"),
-    ...(usageInput === undefined ? {} : { usage: constructUsage(usageInput) })
+    ...(usageInput === undefined ? {} : { usage: constructUsage(usageInput) }),
+    ...(diagnostics === undefined ? {} : { diagnostics })
   });
   return { retention: RetentionSchema.parse(dataProperty(source, "retention", "Run summary")), record };
 }

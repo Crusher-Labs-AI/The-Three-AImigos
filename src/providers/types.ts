@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ProviderIdSchema, type ProviderId, type RoleId } from "../config/schema.js";
 import type { ProcessRequest, ProcessResult } from "../runtime/process-runner.js";
+import type { ProviderDiagnosticCode } from "./diagnostics.js";
 import type { ProviderTokenUsage } from "./token-usage.js";
 
 export type { ProviderId, RoleId } from "../config/schema.js";
@@ -86,7 +87,7 @@ export interface ProviderInvocationResult {
   state: ProviderInvocationState;
   output?: string;
   usage?: ProviderTokenUsage;
-  diagnostics?: string;
+  diagnostics?: ProviderDiagnosticCode;
   recovery: readonly RecoveryState[];
 }
 

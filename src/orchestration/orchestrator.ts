@@ -10,6 +10,10 @@ import {
 import { isOfficialModel } from "../catalog/official-models.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import {
+  ProviderDiagnosticCodeSchema,
+  type ProviderDiagnosticCode
+} from "../providers/diagnostics.js";
+import {
   recoveryStates,
   type ProviderAdapter,
   type ProviderInvocation,
@@ -26,6 +30,7 @@ import {
 } from "../dashboard/contracts.js";
 import {
   recordRunSummary as defaultRecordRunSummary,
+  type RunDiagnosticRecord,
   type RunSummaryRecord
 } from "../runtime/run-recorder.js";
 import {
@@ -69,7 +74,7 @@ const ProviderInvocationResultSchema = z.object({
   ]),
   output: z.string().optional(),
   usage: ProviderTokenUsageSchema.optional(),
-  diagnostics: z.string().optional(),
+  diagnostics: ProviderDiagnosticCodeSchema.optional(),
   recovery: z.array(z.enum(recoveryStates))
 }).strict();
 
@@ -141,6 +146,7 @@ interface WorkflowDependencies {
 }
 
 type DashboardEventEmitter = (event: DashboardEvent) => Promise<void>;
+type DashboardFailureEvent = Extract<DashboardEvent, { type: "provider-call-failed" | "role-failed" }>;
 
 const maximumQueuedDashboardEvents = 100;
 
@@ -283,7 +289,8 @@ function summaryFor(
   result: WorkflowResult,
   startedAt: string,
   completedAt: string,
-  usages: readonly ProviderTokenUsage[]
+  usages: readonly ProviderTokenUsage[],
+  diagnostics: readonly RunDiagnosticRecord[]
 ): RunSummaryRecord & { retention: WorkflowRequest["config"]["retention"] } {
   const aggregateUsage = usages.length === 0 ? undefined : aggregateProviderTokenUsage(usages);
   const usage = aggregateUsage?.reporting === "not-reported" && aggregateUsage.coverage === undefined
@@ -305,7 +312,16 @@ function summaryFor(
     verdict: auditorVerdict(result),
     state: result.state,
     errorCategory: errorCategoryForState(result.state),
-    ...(usage === undefined ? {} : { usage })
+    ...(usage === undefined ? {} : { usage }),
+    ...(diagnostics.length === 0 ? {} : {
+      diagnostics: [...diagnostics].sort((left, right) => {
+        const order = { architect: 0, auditor: 1, visionary: 2 } as const;
+        return order[left.role] - order[right.role]
+          || left.phase.localeCompare(right.phase)
+          || left.state.localeCompare(right.state)
+          || left.code.localeCompare(right.code);
+      })
+    })
   });
 }
 
@@ -316,6 +332,15 @@ function isTerminalDashboardEvent(event: DashboardEvent): boolean {
     || event.type === "role-failed"
     || event.type === "workflow-completed"
     || event.type === "workflow-failed";
+}
+
+function compareFailureDashboardEvents(left: DashboardFailureEvent, right: DashboardFailureEvent): number {
+  const roleOrder = { architect: 0, auditor: 1, visionary: 2 } as const;
+  return roleOrder[left.role] - roleOrder[right.role]
+    || left.phase.localeCompare(right.phase)
+    || left.state.localeCompare(right.state)
+    || (left.diagnostic ?? "").localeCompare(right.diagnostic ?? "")
+    || (left.type === "provider-call-failed" ? 0 : 1) - (right.type === "provider-call-failed" ? 0 : 1);
 }
 
 export function createDashboardEventEmitter(
@@ -502,7 +527,8 @@ async function executeWorkflow(
   request: WorkflowRequest,
   dependencies: WorkflowDependencies,
   observer: DashboardEventEmitter | undefined,
-  usages: ProviderTokenUsage[]
+  usages: ProviderTokenUsage[],
+  diagnostics: RunDiagnosticRecord[]
 ): Promise<WorkflowResult> {
   const expectedCalls = expectedProviderCalls(request);
   if (observer !== undefined) {
@@ -551,6 +577,7 @@ async function executeWorkflow(
   let disagreements: Disagreement[] = [];
   let auditRounds = 0;
   let writeTail = Promise.resolve();
+  let deferredFailureDashboardEvents: DashboardFailureEvent[] | undefined;
 
   const finish = (state: WorkflowState, recovery: readonly RecoveryState[] = []): WorkflowResult => deepFreeze(WorkflowResultSchema.parse({
     runId: request.runId,
@@ -626,23 +653,34 @@ async function executeWorkflow(
     const failRole = async (
       state: InvocationFailureState,
       recovery: RecoveryState[],
-      usage?: ProviderTokenUsage
+      usage?: ProviderTokenUsage,
+      diagnostic: ProviderDiagnosticCode = "provider-invocation-failed"
     ): Promise<InvocationFailure> => {
       const recordedUsage = usage ?? { reporting: "not-reported" as const };
       recordProviderUsage(recordedUsage);
+      diagnostics.push({
+        role,
+        provider: assignment.provider,
+        model: assignment.model,
+        phase,
+        state,
+        code: diagnostic
+      });
       if (observer !== undefined) {
+        const failureEvents: DashboardFailureEvent[] = [];
         if (providerCallDispatched) {
-          await emitDashboardEvent(observer, {
+          failureEvents.push({
             type: "provider-call-failed",
             runId: request.runId,
             role,
             provider: assignment.provider,
             model: assignment.model,
             phase,
-            state
+            state,
+            diagnostic
           });
         }
-        await emitDashboardEvent(observer, {
+        failureEvents.push({
           type: "role-failed",
           runId: request.runId,
           role,
@@ -650,8 +688,14 @@ async function executeWorkflow(
           model: assignment.model,
           phase,
           state,
-          ...(providerCallDispatched ? { usage: recordedUsage } : {})
+          ...(providerCallDispatched ? { usage: recordedUsage } : {}),
+          diagnostic
         });
+        if (deferredFailureDashboardEvents !== undefined) {
+          deferredFailureDashboardEvents.push(...failureEvents);
+        } else {
+          for (const event of failureEvents) await emitDashboardEvent(observer, event);
+        }
       }
       return { ok: false, state, recovery };
     };
@@ -725,7 +769,7 @@ async function executeWorkflow(
     try {
       invocationResult = ProviderInvocationResultSchema.parse(rawResult);
     } catch {
-      return failRole("malformed-response", ["retry", "reconfigure-role"]);
+      return failRole("malformed-response", ["retry", "reconfigure-role"], undefined, "provider-result-invalid");
     }
     if (
       invocationResult.provider !== assignment.provider
@@ -733,16 +777,23 @@ async function executeWorkflow(
       || invocationResult.modelId !== assignment.model
       || (invocationResult.observedModelId !== undefined && invocationResult.observedModelId !== assignment.model)
     ) {
-      return failRole("malformed-response", ["retry", "reconfigure-role"], invocationResult.usage);
+      return failRole("malformed-response", ["retry", "reconfigure-role"], invocationResult.usage, "provider-identity-mismatch");
     }
     if (invocationResult.state !== "completed") {
       const recovery = invocationResult.state === "malformed-response"
         ? uniqueRecovery(invocationResult.recovery, ["retry", "reconfigure-role"])
         : uniqueRecovery(invocationResult.recovery);
-      return failRole(invocationResult.state, recovery, invocationResult.usage);
+      return failRole(
+        invocationResult.state,
+        recovery,
+        invocationResult.usage,
+        invocationResult.diagnostics ?? (invocationResult.state === "malformed-response"
+          ? "provider-output-invalid"
+          : "provider-invocation-failed")
+      );
     }
     if (invocationResult.output === undefined || invocationResult.recovery.length !== 0) {
-      return failRole("malformed-response", ["retry", "reconfigure-role"], invocationResult.usage);
+      return failRole("malformed-response", ["retry", "reconfigure-role"], invocationResult.usage, "provider-output-invalid");
     }
 
     let response: RoleResponse;
@@ -762,7 +813,7 @@ async function executeWorkflow(
         })
       });
     } catch {
-      return failRole("malformed-response", ["retry", "reconfigure-role"], invocationResult.usage);
+      return failRole("malformed-response", ["retry", "reconfigure-role"], invocationResult.usage, "role-response-invalid");
     }
     for (const file of response.files) observedFiles.add(file);
     recordProviderUsage(invocationResult.usage);
@@ -878,7 +929,19 @@ async function executeWorkflow(
     return plan.requiresAudit ? auditAndCorrect() : finish("completed");
   }
 
-  const analysisOutcomes = await Promise.all(plan.analysisRoles.map(role => invokeRole(role, "analysis")));
+  const fullCouncilFailureEvents: DashboardFailureEvent[] = [];
+  deferredFailureDashboardEvents = fullCouncilFailureEvents;
+  let analysisOutcomes: InvocationOutcome[];
+  try {
+    analysisOutcomes = await Promise.all(plan.analysisRoles.map(role => invokeRole(role, "analysis")));
+  } finally {
+    deferredFailureDashboardEvents = undefined;
+  }
+  if (observer !== undefined) {
+    for (const event of fullCouncilFailureEvents.sort(compareFailureDashboardEvents)) {
+      await emitDashboardEvent(observer, event);
+    }
+  }
   for (const outcome of analysisOutcomes) {
     if (outcome.ok) responses.push(outcome.response);
   }
@@ -915,8 +978,9 @@ export async function runWorkflow(
   const recordRunSummary = dependencies.recordRunSummary ?? defaultRecordRunSummary;
   const observer = createDashboardEventEmitter(dependencies.onEvent);
   const usages: ProviderTokenUsage[] = [];
+  const diagnostics: RunDiagnosticRecord[] = [];
   const startedAt = safeTimestamp(now);
-  const result = await executeWorkflow(request, dependencies, observer, usages);
+  const result = await executeWorkflow(request, dependencies, observer, usages, diagnostics);
 
   const terminalDetails = {
     runId: request.runId,
@@ -945,7 +1009,7 @@ export async function runWorkflow(
     const completedAt = safeTimestamp(now);
     if (completedAt !== undefined) {
       try {
-        await recordRunSummary(request.projectRoot, summaryFor(request, result, startedAt, completedAt, usages));
+        await recordRunSummary(request.projectRoot, summaryFor(request, result, startedAt, completedAt, usages, diagnostics));
       } catch {
         // Recording is best-effort and must not change or repeat workflow execution.
       }

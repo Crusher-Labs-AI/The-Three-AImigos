@@ -335,6 +335,162 @@ describe("workflow orchestration", () => {
     });
   });
 
+  it("retains an allowlisted provider diagnostic in failed dashboard activity and the summary", async () => {
+    const summaries: unknown[] = [];
+    const workflow = request(config("focused"), { focusedRole: "architect" });
+    const observe = createDashboardObserver(workflow.projectRoot, workflow);
+    const registry = registryFor((provider, invocation) => Promise.resolve({
+      provider,
+      role: invocation.role,
+      modelId: invocation.modelId,
+      observedModelId: invocation.modelId,
+      state: "failed",
+      diagnostics: "provider-invocation-failed",
+      recovery: ["retry"]
+    }));
+
+    const result = await runWorkflow(workflow, {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      },
+      onEvent: observe
+    });
+
+    expect(result.state).toBe("failed");
+    await waitForTerminalDashboard(workflow.projectRoot);
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(workflow.projectRoot), "utf8")
+    ) as unknown);
+    expect(snapshot.activity.filter(activity => activity.type === "provider-call-failed" || activity.type === "role-failed"))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ state: "failed", diagnostic: "provider-invocation-failed" }),
+        expect.objectContaining({ state: "failed", diagnostic: "provider-invocation-failed" })
+      ]));
+    expect(summaries).toEqual([expect.objectContaining({
+      diagnostics: [expect.objectContaining({
+        role: "architect",
+        provider: "anthropic",
+        model: "claude-opus-4-8",
+        phase: "execution",
+        state: "failed",
+        code: "provider-invocation-failed"
+      })]
+    })]);
+  });
+
+  it("replaces arbitrary provider diagnostic text without persisting it", async () => {
+    const diagnosticText = "Authorization: Bearer adapter-diagnostic-secret";
+    const summaries: unknown[] = [];
+    const events: DashboardEvent[] = [];
+    const registry = registryFor((provider, invocation) => Promise.resolve({
+      provider,
+      role: invocation.role,
+      modelId: invocation.modelId,
+      observedModelId: invocation.modelId,
+      state: "failed",
+      diagnostics: diagnosticText,
+      recovery: ["retry"]
+    } as unknown as ProviderInvocationResult));
+
+    const result = await runWorkflow(request(config("focused"), {
+      focusedRole: "architect"
+    }), {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      },
+      onEvent: event => { events.push(event); }
+    });
+
+    expect(result.state).toBe("malformed-response");
+    expect(events.filter(event => event.type === "provider-call-failed" || event.type === "role-failed"))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ diagnostic: "provider-result-invalid" }),
+        expect.objectContaining({ diagnostic: "provider-result-invalid" })
+      ]));
+    expect(summaries).toEqual([expect.objectContaining({
+      diagnostics: [expect.objectContaining({ code: "provider-result-invalid" })]
+    })]);
+    expect(JSON.stringify({ events, summaries })).not.toContain(diagnosticText);
+  });
+
+  it("sorts retained Full Council failure diagnostics by role despite concurrent completion", async () => {
+    const summaries: unknown[] = [];
+    const events: DashboardEvent[] = [];
+    const workflow = request(config("full-council"));
+    const observe = createDashboardObserver(workflow.projectRoot, workflow);
+    const delays: Record<RoleId, number> = { architect: 30, auditor: 10, visionary: 20 };
+    const diagnostics: Record<RoleId, "provider-invocation-failed" | "provider-output-invalid" | "role-response-invalid"> = {
+      architect: "role-response-invalid",
+      auditor: "provider-output-invalid",
+      visionary: "provider-invocation-failed"
+    };
+    const registry = registryFor((provider, invocation) => new Promise(resolve => {
+      setTimeout(() => {
+        resolve({
+          provider,
+          role: invocation.role,
+          modelId: invocation.modelId,
+          observedModelId: invocation.modelId,
+          state: "failed",
+          diagnostics: diagnostics[invocation.role],
+          recovery: ["retry"]
+        });
+      }, delays[invocation.role]);
+    }));
+
+    const result = await runWorkflow(workflow, {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      },
+      onEvent: event => {
+        events.push(event);
+        return observe(event);
+      }
+    });
+
+    expect(result.state).toBe("failed");
+    await waitForTerminalDashboard(workflow.projectRoot);
+    expect(events.filter(event => event.type === "provider-call-failed" || event.type === "role-failed")
+      .map(event => `${event.type}:${event.role}`))
+      .toEqual([
+        "provider-call-failed:architect",
+        "role-failed:architect",
+        "provider-call-failed:auditor",
+        "role-failed:auditor",
+        "provider-call-failed:visionary",
+        "role-failed:visionary"
+      ]);
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(workflow.projectRoot), "utf8")
+    ) as unknown);
+    expect(snapshot.activity.filter(activity => activity.type === "provider-call-failed" || activity.type === "role-failed")
+      .map(activity => `${activity.type}:${activity.role ?? "unknown"}`))
+      .toEqual([
+        "provider-call-failed:architect",
+        "role-failed:architect",
+        "provider-call-failed:auditor",
+        "role-failed:auditor",
+        "provider-call-failed:visionary",
+        "role-failed:visionary"
+      ]);
+    expect(summaries).toEqual([expect.objectContaining({
+      diagnostics: [
+        expect.objectContaining({ role: "architect", code: "role-response-invalid" }),
+        expect.objectContaining({ role: "auditor", code: "provider-output-invalid" }),
+        expect.objectContaining({ role: "visionary", code: "provider-invocation-failed" })
+      ]
+    })]);
+  });
+
   it("retains valid usage reported by a dispatched provider failure", async () => {
     const invocations: ProviderInvocation[] = [];
     const summaries: unknown[] = [];
@@ -918,8 +1074,7 @@ describe("workflow orchestration", () => {
             risks: ["Regression risk"],
             nextAction: "Add the missing authorization check",
             verification: ["npm test -- authorization"]
-          })),
-          diagnostics: "RAW_PROVIDER_OUTPUT_SECRET"
+          }))
         });
       }
       return Promise.resolve(completed(provider, invocation));
@@ -961,8 +1116,7 @@ describe("workflow orchestration", () => {
           nextAction: `${invocation.role} next action`,
           verification: [`${invocation.role} verification`],
           ...(invocation.role === "auditor" ? { verdict: "APPROVED" } : {})
-        })),
-        diagnostics: "RAW_PROVIDER_OUTPUT_SECRET"
+        }))
       });
     });
 

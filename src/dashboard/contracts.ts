@@ -6,6 +6,7 @@ import {
   WorkflowPhaseSchema,
   WorkflowStateSchema
 } from "../orchestration/contracts.js";
+import { ProviderDiagnosticCodeSchema } from "../providers/diagnostics.js";
 import { ProviderTokenUsageSchema } from "../providers/token-usage.js";
 import { recoveryStates } from "../providers/types.js";
 
@@ -53,7 +54,8 @@ export const DashboardEventSchema = z.discriminatedUnion("type", [
       "canceled",
       "unsupported-command-surface",
       "permission-denied"
-    ])
+    ]),
+    diagnostic: ProviderDiagnosticCodeSchema.optional()
   }).strict(),
   z.object({
     type: z.literal("role-completed"),
@@ -72,7 +74,8 @@ export const DashboardEventSchema = z.discriminatedUnion("type", [
       "unsupported-command-surface",
       "permission-denied"
     ]),
-    usage: ProviderTokenUsageSchema.optional()
+    usage: ProviderTokenUsageSchema.optional(),
+    diagnostic: ProviderDiagnosticCodeSchema.optional()
   }).strict(),
   z.object({
     type: z.literal("handoff-recorded"),
@@ -141,6 +144,15 @@ export const DashboardActivitySchema = z.object({
   text: z.string().trim().min(1).max(128),
   role: RoleIdSchema.optional(),
   phase: WorkflowPhaseSchema.optional(),
+  state: z.enum([
+    "failed",
+    "timed-out",
+    "malformed-response",
+    "canceled",
+    "unsupported-command-surface",
+    "permission-denied"
+  ]).optional(),
+  diagnostic: ProviderDiagnosticCodeSchema.optional(),
   verdict: AuditorVerdictSchema.optional()
 }).strict();
 

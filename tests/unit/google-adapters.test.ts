@@ -30,6 +30,36 @@ describe("Google adapters", () => {
     expect(JSON.stringify(result)).not.toMatch(/credential|must-not-leak/);
   });
 
+  it("rejects substitute-only Gemini statistics instead of estimating usage", async () => {
+    const h = harness([ok('{"response":"answer","stats":{"models":{"gemini-2.5-flash":{"tokens":{"input":10,"output":4,"total":14}}}}}')]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
+  });
+
+  it("accepts selected Gemini statistics alongside documented auxiliary statistics", async () => {
+    const h = harness([ok('{"response":"answer","stats":{"models":{"gemini-3.5-flash":{"tokens":{"input":10,"cached":2,"output":4,"total":14}},"gemini-2.5-flash":{"tokens":{"input":99,"output":99,"total":198}}}}}')]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "completed", output: "answer", usage: { inputTokens: 10, cachedInputTokens: 2, outputTokens: 4, totalTokens: 14, reporting: "exact" }, recovery: [] });
+  });
+
+  it("rejects auxiliary Gemini statistics when the selected entry is invalid", async () => {
+    const h = harness([ok('{"response":"answer","stats":{"models":{"gemini-3.5-flash":null,"gemini-2.5-flash":{"tokens":{"input":99,"output":99,"total":198}}}}}')]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
+  });
+
+  it("rejects selected top-level Gemini identity with substitute-only statistics", async () => {
+    const h = harness([ok('{"response":"answer","model":"gemini-3.5-flash","stats":{"models":{"gemini-2.5-flash":{"tokens":{"input":10,"output":4,"total":14}}}}}')]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
+  });
+
+  it("rejects substituted top-level Gemini identity with selected statistics", async () => {
+    const h = harness([ok('{"response":"answer","model":"gemini-2.5-flash","stats":{"models":{"gemini-3.5-flash":{"tokens":{"input":10,"output":4,"total":14}}}}}')]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "malformed-response", diagnostics: "provider-identity-mismatch", recovery: ["retry"] });
+  });
+
   it("detects installed Gemini without making a billable auth probe", async () => {
     const h = harness([ok("gemini 0.51.0")]);
     // No `health` field: the Gemini CLI cannot report authentication, so the state is
@@ -173,7 +203,7 @@ describe("Google adapters", () => {
     expect(result).toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "completed", output: "  answer\n", usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5, reporting: "partial-estimate" }, recovery: [] });
   });
 
-  it("accepts Gemini's documented JSON response without a model field", async () => {
+  it("accepts an identity-free documented Gemini JSON response", async () => {
     const h = harness([ok('{"response":"answer"}')]);
     await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
       .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-3.5-flash", state: "completed", output: "answer", usage: { inputTokens: 2, outputTokens: 2, totalTokens: 4, reporting: "partial-estimate" }, recovery: [] });

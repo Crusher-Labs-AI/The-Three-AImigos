@@ -25,6 +25,52 @@ async function withTempDirectory<T>(action: (cwd: string) => Promise<T>): Promis
 }
 
 describe("OpenAI adapter", () => {
+  it("exposes safe diagnostics for malformed JSONL and receipt mismatches", async () => withTempDirectory(async cwd => {
+    const malformed = await harness([ok("{broken-openai-stream")]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd, prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(malformed).toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-json" });
+
+    const receiptFixture = "receipt-fixture-must-not-leak";
+    const streamFixture = "stream-fixture-must-not-leak";
+    const run: ProviderProcessRunner = async request => {
+      const receiptIndex = request.args.indexOf("--output-last-message");
+      const receiptPath = request.args[receiptIndex + 1];
+      if (receiptIndex >= 0 && receiptPath !== undefined) await writeFile(receiptPath, receiptFixture, "utf8");
+      return ok(`${JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: streamFixture } })}\n{"type":"turn.completed"}`);
+    };
+    const mismatch = await createOpenAIAdapter(run).invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd, prompt: "audit", timeoutMs: 100, readOnly: true, outputSchema: '{"type":"string"}'
+    });
+    expect(mismatch).toMatchObject({ state: "malformed-response", diagnostics: "openai-receipt-mismatch" });
+    expect(JSON.stringify(mismatch)).not.toMatch(/receipt-fixture-must-not-leak|stream-fixture-must-not-leak/);
+  }));
+
+  it.each([
+    ["invalid JSON", "{sensitive-invalid-json", "malformed-response", "openai-stream-invalid-json"],
+    ["invalid event shape", "[]", "malformed-response", "openai-stream-invalid-event"],
+    ["invalid ordering", '{"type":"turn.completed"}\n{"type":"thread.updated"}', "malformed-response", "openai-stream-invalid-order"],
+    ["unsafe event", '{"type":"error","message":"sensitive-unsafe-event"}', "failed", "openai-stream-unsafe"],
+    ["unsafe item", '{"type":"item.completed","item":{"type":"error","message":"sensitive-unsafe-item"}}', "failed", "openai-stream-unsafe"],
+    ["missing terminal", '{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}', "malformed-response", "openai-stream-terminal-missing"],
+    ["missing message", '{"type":"turn.completed"}', "malformed-response", "openai-stream-message-missing"],
+    ["blank message", '{"type":"item.completed","item":{"type":"agent_message","text":"  "}}\n{"type":"turn.completed"}', "malformed-response", "openai-stream-message-blank"]
+  ] as const)("returns the narrowest diagnostic for %s without serializing stream text", async (_label, stdout, state, diagnostics) => {
+    const result = await harness([ok(stdout)]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state, diagnostics });
+    expect(JSON.stringify(result)).not.toMatch(/sensitive-invalid-json|sensitive-unsafe-event|sensitive-unsafe-item|partial/);
+  });
+
+  it("keeps a successful OpenAI result diagnostic-free", async () => {
+    const result = await harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}')]).adapter.invoke({
+      role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true
+    });
+    expect(result).toMatchObject({ state: "completed", output: "answer" });
+    expect(result).not.toHaveProperty("diagnostics");
+  });
+
   it("detects version then safe auth and redacts identity-shaped fields", async () => {
     const h = harness([ok("codex-cli 2.4.6"), ok("Logged in as person@example.com\nOrganization: secret")]);
     const status = await h.adapter.detect({ cwd: "C:/repo", runProcess: h.run });
@@ -312,20 +358,20 @@ describe("OpenAI adapter", () => {
     const h = harness([{ ...ok(stdout), ...flags }]);
 
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-5.6-sol", cwd: "C:/repo", prompt: "Reply with exactly OK.", timeoutMs: 60_000, readOnly: true }))
-      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-5.6-sol", state: expectedState, recovery: ["retry"] });
+      .resolves.toMatchObject({ provider: "openai", role: "auditor", modelId: "gpt-5.6-sol", state: expectedState, recovery: ["retry"] });
   });
 
   it("does not complete a failed OpenAI turn after an agent message", async () => {
     const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"must not escape"}}\n{"type":"turn.failed","error":{"message":"private"}}')]);
     const result = await h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
-    expect(result).toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", recovery: ["retry"] });
+    expect(result).toMatchObject({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", diagnostics: "openai-stream-unsafe", recovery: ["retry"] });
     expect(JSON.stringify(result)).not.toMatch(/escape|private/);
   });
 
   it("does not complete a truncated OpenAI stream without turn.completed", async () => {
     const h = harness([ok('{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}')]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "malformed-response", recovery: ["retry"] });
+      .resolves.toMatchObject({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "malformed-response", diagnostics: "openai-stream-terminal-missing", recovery: ["retry"] });
   });
 
   it.each([
@@ -357,7 +403,7 @@ describe("OpenAI adapter", () => {
   ])("fails an OpenAI stream containing any error or reroute signal", async stdout => {
     const h = harness([ok(stdout)]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", recovery: ["retry"] });
+      .resolves.toMatchObject({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", diagnostics: "openai-stream-unsafe", recovery: ["retry"] });
   });
 
   // Verbatim diagnostic shapes captured from live `codex exec` probes against codex-cli
@@ -423,7 +469,7 @@ describe("OpenAI adapter", () => {
   ])("fails closed on OpenAI cancellation terminal %s", async type => {
     const h = harness([ok(`${JSON.stringify({ type })}\n{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n{"type":"turn.completed"}`)]);
     await expect(h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true }))
-      .resolves.toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", recovery: ["retry"] });
+      .resolves.toMatchObject({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state: "failed", diagnostics: "openai-stream-unsafe", recovery: ["retry"] });
   });
 
   it("permits normal lifecycle and progress items before a terminal event", async () => {
@@ -467,7 +513,7 @@ describe("OpenAI adapter", () => {
   ] as const)("normalizes process and malformed outcomes", async (processResult, state) => {
     const h = harness([processResult]);
     const result = await h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
-    expect(result).toEqual({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state, recovery: ["retry"] });
+    expect(result).toMatchObject({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state, recovery: ["retry"] });
     expect(JSON.stringify(result)).not.toMatch(/secret|broken/);
   });
 });

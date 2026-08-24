@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
 import { isOfficialModel } from "../catalog/official-models.js";
+import type { ProviderDiagnosticCode } from "./diagnostics.js";
 import { estimateVisibleTextUsage, parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
 import type {
   ModelAccess,
@@ -37,12 +38,13 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
 
 type CodexOutput =
   | { state: "completed"; output: string; observedModelId?: string; usage?: ProviderTokenUsage }
-  | { state: "failed" }
-  | { state: "malformed-response"; output?: string; observedModelId?: string; usage?: ProviderTokenUsage };
+  | { state: "failed"; diagnostics: ProviderDiagnosticCode }
+  | { state: "malformed-response"; diagnostics: ProviderDiagnosticCode; output?: string; observedModelId?: string; usage?: ProviderTokenUsage };
 
-function malformedCodexOutput(observedModelId?: string, usage?: ProviderTokenUsage, output?: string): CodexOutput {
+function malformedCodexOutput(diagnostics: ProviderDiagnosticCode, observedModelId?: string, usage?: ProviderTokenUsage, output?: string): CodexOutput {
   return {
     state: "malformed-response",
+    diagnostics,
     ...(output === undefined ? {} : { output }),
     ...(observedModelId === undefined ? {} : { observedModelId }),
     ...(usage === undefined ? {} : { usage })
@@ -87,10 +89,10 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
   let usage: ProviderTokenUsage | undefined;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
     let parsed: unknown;
-    try { parsed = JSON.parse(line); } catch { return malformedCodexOutput(); }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return malformedCodexOutput();
+    try { parsed = JSON.parse(line); } catch { return malformedCodexOutput("openai-stream-invalid-json"); }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return malformedCodexOutput("openai-stream-invalid-event");
     const event = parsed as Record<string, unknown>;
-    if (typeof event.type !== "string" || event.type.trim() === "") return malformedCodexOutput();
+    if (typeof event.type !== "string" || event.type.trim() === "") return malformedCodexOutput("openai-stream-invalid-event");
     if (turnCompleted || turnFailed) invalidOrder = true;
     if (unsafeEventType(event.type)) turnFailed = true;
     if (event.type === "turn.completed") {
@@ -115,9 +117,11 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
       }
     }
   }
-  if (turnFailed) return { state: "failed" };
-  if (invalidOrder || (!allowProgressMessages && messageCount > 1) || (output !== undefined && output.trim() === "")) return malformedCodexOutput(observedModelId, usage);
-  if (!turnCompleted || messageCount < 1 || output === undefined) return malformedCodexOutput(observedModelId, usage, output);
+  if (turnFailed) return { state: "failed", diagnostics: "openai-stream-unsafe" };
+  if (invalidOrder || (!allowProgressMessages && messageCount > 1)) return malformedCodexOutput("openai-stream-invalid-order", observedModelId, usage);
+  if (output !== undefined && output.trim() === "") return malformedCodexOutput("openai-stream-message-blank", observedModelId, usage);
+  if (!turnCompleted) return malformedCodexOutput("openai-stream-terminal-missing", observedModelId, usage, output);
+  if (messageCount < 1 || output === undefined) return malformedCodexOutput("openai-stream-message-missing", observedModelId, usage, output);
   return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }), ...(usage === undefined ? {} : { usage }) };
 }
 
@@ -168,10 +172,14 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
         const state = processState(result);
         const receipt = await readProbeReceipt(receiptPath);
         const parsed = codexOutput(result.stdout, request.outputSchema !== undefined);
-        if (receipt !== undefined && "output" in parsed && parsed.output !== receipt) return { ...base, state: "malformed-response", recovery: ["retry"] };
+        if (receipt !== undefined && "output" in parsed && parsed.output !== receipt) {
+          return { ...base, state: "malformed-response", diagnostics: "openai-receipt-mismatch", recovery: ["retry"] };
+        }
         const completedIsAuthoritative = options.isolatedProbe === true && state !== "canceled" && parsed.state === "completed";
-        if (state !== undefined && !completedIsAuthoritative) return { ...base, state, recovery: ["retry"] };
-        if (parsed.state !== "completed") return { ...base, state: parsed.state, recovery: ["retry"] };
+        if (state !== undefined && !completedIsAuthoritative) {
+          return { ...base, state, ...(parsed.state === "completed" ? {} : { diagnostics: parsed.diagnostics }), recovery: ["retry"] };
+        }
+        if (parsed.state !== "completed") return { ...base, state: parsed.state, diagnostics: parsed.diagnostics, recovery: ["retry"] };
         return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage ?? estimateVisibleTextUsage(request.prompt, parsed.output), recovery: [] };
       } catch {
         return { ...base, state: "failed", recovery: ["retry"] };

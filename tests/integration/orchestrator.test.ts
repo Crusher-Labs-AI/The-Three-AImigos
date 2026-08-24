@@ -26,6 +26,7 @@ import type {
 import { WorkflowResultSchema } from "../../src/orchestration/contracts.js";
 import { createDashboardEventEmitter, runWorkflow } from "../../src/orchestration/orchestrator.js";
 import { createGoogleGeminiAdapter } from "../../src/providers/google-gemini.js";
+import { ProviderDiagnosticCodeSchema } from "../../src/providers/diagnostics.js";
 import { createOpenAIAdapter } from "../../src/providers/openai.js";
 import { createProviderRegistry, type ProviderRegistry } from "../../src/providers/registry.js";
 import type {
@@ -278,6 +279,82 @@ describe("workflow orchestration", () => {
       recovery: [],
       responses: [{ role: "architect", result: "architect result" }]
     });
+  });
+
+  const invalidCompletedResultCases = [
+    ...ProviderDiagnosticCodeSchema.options.map(diagnostics => ({
+      name: `diagnostic ${diagnostics}`,
+      result: (provider: ProviderId, invocation: ProviderInvocation): ProviderInvocationResult => ({
+        ...completed(provider, invocation),
+        diagnostics
+      })
+    })),
+    {
+      name: "missing output",
+      result: (provider: ProviderId, invocation: ProviderInvocation): ProviderInvocationResult => {
+        const result = completed(provider, invocation);
+        delete result.output;
+        return result;
+      }
+    },
+    {
+      name: "blank output",
+      result: (provider: ProviderId, invocation: ProviderInvocation): ProviderInvocationResult => ({
+        ...completed(provider, invocation),
+        output: "  \n\t "
+      })
+    },
+    {
+      name: "nonempty recovery",
+      result: (provider: ProviderId, invocation: ProviderInvocation): ProviderInvocationResult => ({
+        ...completed(provider, invocation),
+        recovery: ["retry"]
+      })
+    }
+  ];
+
+  it.each(invalidCompletedResultCases)("rejects a completed result with $name as an invalid provider result", async ({ result: invalidResult }) => {
+    const summaries: unknown[] = [];
+    const events: DashboardEvent[] = [];
+    const workflow = request(config("focused"), { focusedRole: "architect" });
+    const observe = createDashboardObserver(workflow.projectRoot, workflow);
+    const registry = registryFor((provider, invocation) => Promise.resolve(invalidResult(provider, invocation)));
+
+    const result = await runWorkflow(workflow, {
+      registry,
+      disclose: vi.fn(),
+      recordRunSummary: (_root, summary) => {
+        summaries.push(summary);
+        return Promise.resolve();
+      },
+      onEvent: event => {
+        events.push(event);
+        return observe(event);
+      }
+    });
+
+    expect(result).toMatchObject({ state: "malformed-response", responses: [] });
+    expect(events.filter(event => event.type === "provider-call-completed" || event.type === "role-completed")).toEqual([]);
+    await waitForTerminalDashboard(workflow.projectRoot);
+    const snapshot = DashboardSnapshotSchema.parse(JSON.parse(
+      await readFile(dashboardCurrentPath(workflow.projectRoot), "utf8")
+    ) as unknown);
+    expect(snapshot.activity.filter(activity => activity.type === "provider-call-failed" || activity.type === "role-failed"))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "architect", state: "malformed-response", diagnostic: "provider-result-invalid" }),
+        expect.objectContaining({ role: "architect", state: "malformed-response", diagnostic: "provider-result-invalid" })
+      ]));
+    expect(snapshot.activity.filter(activity => activity.type === "provider-call-completed" || activity.type === "role-completed")).toEqual([]);
+    expect(summaries).toEqual([expect.objectContaining({
+      diagnostics: [expect.objectContaining({
+        role: "architect",
+        provider: "anthropic",
+        model: "claude-opus-4-8",
+        phase: "execution",
+        state: "malformed-response",
+        code: "provider-result-invalid"
+      })]
+    })]);
   });
 
   it("accounts for every dispatched provider call when a later call times out", async () => {

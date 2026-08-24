@@ -76,7 +76,31 @@ const ProviderInvocationResultSchema = z.object({
   usage: ProviderTokenUsageSchema.optional(),
   diagnostics: ProviderDiagnosticCodeSchema.optional(),
   recovery: z.array(z.enum(recoveryStates))
-}).strict();
+}).strict().superRefine((result, context) => {
+  if (result.state !== "completed") return;
+
+  if (result.output === undefined || result.output.trim().length === 0) {
+    context.addIssue({
+      code: "custom",
+      path: ["output"],
+      message: "Completed provider results require nonblank output"
+    });
+  }
+  if (result.recovery.length !== 0) {
+    context.addIssue({
+      code: "custom",
+      path: ["recovery"],
+      message: "Completed provider results cannot include recovery"
+    });
+  }
+  if (result.diagnostics !== undefined) {
+    context.addIssue({
+      code: "custom",
+      path: ["diagnostics"],
+      message: "Completed provider results cannot include diagnostics"
+    });
+  }
+});
 
 const baseResponseFields = [
   "result",

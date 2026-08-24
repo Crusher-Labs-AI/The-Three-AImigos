@@ -657,3 +657,50 @@ The ninth whole-branch review at `f9edf99` confirmed every exact Round 1-8 findi
 - Regenerate the complete `origin/main..HEAD` package and obtain another fresh independent whole-branch review that re-verdicts Rounds 1-9 and performs another schema-grounded adversarial pass.
 - Only a clean review permits the one approved live Full Council smoke under the unchanged target configuration and clean target repository.
 - All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.
+
+## Whole-Branch Review Round 10 Remediation Addendum
+
+The tenth whole-branch review at `22b880d` confirmed every exact Round 1-9 finding was addressed and found four additional Important correctness and runtime-compatibility gaps. The controlled live smoke remains blocked.
+
+### Task 46: Gemini Invocation Ownership and Access Tool Correlation
+
+**Files:**
+- Modify: `src/providers/google-gemini.ts`
+- Modify: `tests/unit/google-adapters.test.ts`
+
+**Behavior:**
+- Require invocation output/error producer fields to be owned; completion requires an own nonblank response while inherited values are ignored and owned error evidence retains diagnostic precedence.
+- Track unique pending access-stream tool IDs, require each result to settle an existing use, support exact parallel settlement, and reject orphan, mismatched, duplicate, partial, pending-at-terminal, or pending-at-EOF lifecycles.
+- Preserve exact local tool-result arms, session/order/identity/stats validation, compatible unknown extras, interruption recovery, and no-leak diagnostics.
+
+### Task 47: xAI Complete Owned Init and User Envelopes
+
+**Files:**
+- Modify: `src/providers/xai.ts`
+- Modify: `tests/unit/xai-adapter.test.ts`
+
+**Behavior:**
+- Require the init discriminator and every documented non-placeholder init field to be owned and correctly typed, including API key source, working directory, permission mode, tools, slash commands, MCP servers, skills, and UUID.
+- Require user tool-result frames to own the documented parent tool-use ID and UUID in addition to the existing session/tool-result correlation fields.
+- Preserve opaque nested containers where the producer does not publish an authoritative schema, intentional placeholder omissions, session/tool lifecycle, identity/usage, stop-sequence compatibility, and no-leak behavior.
+
+### Task 48: Truthful Node Runtime Floor
+
+**Files:**
+- Modify: `package.json`
+- Modify: `src/application/prerequisites.ts`
+- Modify: focused prerequisite/package/documentation tests
+- Modify: `README.md`, `docs/installation.md`, `docs/quick-install.md`, `docs/mac-install.md`, and any generated help text source that advertises the runtime floor
+
+**Behavior:**
+- Set one truthful Node minimum of `22.13.0`, matching the current direct dependency intersection.
+- Parse and compare the complete semantic version in prerequisites rather than accepting every Node 22.x release by major alone.
+- Report versions below the floor as action-required with consistent install/update guidance; accept the exact boundary and newer supported versions.
+- Keep package lock/version metadata at `1.1.0-beta.16`; do not change dependencies or create a release artifact.
+
+### Task 49: Final Verification, Review, and Controlled Smoke
+
+- Run focused provider/orchestration/recorder/documentation/package/catalog/prerequisite suites, standalone `npm run verify`, and dashboard browser verification.
+- Regenerate the complete `origin/main..HEAD` package and obtain a fresh independent whole-branch review that re-verdicts Rounds 1-10 and performs another correctness/compatibility pass.
+- Only a clean review permits the one approved live Full Council smoke under the unchanged target configuration and clean target repository.
+- All no-version, no-package, no-tag, no-push, no-publish, no-beta, and no-main-merge constraints remain binding.

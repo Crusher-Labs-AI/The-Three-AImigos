@@ -244,6 +244,15 @@ describe("Google adapters", () => {
       .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
   });
 
+  it.each([
+    ["blank", ""],
+    ["whitespace-only", " \t\n"]
+  ])("rejects a %s Gemini response without retaining output or usage", async (_description, response) => {
+    const h = harness([ok(JSON.stringify({ response }))]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))
+      .resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
+  });
+
   it("retains an identity mismatch only for a contradictory Gemini identity", async () => {
     const h = harness([ok('{"response":"answer","model":"gemini-substituted"}')]);
     await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false }))

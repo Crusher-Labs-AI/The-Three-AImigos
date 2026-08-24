@@ -332,5 +332,32 @@ describe("prerequisites", () => {
     expect(contradictory).toMatchObject({ overall: "unsafe", exitCode: 2 });
     expect(transientGemini).toMatchObject({ overall: "unsafe", exitCode: 2 });
     expect(missingGit).toMatchObject({ overall: "unsafe", exitCode: 2 });
+});
+
+  it.each([
+    ["anthropic", "Install Claude Code: https://code.claude.com/docs/en/installation"],
+    ["openai", "Install Codex: npm install -g @openai/codex"]
+  ] as const)("keeps required %s version interruptions unsafe without installation guidance", async (provider, installAction) => {
+    const transient = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      loadConfig: () => Promise.resolve(xaiLineup),
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: id => Promise.resolve(id === provider
+        ? { provider: id, installed: false, auth: "unknown", recovery: ["retry"] }
+        : providerStatus(id, true, "authenticated"))
+    });
+    const ordinaryMissing = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      loadConfig: () => Promise.resolve(xaiLineup),
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: id => Promise.resolve(id === provider
+        ? { provider: id, installed: false, auth: "unknown", recovery: ["install-provider"] }
+        : providerStatus(id, true, "authenticated"))
+    });
+
+    expect(transient).toMatchObject({ overall: "unsafe", exitCode: 2 });
+    expect(transient.checks.find(check => check.id === provider)).toMatchObject({ status: "unknown", required: true, action: null });
+    expect(ordinaryMissing).toMatchObject({ overall: "action-required", exitCode: 1 });
+    expect(ordinaryMissing.checks.find(check => check.id === provider)).toMatchObject({ status: "install-required", required: true, action: installAction });
   });
 });

@@ -595,5 +595,11 @@ describe("xAI adapter and default registry", () => {
     const registry = createDefaultProviderRegistry();
     expect(registry.all().map(adapter => adapter.id)).toEqual(["anthropic", "openai", "google-antigravity", "google-gemini", "xai"]);
     expect(() => createDefaultProviderRegistry([createXAIAdapter(), createXAIAdapter()])).toThrow(/duplicate/i);
+});
+
+  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("preserves interrupted Grok version recovery during model validation", async versionResult => {
+    const h = harness([versionResult]);
+    await expect(createXAIAdapter(h.run).validateModel("grok-4.6", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "grok-4.6", availability: "unavailable", recovery: ["retry"] });
   });
 });

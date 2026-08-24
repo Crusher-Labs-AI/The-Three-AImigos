@@ -533,5 +533,22 @@ describe("OpenAI adapter", () => {
     const result = await h.adapter.invoke({ role: "auditor", modelId: "gpt-explicit", cwd: "C:/repo", prompt: "audit", timeoutMs: 100, readOnly: true });
     expect(result).toMatchObject({ provider: "openai", role: "auditor", modelId: "gpt-explicit", state, recovery: ["retry"] });
     expect(JSON.stringify(result)).not.toMatch(/secret|broken/);
+});
+
+  it.each([
+    [{ ...ok(), timedOut: true }, ["retry"]],
+    [{ ...ok(), canceled: true }, ["retry"]],
+    [{ ...ok(), exitCode: 1 }, ["install-provider"]]
+  ] as const)("classifies the first Codex version probe recovery precisely", async (versionResult, recovery) => {
+    const h = harness([versionResult]);
+    await expect(h.adapter.detect({ cwd: "C:/repo", runProcess: h.run }))
+      .resolves.toEqual({ provider: "openai", installed: false, auth: "unknown", recovery });
+    expect(h.requests.map(request => request.args)).toEqual([["--version"]]);
+  });
+
+  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("preserves interrupted Codex version recovery during model validation", async versionResult => {
+    const h = harness([versionResult]);
+    await expect(h.adapter.validateModel("gpt-5.6-sol", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "gpt-5.6-sol", availability: "unavailable", recovery: ["retry"] });
   });
 });

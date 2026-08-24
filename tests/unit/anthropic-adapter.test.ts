@@ -311,5 +311,22 @@ describe("Anthropic adapter", () => {
     const result = await h.adapter.invoke({ role: "architect", modelId: "claude-explicit", cwd: "C:/repo", prompt: "design", timeoutMs: 100, readOnly: false });
     expect(result).toEqual({ provider: "anthropic", role: "architect", modelId: "claude-explicit", state, ...(diagnostics === undefined ? {} : { diagnostics }), recovery: ["retry"] });
     expect(JSON.stringify(result)).not.toMatch(/secret|not-json/);
+});
+
+  it.each([
+    [{ ...ok(), timedOut: true }, ["retry"]],
+    [{ ...ok(), canceled: true }, ["retry"]],
+    [{ ...ok(), exitCode: 1 }, ["install-provider"]]
+  ] as const)("classifies the first Claude version probe recovery precisely", async (versionResult, recovery) => {
+    const h = harness([versionResult]);
+    await expect(h.adapter.detect({ cwd: "C:/repo", runProcess: h.run }))
+      .resolves.toEqual({ provider: "anthropic", installed: false, auth: "unknown", recovery });
+    expect(h.requests.map(request => request.args)).toEqual([["--version"]]);
+  });
+
+  it.each([{ ...ok(), timedOut: true }, { ...ok(), canceled: true }])("preserves interrupted Claude version recovery during model validation", async versionResult => {
+    const h = harness([versionResult]);
+    await expect(h.adapter.validateModel("claude-fable-5", { allowBillableProbe: false, context: { cwd: "C:/repo", runProcess: h.run } }))
+      .resolves.toEqual({ modelId: "claude-fable-5", availability: "unavailable", recovery: ["retry"] });
   });
 });

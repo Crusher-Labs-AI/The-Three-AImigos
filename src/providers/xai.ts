@@ -383,7 +383,7 @@ export function createXAIAdapter(invokeProcess: ProviderProcessRunner = defaultR
       return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     }
     const inspection = await inspectInstallation(options.context);
-    if (!inspection.status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
+    if (!inspection.status.installed) return { modelId, availability: "unavailable", recovery: inspection.status.recovery };
     if (inspection.status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: inspection.status.recovery };
     if (!inspection.listing?.models.some(model => model.id === modelId)) {
       return { modelId, availability: "unavailable", recovery: ["choose-model"] };

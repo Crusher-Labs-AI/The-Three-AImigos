@@ -85,7 +85,10 @@ function structuredOutput(envelope: Record<string, unknown>): string | undefined
 export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {
   async function detect(context: ProviderContext): Promise<ProviderStatus> {
     const versionResult = await context.runProcess({ command: "claude", args: ["--version"], cwd: context.cwd, timeoutMs: detectionTimeoutMs, ...(context.environment === undefined ? {} : { env: context.environment }) });
-    if (versionResult.exitCode !== 0 || versionResult.timedOut || versionResult.canceled) {
+    if (versionResult.timedOut || versionResult.canceled) {
+      return { provider: "anthropic", installed: false, auth: "unknown", recovery: ["retry"] };
+    }
+    if (versionResult.exitCode !== 0) {
       return { provider: "anthropic", installed: false, auth: "unknown", recovery: ["install-provider"] };
     }
     const authResult = await context.runProcess({ command: "claude", args: ["auth", "status"], cwd: context.cwd, timeoutMs: detectionTimeoutMs, ...(context.environment === undefined ? {} : { env: context.environment }) });
@@ -140,7 +143,7 @@ export function createAnthropicAdapter(invokeProcess: ProviderProcessRunner = de
   async function validateModel(modelId: string, options: { allowBillableProbe: boolean; context: ProviderContext }): Promise<ModelAccess> {
     if (modelId.trim() === "") return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     const status = await detect(options.context);
-    if (!status.installed) return { modelId, availability: "unavailable", recovery: ["install-provider"] };
+    if (!status.installed) return { modelId, availability: "unavailable", recovery: status.recovery };
     if (status.auth !== "authenticated") return { modelId, availability: "unavailable", recovery: status.recovery };
     if (!isOfficialModel("anthropic", modelId)) return { modelId, availability: "unavailable", recovery: ["choose-model"] };
     if (!options.allowBillableProbe) return { modelId, availability: "unavailable", recovery: ["choose-model"] };

@@ -23,6 +23,14 @@ const xaiLineup = {
   allowFullCouncil: true
 } as const;
 
+const geminiLineup = {
+  ...xaiLineup,
+  roles: {
+    ...xaiLineup.roles,
+    visionary: { provider: "google-gemini", model: "gemini-3.5-flash", availability: "verified" }
+  }
+} as const;
+
 describe("prerequisites", () => {
   it("accepts installed Gemini CLI without making a billable authentication probe", async () => {
     const report = await runPrerequisites({
@@ -95,6 +103,67 @@ describe("prerequisites", () => {
     expect(report).toMatchObject({ command: "prerequisites", overall: "action-required", exitCode: 1 });
     expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({ required: false });
     expect(report.checks.find(check => check.id === "xai")).toMatchObject({ status: "install-required", required: true });
+  });
+
+  it("provides installation recovery when configured Gemini is genuinely missing", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      loadConfig: () => Promise.resolve(geminiLineup),
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve(provider === "google-gemini"
+        ? { provider, installed: false, auth: "unknown", health: "unavailable", recovery: ["install-provider"] }
+        : providerStatus(provider, true, "authenticated"))
+    });
+
+    expect(report).toMatchObject({ overall: "action-required", exitCode: 1, providerRequirement: { mode: "configured", providers: ["anthropic", "openai", "google-gemini"] } });
+    expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({
+      status: "install-required",
+      required: true,
+      action: "Install Gemini CLI: npm install -g @google/gemini-cli"
+    });
+  });
+
+  it("provides Gemini installation recovery when only two bootstrap providers are usable", async () => {
+    const report = await runPrerequisites({
+      nodeVersion: "22.1.0",
+      gitInstalled: () => Promise.resolve("installed"),
+      detectProvider: provider => Promise.resolve(provider === "google-gemini"
+        ? { provider, installed: false, auth: "unknown", health: "unavailable", recovery: ["install-provider"] }
+        : provider === "xai"
+          ? providerStatus(provider, false, "unknown")
+          : providerStatus(provider, true, "authenticated"))
+    });
+
+    expect(report).toMatchObject({ overall: "action-required", exitCode: 1, providerRequirement: { mode: "bootstrap", minimum: 3, total: 4 } });
+    expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({
+      status: "install-required",
+      required: false,
+      action: "Install Gemini CLI: npm install -g @google/gemini-cli"
+    });
+  });
+
+  it("fails closed for ambiguous missing-provider recovery shapes", async () => {
+    const ambiguousRecoveries = [
+      ["retry"],
+      [],
+      ["not-a-recovery"],
+      ["install-provider", "retry"],
+      ["install-provider", "authenticate"]
+    ];
+
+    for (const recovery of ambiguousRecoveries) {
+      const report = await runPrerequisites({
+        nodeVersion: "22.1.0",
+        loadConfig: () => Promise.resolve(geminiLineup),
+        gitInstalled: () => Promise.resolve("installed"),
+        detectProvider: provider => Promise.resolve(provider === "google-gemini"
+          ? { provider, installed: false, auth: "unknown", health: "unavailable", recovery }
+          : providerStatus(provider, true, "authenticated"))
+      });
+
+      expect(report).toMatchObject({ overall: "unsafe", exitCode: 2 });
+      expect(report.checks.find(check => check.id === "google-gemini")).toMatchObject({ status: "unknown", required: true, action: null });
+    }
   });
 
   it("preserves configured requirements when a required provider diagnostic is unsafe", async () => {

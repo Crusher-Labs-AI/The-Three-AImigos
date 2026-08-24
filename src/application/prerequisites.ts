@@ -203,9 +203,9 @@ async function providerStatus(id: PrerequisiteProviderId, detectProvider: Prereq
     const parsed = ProviderStatusSchema.safeParse(await detectProvider(id));
     if (!parsed.success || parsed.data.provider !== id) return "unknown";
     const status = parsed.data;
-    const retryOnly = status.recovery.length === 1 && status.recovery[0] === "retry";
+    const installOnly = status.recovery.length === 1 && status.recovery[0] === "install-provider";
     const noRecovery = status.recovery.length === 0;
-    if (!status.installed) return retryOnly || status.health === "unavailable" ? "unknown" : "install-required";
+    if (!status.installed) return installOnly ? "install-required" : "unknown";
     if (status.auth === "authenticated") return noRecovery && (status.health === undefined || status.health === "healthy") ? "ready" : "unknown";
     if (status.auth === "unauthenticated") {
       return status.recovery.length === 1 && status.recovery[0] === "authenticate" && (status.health === undefined || status.health === "unavailable")

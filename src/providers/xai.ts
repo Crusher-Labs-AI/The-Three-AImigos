@@ -191,7 +191,7 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): As
   let pendingServerToolUseId: string | undefined;
   for (const block of messageRecord.content) {
     if (!isPlainRecord(block)) return { diagnostics: "xai-stream-terminal-invalid" };
-    if ("error" in block) return { diagnostics: "xai-stream-terminal-invalid" };
+    if (Object.prototype.hasOwnProperty.call(block, "error")) return { diagnostics: "xai-stream-terminal-invalid" };
     if (pendingServerToolUseId !== undefined && block.type !== "web_search_tool_result") {
       return { diagnostics: "xai-stream-terminal-invalid" };
     }
@@ -202,7 +202,11 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string): As
         text += block.text;
         break;
       case "thinking":
-        if (typeof block.thinking !== "string" || !isNonBlankString(block.signature)) {
+        if (
+          typeof block.thinking !== "string"
+          || !Object.prototype.hasOwnProperty.call(block, "signature")
+          || !isNonBlankString(block.signature)
+        ) {
           return { diagnostics: "xai-stream-terminal-invalid" };
         }
         break;

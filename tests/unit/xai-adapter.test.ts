@@ -148,6 +148,17 @@ function contentWithOwnedError(
   return content;
 }
 
+async function withObjectPrototypeProperty(name: "signature" | "error", value: unknown, action: () => Promise<void>): Promise<void> {
+  const previous = Object.getOwnPropertyDescriptor(Object.prototype, name);
+  Object.defineProperty(Object.prototype, name, { configurable: true, writable: true, value });
+  try {
+    await action();
+  } finally {
+    if (previous === undefined) Reflect.deleteProperty(Object.prototype, name);
+    else Object.defineProperty(Object.prototype, name, previous);
+  }
+}
+
 describe("xAI adapter and default registry", () => {
   it("reports missing xAI as optional-unavailable", async () => {
     const h = harness([{ ...ok(), exitCode: 1 }]);
@@ -541,6 +552,30 @@ describe("xAI adapter and default registry", () => {
 
     expect(result).toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-model-mismatch" });
     expect(JSON.stringify(result)).not.toContain(sensitiveError);
+  });
+
+  it("does not accept an inherited nonblank thinking signature", async () => {
+    await withObjectPrototypeProperty("signature", "ambient-signature", async () => {
+      const h = harness([ok(grokHelp), ok(grokStreamWithAssistantContent("end_turn", [
+        { type: "thinking", thinking: "Inspect first." },
+        { type: "text", text: "answer" }
+      ]))]);
+
+      await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
+    });
+  });
+
+  it("ignores an inherited ambient error on an otherwise valid block", async () => {
+    const ambientSecret = "ambient-error-secret";
+    await withObjectPrototypeProperty("error", { message: ambientSecret }, async () => {
+      const h = harness([ok(grokHelp), ok(grokStream())]);
+
+      const result = await createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true });
+
+      expect(result).toMatchObject({ state: "completed", output: "answer", observedModelId: "grok-4.6" });
+      expect(JSON.stringify(result)).not.toContain(ambientSecret);
+    });
   });
 
   it("preserves documented terminal thinking followed by ordinary text", async () => {

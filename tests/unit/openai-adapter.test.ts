@@ -1044,10 +1044,15 @@ describe("OpenAI adapter", () => {
         .resolves.toMatchObject({ state: "malformed-response", diagnostics: "openai-receipt-mismatch" });
     }));
 
-    it("rejects the preamble when no receipt was written", async () => withTempDirectory(async cwd => {
+    // The live smoke after the preamble fix still reported openai-stream-invalid-json, and no
+    // stdout is retained anywhere, so the remaining candidates must be distinguishable by code
+    // alone: a requested receipt that was never written gets its own code, receipt disagreement
+    // keeps openai-receipt-mismatch, and a non-JSON line after the stream has started keeps
+    // openai-stream-invalid-json. The next authorized smoke then locates the failure exactly.
+    it("names a requested receipt that was never written", async () => withTempDirectory(async cwd => {
       const run = runWith([preambleLine, ...completedStream].join("\n"), undefined);
       await expect(createOpenAIAdapter(run).invoke(invocation(cwd)))
-        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-json" });
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "openai-receipt-missing" });
     }));
 
     it("rejects a non-JSON line after the stream has started even when the receipt agrees", async () => withTempDirectory(async cwd => {

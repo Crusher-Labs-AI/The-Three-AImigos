@@ -14,6 +14,7 @@ export const ProviderDiagnosticCodeSchema = z.enum([
   "openai-stream-message-missing",
   "openai-stream-message-blank",
   "openai-receipt-mismatch",
+  "openai-receipt-missing",
   "xai-stream-invalid-json",
   "xai-stream-invalid-order",
   "xai-stream-model-mismatch",

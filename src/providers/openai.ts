@@ -403,10 +403,13 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
         // A completed turn behind a stdout preamble is accepted only with full proof: the
         // schema'd path where Codex owns the receipt, a clean process exit, and the receipt
         // byte-equal to the completed turn's final message. Anything less keeps the original
-        // rejection, so a preamble can never widen what an unproven stream may claim.
+        // rejection, so a preamble can never widen what an unproven stream may claim. A
+        // requested receipt that was never written is named distinctly, because with stdout
+        // never retained the diagnostic code is the only evidence the next run leaves behind.
         if (parsed.state === "completed" && parsed.preamble === true
           && !(request.outputSchema !== undefined && state === undefined && receipt !== undefined && parsed.output === receipt)) {
-          return { ...base, state: "malformed-response", diagnostics: "openai-stream-invalid-json", recovery: ["retry"] };
+          const receiptNeverWritten = receiptPath !== undefined && receipt === undefined && request.outputSchema !== undefined;
+          return { ...base, state: "malformed-response", diagnostics: receiptNeverWritten ? "openai-receipt-missing" : "openai-stream-invalid-json", recovery: ["retry"] };
         }
         if (parsed.state !== "completed") return { ...base, state: parsed.state, diagnostics: parsed.diagnostics, recovery: ["retry"] };
         return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage, recovery: [] };

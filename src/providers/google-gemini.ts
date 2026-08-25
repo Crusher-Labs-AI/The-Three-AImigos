@@ -1,6 +1,7 @@
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
 import { isOfficialModel } from "../catalog/official-models.js";
 import { estimateVisibleTextUsage, parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
+import type { ProviderDiagnosticCode } from "./diagnostics.js";
 import type { ModelAccess, ProviderAdapter, ProviderContext, ProviderInvocation, ProviderInvocationResult, ProviderProcessRunner, ProviderStatus } from "./types.js";
 
 const timeoutMs = 5_000;
@@ -9,6 +10,25 @@ const verificationPrompt = "Reply with exactly OK.";
 const versionFrom = (value: string): string | undefined => value.match(/\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\b/)?.[0];
 const requestOptions = (context: ProviderContext) => ({ cwd: context.cwd, timeoutMs, ...(context.environment === undefined ? {} : { env: { ...context.environment } }) });
 const invocationState = (result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderInvocationResult["state"] | undefined => result.canceled ? "canceled" : result.timedOut ? "timed-out" : result.exitCode !== 0 ? "failed" : undefined;
+
+// The Gemini CLI dies before producing any parseable output when its API call fails, naming
+// the failure class in its process output (captured live: "TerminalQuotaError: You have
+// exhausted your daily quota on this model."). Classify that exit into a fixed allowlisted
+// code so the retained diagnostics reveal the actionable category. The raw text is matched
+// here and discarded; only the code leaves the adapter. Patterns are anchored to failure
+// classes observed from real Gemini CLI runs, and an unmatched exit stays on the generic
+// invocation diagnostic rather than guessing.
+const geminiExitClasses: readonly { code: ProviderDiagnosticCode; pattern: RegExp }[] = [
+  { code: "gemini-exit-quota", pattern: /TerminalQuotaError|exhausted your daily quota|RESOURCE_EXHAUSTED|Quota exceeded/i },
+  { code: "gemini-exit-auth", pattern: /not authenticated|please sign in|login required|credentials have expired/i },
+  { code: "gemini-exit-model-unavailable", pattern: /ModelNotFoundError|no longer available|is not found for API version/i },
+  { code: "gemini-exit-usage", pattern: /No input provided via stdin|Unknown argument|Invalid values:|Missing required argument/i }
+];
+
+function classifyGeminiExit(result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderDiagnosticCode | undefined {
+  const evidence = `${result.stderr}\n${result.stdout}`;
+  return geminiExitClasses.find(entry => entry.pattern.test(evidence))?.code;
+}
 const hasOwn = (value: object, key: PropertyKey): boolean => Object.prototype.hasOwnProperty.call(value, key);
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
 const isStatNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -256,7 +276,11 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
       if (modelId === "" || modelId.startsWith("-")) return { ...base, state: "failed" as const, recovery: ["choose-model"] as const };
       const args = ["--prompt", "", "--model", request.modelId, "--output-format", "json", ...(request.readOnly ? ["--approval-mode", "plan"] : [])];
       const result = await invokeProcess({ command: "gemini", args, cwd: request.cwd, input: request.prompt, timeoutMs: request.timeoutMs, ...(request.environment === undefined ? {} : { env: { ...request.environment } }), ...(request.cancelSignal === undefined ? {} : { cancelSignal: request.cancelSignal }) });
-      const state = invocationState(result); if (state !== undefined) return { ...base, state, recovery: ["retry"] };
+      const state = invocationState(result);
+      if (state !== undefined) {
+        const exitClass = state === "failed" ? classifyGeminiExit(result) : undefined;
+        return { ...base, state, ...(exitClass === undefined ? {} : { diagnostics: exitClass }), recovery: ["retry"] };
+      }
       try {
         const parsed = parseGeminiJsonEnvelope(result.stdout);
         const record = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)

@@ -19,7 +19,14 @@ export const ProviderDiagnosticCodeSchema = z.enum([
   "xai-stream-model-mismatch",
   "xai-stream-terminal-invalid",
   "xai-stream-output-mismatch",
-  "xai-stream-usage-invalid"
+  "xai-stream-usage-invalid",
+  // Gemini exits nonzero without a parseable output stream when its API call fails; the CLI
+  // names the failure class on stderr. These classify that exit into an actionable category.
+  // Raw process output never leaves the adapter -- only one of these fixed codes does.
+  "gemini-exit-quota",
+  "gemini-exit-auth",
+  "gemini-exit-model-unavailable",
+  "gemini-exit-usage"
 ]);
 
 export type ProviderDiagnosticCode = z.infer<typeof ProviderDiagnosticCodeSchema>;

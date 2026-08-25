@@ -788,6 +788,50 @@ describe("Google adapters", () => {
     await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "visionary", modelId: "gemini-explicit", cwd: "C:/repo", prompt: "think", timeoutMs: 99, readOnly: false })).resolves.toEqual({ provider: "google-gemini", role: "visionary", modelId: "gemini-explicit", state: "malformed-response", diagnostics: "provider-output-invalid", recovery: ["retry"] });
   });
 
+  // Regression for the live Auditor failure: the Gemini CLI started, hit a terminal error
+  // before any model event, and exited nonzero, which surfaced only as the generic
+  // provider-invocation-failed. The CLI names the failure class on stderr (captured live:
+  // "TerminalQuotaError: You have exhausted your daily quota on this model."), so the exit is
+  // classified into a fixed allowlisted code. Raw stderr, stdout, and prompts are never
+  // persisted -- the classification is the only thing that leaves the adapter.
+  describe("classifies nonzero Gemini exits into safe diagnostic codes", () => {
+    const invoke = (processResult: ProcessResult) => {
+      const h = harness([processResult]);
+      return createGoogleGeminiAdapter(h.run).invoke({ role: "auditor", modelId: "gemini-3.5-flash", cwd: "C:/repo", prompt: "audit-prompt-must-not-leak", timeoutMs: 99, readOnly: true });
+    };
+
+    it.each([
+      ["daily quota exhaustion", "Error when talking to Gemini API Full report available at: C:\\Users\\u\\AppData\\Local\\Temp\\gemini-client-error-x.json TerminalQuotaError: You have exhausted your daily quota on this model.", "gemini-exit-quota"],
+      ["rate-limit quota text", "RESOURCE_EXHAUSTED: Quota exceeded for quota metric", "gemini-exit-quota"],
+      ["a sign-in failure", "Error: You are not authenticated. Please sign in to continue.", "gemini-exit-auth"],
+      ["a retired or unknown model", "ModelNotFoundError: This model models/gemini-x is no longer available to new users.", "gemini-exit-model-unavailable"],
+      ["a command usage error", "No input provided via stdin. Input can be provided by piping data into gemini or using the --prompt option.", "gemini-exit-usage"],
+      ["an unknown argument error", "Unknown argument: frobnicate", "gemini-exit-usage"]
+    ] as const)("classifies %s without persisting output", async (_label, stderr, expected) => {
+      const result = await invoke({ ...ok("stdout-must-not-leak"), stderr, exitCode: 1 });
+      expect(result).toEqual({ provider: "google-gemini", role: "auditor", modelId: "gemini-3.5-flash", state: "failed", diagnostics: expected, recovery: ["retry"] });
+      expect(JSON.stringify(result)).not.toMatch(/must-not-leak|TerminalQuotaError|exhausted|authenticated|ModelNotFoundError|stdin|frobnicate|gemini-client-error/);
+    });
+
+    it("leaves an unclassifiable nonzero exit on the generic invocation diagnostic", async () => {
+      const result = await invoke({ ...ok("stdout-must-not-leak"), stderr: "segfault-like-noise", exitCode: 134 });
+      expect(result).toEqual({ provider: "google-gemini", role: "auditor", modelId: "gemini-3.5-flash", state: "failed", recovery: ["retry"] });
+      expect(JSON.stringify(result)).not.toMatch(/must-not-leak|segfault/);
+    });
+
+    it("classifies from stdout when the CLI reports the failure there", async () => {
+      const result = await invoke({ ...ok("TerminalQuotaError: You have exhausted your daily quota on this model."), exitCode: 1 });
+      expect(result).toMatchObject({ state: "failed", diagnostics: "gemini-exit-quota" });
+    });
+
+    it("does not classify timeouts or cancellations, which keep their own states", async () => {
+      await expect(invoke({ ...ok(), stderr: "TerminalQuotaError: irrelevant", exitCode: 1, timedOut: true }))
+        .resolves.toEqual({ provider: "google-gemini", role: "auditor", modelId: "gemini-3.5-flash", state: "timed-out", recovery: ["retry"] });
+      await expect(invoke({ ...ok(), stderr: "TerminalQuotaError: irrelevant", exitCode: 1, canceled: true }))
+        .resolves.toEqual({ provider: "google-gemini", role: "auditor", modelId: "gemini-3.5-flash", state: "canceled", recovery: ["retry"] });
+    });
+  });
+
   it.each([
     ["a primitive", '"not-an-envelope"'],
     ["an array", '[]'],

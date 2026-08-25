@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createOpenAIAdapter } from "../../src/providers/openai.js";
+import { redactSensitiveText } from "../../src/runtime/redact.js";
 import type { ProviderInvocation, ProviderProcessRunner } from "../../src/providers/types.js";
 import { createProcessRunner, type ProcessRequest, type ProcessResult } from "../../src/runtime/process-runner.js";
 
@@ -1078,6 +1079,23 @@ describe("OpenAI adapter", () => {
       const run = runWith([preambleLine, ...completedStream].join("\n"), finalOutput, { exitCode: 1, timedOut: true });
       await expect(createOpenAIAdapter(run).invoke(invocation(cwd)))
         .resolves.toMatchObject({ state: "timed-out" });
+    }));
+
+    // The process-runner redacts stdout before the adapter parses it, but the receipt file is
+    // read directly from disk. A final message that merely mentions redactable text therefore
+    // arrived redacted on one side and raw on the other, and byte-equality reported a false
+    // openai-receipt-mismatch. Both sides must pass through the same redaction before comparing.
+    it("accepts a receipt whose only difference from the stream is identical redaction", async () => withTempDirectory(async cwd => {
+      const rawFinal = '{"role":"architect","result":"uses Authorization: Bearer sk-test-9 for calls"}';
+      const redactedFinal = redactSensitiveText(rawFinal);
+      expect(redactedFinal).not.toBe(rawFinal);
+      const rawStdout = [
+        JSON.stringify({ type: "item.completed", item: { id: "item_final", type: "agent_message", text: rawFinal } }),
+        JSON.stringify({ type: "turn.completed", model: "gpt-5.5", usage: codexUsage })
+      ].join("\n");
+      const run = runWith(redactSensitiveText(rawStdout), rawFinal);
+      await expect(createOpenAIAdapter(run).invoke(invocation(cwd)))
+        .resolves.toMatchObject({ state: "completed", output: redactedFinal });
     }));
 
     it("does not extend preamble tolerance to schemaless invocations", async () => withTempDirectory(async cwd => {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
+import { redactSensitiveText } from "../runtime/redact.js";
 import { isOfficialModel } from "../catalog/official-models.js";
 import type { ProviderDiagnosticCode } from "./diagnostics.js";
 import { parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
@@ -337,7 +338,11 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
 
 async function readProbeReceipt(path: string | undefined): Promise<string | undefined> {
   if (path === undefined) return undefined;
-  try { return await readFile(path, "utf8"); } catch { return undefined; }
+  // The process-runner redacts stdout before this adapter parses it, so the receipt must pass
+  // through the same redaction before any byte-equality comparison: a final message that only
+  // mentions redactable text must not read as a receipt mismatch. Redaction is structure-safe
+  // for JSON content, and the redacted receipt is also what downstream consumers may retain.
+  try { return redactSensitiveText(await readFile(path, "utf8")); } catch { return undefined; }
 }
 
 export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defaultRunProcess): ProviderAdapter {

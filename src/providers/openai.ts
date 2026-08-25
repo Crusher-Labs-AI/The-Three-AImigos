@@ -37,7 +37,7 @@ function processState(result: Awaited<ReturnType<ProviderProcessRunner>>): Provi
 }
 
 type CodexOutput =
-  | { state: "completed"; output: string; observedModelId?: string; usage: ProviderTokenUsage }
+  | { state: "completed"; output: string; observedModelId?: string; usage: ProviderTokenUsage; preamble?: true }
   | { state: "failed"; diagnostics: ProviderDiagnosticCode }
   | { state: "malformed-response"; diagnostics: ProviderDiagnosticCode; output?: string; observedModelId?: string; usage?: ProviderTokenUsage };
 
@@ -264,11 +264,21 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
   let invalidOrder = false;
   let terminalModelInvalid = false;
   let terminalUsageInvalid = false;
+  let preambleSeen = false;
+  let eventSeen = false;
   let usage: ProviderTokenUsage | undefined;
   for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
     if (powershellShellSnapshotWarning.test(line)) continue;
     let parsed: unknown;
-    try { parsed = JSON.parse(line); } catch { return malformedCodexOutput("openai-stream-invalid-json"); }
+    // Codex warning texts vary between builds, so leading non-JSON lines are recorded as a
+    // preamble instead of enumerated: their content is never interpreted, and the caller may
+    // accept a preambled turn only against Codex's owned receipt with a clean process exit.
+    // Once the JSONL stream has started, a non-JSON line stays fatal.
+    try { parsed = JSON.parse(line); } catch {
+      if (!eventSeen) { preambleSeen = true; continue; }
+      return malformedCodexOutput("openai-stream-invalid-json");
+    }
+    eventSeen = true;
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return malformedCodexOutput("openai-stream-invalid-event");
     const event = parsed as Record<string, unknown>;
     if (!hasOwn(event, "type") || typeof event.type !== "string" || event.type.trim() === "") return malformedCodexOutput("openai-stream-invalid-event");
@@ -315,13 +325,14 @@ function codexOutput(stdout: string, allowProgressMessages = false): CodexOutput
       turnFailed = true;
     }
   }
+  if (preambleSeen && !eventSeen) return malformedCodexOutput("openai-stream-invalid-json");
   if (turnFailed) return { state: "failed", diagnostics: "openai-stream-unsafe" };
   if (invalidOrder || (!allowProgressMessages && messageCount > 1)) return malformedCodexOutput("openai-stream-invalid-order", observedModelId, usage);
   if (output !== undefined && output.trim() === "") return malformedCodexOutput("openai-stream-message-blank", observedModelId, usage);
   if (!turnCompleted) return malformedCodexOutput("openai-stream-terminal-missing", observedModelId, usage, output);
   if (messageCount < 1 || output === undefined) return malformedCodexOutput("openai-stream-message-missing", observedModelId, usage, output);
   if (terminalModelInvalid || terminalUsageInvalid || usage === undefined) return malformedCodexOutput("openai-stream-invalid-event", observedModelId, undefined, output);
-  return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }), usage };
+  return { state: "completed", output, ...(observedModelId === undefined ? {} : { observedModelId }), usage, ...(preambleSeen ? { preamble: true as const } : {}) };
 }
 
 async function readProbeReceipt(path: string | undefined): Promise<string | undefined> {
@@ -377,6 +388,7 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
         const completedTimeoutIsAuthoritative = options.isolatedProbe === true
           && state === "timed-out"
           && parsed.state === "completed"
+          && parsed.preamble !== true
           && receipt !== undefined
           && parsed.output === receipt;
         if (state === "timed-out" && options.isolatedProbe === true && parsed.state === "completed" && receipt !== undefined && parsed.output !== receipt) {
@@ -387,6 +399,14 @@ export function createOpenAIAdapter(invokeProcess: ProviderProcessRunner = defau
         }
         if (receipt !== undefined && "output" in parsed && parsed.output !== receipt) {
           return { ...base, state: "malformed-response", diagnostics: "openai-receipt-mismatch", recovery: ["retry"] };
+        }
+        // A completed turn behind a stdout preamble is accepted only with full proof: the
+        // schema'd path where Codex owns the receipt, a clean process exit, and the receipt
+        // byte-equal to the completed turn's final message. Anything less keeps the original
+        // rejection, so a preamble can never widen what an unproven stream may claim.
+        if (parsed.state === "completed" && parsed.preamble === true
+          && !(request.outputSchema !== undefined && state === undefined && receipt !== undefined && parsed.output === receipt)) {
+          return { ...base, state: "malformed-response", diagnostics: "openai-stream-invalid-json", recovery: ["retry"] };
         }
         if (parsed.state !== "completed") return { ...base, state: parsed.state, diagnostics: parsed.diagnostics, recovery: ["retry"] };
         return { ...base, ...(parsed.observedModelId === undefined ? {} : { observedModelId: parsed.observedModelId }), state: "completed", output: parsed.output, usage: parsed.usage, recovery: [] };

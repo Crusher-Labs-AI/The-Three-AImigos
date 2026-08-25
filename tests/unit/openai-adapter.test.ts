@@ -1008,6 +1008,81 @@ describe("OpenAI adapter", () => {
     await expect(readFile(receiptPath ?? "", "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   }));
 
+  // Regression for the live Architect failure: Codex completed the turn and wrote a valid
+  // schema-shaped receipt, but a benign non-JSON warning line ahead of the JSONL made
+  // codexOutput return openai-stream-invalid-json before the owned receipt could prove the
+  // turn. Warning texts vary between Codex builds, so an exact-line allowlist keeps missing
+  // the next variant; the proof is the receipt agreeing with the completed stream behind the
+  // preamble plus a clean process exit, never the preamble text itself.
+  describe("receipt precedence over a benign stdout preamble", () => {
+    const outputSchema = '{"type":"object","required":["role"]}';
+    const finalOutput = '{"role":"architect","result":"done"}';
+    const preambleLine = "2026-08-24T16:02:11.482910Z  WARN codex_core::rollout: failed to prune stale rollout entries";
+    const completedStream = [
+      JSON.stringify({ type: "item.completed", item: { id: "item_final", type: "agent_message", text: finalOutput } }),
+      JSON.stringify({ type: "turn.completed", model: "gpt-5.5", usage: codexUsage })
+    ];
+    const invocation = (cwd: string): ProviderInvocation => ({
+      role: "architect", modelId: "gpt-5.5", cwd, prompt: "implement", timeoutMs: 100, readOnly: false, outputSchema
+    });
+    const runWith = (stdout: string, receipt: string | undefined, flags: Partial<ProcessResult> = {}): ProviderProcessRunner => async request => {
+      const receiptIndex = request.args.indexOf("--output-last-message");
+      const receiptPath = request.args[receiptIndex + 1];
+      if (receipt !== undefined && receiptIndex >= 0 && receiptPath !== undefined) await writeFile(receiptPath, receipt, "utf8");
+      return { ...ok(stdout), ...flags };
+    };
+
+    it("completes when the owned receipt agrees with the completed turn behind the preamble", async () => withTempDirectory(async cwd => {
+      const run = runWith([preambleLine, ...completedStream].join("\n"), finalOutput);
+      await expect(createOpenAIAdapter(run).invoke(invocation(cwd)))
+        .resolves.toMatchObject({ state: "completed", output: finalOutput, observedModelId: "gpt-5.5" });
+    }));
+
+    it("rejects the preamble when a mismatched receipt disagrees with the completed turn", async () => withTempDirectory(async cwd => {
+      const run = runWith([preambleLine, ...completedStream].join("\n"), '{"role":"architect","result":"forged"}');
+      await expect(createOpenAIAdapter(run).invoke(invocation(cwd)))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "openai-receipt-mismatch" });
+    }));
+
+    it("rejects the preamble when no receipt was written", async () => withTempDirectory(async cwd => {
+      const run = runWith([preambleLine, ...completedStream].join("\n"), undefined);
+      await expect(createOpenAIAdapter(run).invoke(invocation(cwd)))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-json" });
+    }));
+
+    it("rejects a non-JSON line after the stream has started even when the receipt agrees", async () => withTempDirectory(async cwd => {
+      const stdout = [completedStream[0], preambleLine, completedStream[1]].join("\n");
+      const run = runWith(stdout, finalOutput);
+      await expect(createOpenAIAdapter(run).invoke(invocation(cwd)))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-json" });
+    }));
+
+    it("rejects an entirely non-JSON stdout even when the receipt agrees", async () => withTempDirectory(async cwd => {
+      const run = runWith([preambleLine, "second stray line"].join("\n"), finalOutput);
+      await expect(createOpenAIAdapter(run).invoke(invocation(cwd)))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-json" });
+    }));
+
+    it("keeps an ordinary nonzero exit fatal despite an agreeing receipt behind a preamble", async () => withTempDirectory(async cwd => {
+      const run = runWith([preambleLine, ...completedStream].join("\n"), finalOutput, { exitCode: 1 });
+      await expect(createOpenAIAdapter(run).invoke(invocation(cwd)))
+        .resolves.toMatchObject({ state: "failed" });
+    }));
+
+    it("keeps a timeout fatal despite an agreeing receipt behind a preamble", async () => withTempDirectory(async cwd => {
+      const run = runWith([preambleLine, ...completedStream].join("\n"), finalOutput, { exitCode: 1, timedOut: true });
+      await expect(createOpenAIAdapter(run).invoke(invocation(cwd)))
+        .resolves.toMatchObject({ state: "timed-out" });
+    }));
+
+    it("does not extend preamble tolerance to schemaless invocations", async () => withTempDirectory(async cwd => {
+      const schemaless: ProviderInvocation = { role: "auditor", modelId: "gpt-5.5", cwd, prompt: "audit", timeoutMs: 100, readOnly: true };
+      const run = runWith([preambleLine, ...completedStream].join("\n"), finalOutput);
+      await expect(createOpenAIAdapter(run).invoke(schemaless))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "openai-stream-invalid-json" });
+    }));
+  });
+
   it.each([
     { timedOut: true, canceled: false },
     { timedOut: false, canceled: true }

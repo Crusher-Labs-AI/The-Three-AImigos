@@ -86,4 +86,47 @@ describe("sensitive diagnostic redaction", () => {
       "errorCode=E_PROVIDER_UNAVAILABLE"
     ].join("\n"));
   });
+
+  // Regression for the live openai-stream-invalid-json failures: provider stdout is JSONL, one
+  // event per physical line, with command output JSON-escaped inside string fields. Redaction
+  // patterns that consume to end-of-line or across an unescaped double quote destroy the
+  // line's structure, so a benign mention of an authorization header or a token assignment in
+  // command output corrupted the whole event and failed the run. Redaction must stay within
+  // JSON string content: secrets are still masked, structure always survives.
+  it("preserves JSONL event structure while redacting header mentions in command output", () => {
+    const line = JSON.stringify({
+      type: "item.completed",
+      item: {
+        id: "item_3", type: "command_execution", command: "grep -r Authorization src",
+        aggregated_output: "src/lib/api.ts:  headers: { Authorization: Bearer sk-live-1234 }",
+        exit_code: 0, status: "completed"
+      }
+    });
+    const stream = [line, JSON.stringify({ type: "turn.completed", model: "gpt-5.5" })].join("\n");
+    const redacted = redactSensitiveText(stream);
+    const lines = redacted.split("\n");
+    expect(lines).toHaveLength(2);
+    const parsed = lines.map(entry => JSON.parse(entry) as { item?: { aggregated_output?: string; exit_code?: number } });
+    expect(redacted).not.toContain("sk-live-1234");
+    expect(redacted).toContain("[REDACTED]");
+    expect(parsed[0]?.item?.exit_code).toBe(0);
+  });
+
+  it("preserves the structural closing quote when a credential assignment ends a string field", () => {
+    const line = JSON.stringify({
+      type: "item.completed",
+      item: { id: "item_4", type: "command_execution", command: "cat .env.example",
+        aggregated_output: "ACCESS_TOKEN=eyJsample123", exit_code: 0, status: "completed" }
+    });
+    const redacted = redactSensitiveText(line);
+    expect(redacted).not.toContain("eyJsample123");
+    expect((JSON.parse(redacted) as { item: { aggregated_output: string } }).item.aggregated_output).toBe("ACCESS_TOKEN=[REDACTED]");
+  });
+
+  it("preserves structure when an account field ends a JSON-escaped string", () => {
+    const line = JSON.stringify({ type: "item.completed", item: { id: "item_5", type: "command_execution", command: "git log -1", aggregated_output: "Author email: person@example.com", exit_code: 0, status: "completed" } });
+    const redacted = redactSensitiveText(line);
+    expect(redacted).not.toContain("person@example.com");
+    expect(() => JSON.parse(redacted) as unknown).not.toThrow();
+  });
 });

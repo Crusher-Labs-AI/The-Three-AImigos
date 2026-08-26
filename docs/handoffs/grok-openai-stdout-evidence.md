@@ -164,3 +164,37 @@ Fixes (local commits, TDD red witnessed, 1,828/1,828 green):
 Remaining live validation: the next authorized Full Council smoke (after the Gemini daily
 quota resets) should show the Architect completing; the Auditor's `gemini-exit-quota`
 classification was already verified live in the prior smoke.
+
+---
+
+## Release-gate smoke addendum (Claude, 2026-08-26, run `17a197aa`)
+
+The redaction root cause above is CONFIRMED FIXED live: in the release-gate smoke the
+Architect completed a full whole-repository analysis with no `openai-stream-invalid-json`,
+and the Visionary completed alongside it. The remaining failure was the Auditor, and its
+evidence chain closes the same way this file's did — by capturing real CLI behavior:
+
+1. The Gemini session log for the smoke (`~/.gemini/tmp/postcrisp-phase-0-containment/chats/
+   session-2026-08-26T14-55-*.jsonl`) shows the prompt delivered at 14:55:01Z and **no model
+   response ever**, ending at 15:04:17Z — the second the workflow finished. Every recorded
+   council session (Aug 20, Aug 24 ×4, Aug 26) has this identical signature.
+2. Reproducing the adapter's exact argv (`gemini --prompt "" --model gemini-3.5-flash
+   --output-format json --approval-mode plan`, prompt on stdin, postcrisp cwd) captured the
+   live mechanism: Google answered 503 (`UNAVAILABLE`, "experiencing high demand") and 502
+   (`Bad Gateway`), interleaved with undici `TypeError: fetch failed` transport errors; the
+   CLI retried with backoff (hence 11s–9.3min silent failures) and exited nonzero. None of
+   those texts matched an allowlisted exit class → generic `provider-invocation-failed`.
+   Fixed in `8a9c999` with `gemini-exit-unavailable` and `gemini-exit-network` (patterns
+   from the captured output; quota keeps precedence; raw output still never leaves the
+   adapter).
+3. Letting one full retry cycle run to exhaustion produced the terminal truth: HTTP 429,
+   `Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests,
+   limit: 20, model: gemini-3.5-flash` — **the API key is free-tier, 20 requests/day.** One
+   council invocation's internal retry loop can consume the entire daily budget, which is
+   why init's single-shot probes verify while council calls never complete. (The diagnostic
+   capture itself consumed part of that day's budget and ended on the daily-quota message.)
+
+Verdict: the OpenAI leg of this investigation is closed and validated live. The Gemini leg
+is root-caused as an account-capacity constraint plus (now fixed) classification gaps; the
+release gate is blocked on a capacity/configuration decision recorded in
+`CURRENT-CHECKPOINT.md`, not on adapter code.

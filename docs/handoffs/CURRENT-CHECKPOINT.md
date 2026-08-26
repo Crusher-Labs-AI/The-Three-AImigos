@@ -1,6 +1,6 @@
 # The Three AImigos Development Checkpoint
 
-Updated: 2026-08-26 (probe-reason work merged from fix/xai-grok-cli; branch pushed to GitHub as the working branch)
+Updated: 2026-08-26 (release-gate smoke run: Architect and Visionary completed live — the redaction fix is validated; the Auditor is blocked by the Gemini free-tier quota, see below)
 
 ## Resume Here
 
@@ -24,7 +24,15 @@ The branch is not release-ready until one bounded Full Council smoke passes clea
 
 ## Verified State
 
-- `npm run verify` passed on this branch after the cherry-picks and the xAI usage fix: typecheck, lint, build, and 1,858 tests.
+- `npm run verify` passed on this branch after the cherry-picks, the xAI usage fix, and the Gemini exit-classification fix: typecheck, lint, build, and 1,863 tests.
+- Environment observations from the smoke investigation (documented, deliberately not changed):
+  the user's global lean-ctx layer is wired into the Gemini CLI (`~/.gemini/settings.json`
+  BeforeTool hooks + trusted MCP server) and injects a multi-KB instruction blob (including
+  "BUDGET: <=150 tok. ZERO NARRATION") into every council session's context — a live risk to
+  the Auditor's structured-response contract once calls start completing. Separately, the
+  Gemini CLI hard-fails headless in untrusted folders elsewhere; in postcrisp it proceeds
+  with an approval-mode override (postcrisp is not in `~/.gemini/trustedFolders.json`).
+  Prior decision that `--skip-trust` stays out of `invoke` is unchanged.
 - Google Antigravity remains fully removed; a regression test retains the old identifier only to prove it is rejected.
 - The branch itself is pushed to GitHub (2026-08-26, user-directed). No merge, tag, publication, package-version change, or model-selection change has occurred.
 - A second bounded Full Council smoke ran after `db2b601`/`e2f59c1` (run `c12d0290`): the Visionary completed, the Auditor recorded the new `gemini-exit-quota` classification (verified live), and the Architect still failed `openai-stream-invalid-json` — which led to the redaction root cause below. The per-fix smoke allowance is consumed; the next smoke is the release-gate validation run.
@@ -41,9 +49,35 @@ The branch is not release-ready until one bounded Full Council smoke passes clea
    - Root cause was external: `TerminalQuotaError` ("You have exhausted your daily quota on this model"), proven by the CLI's own crash reports mapped 1:1 to the failing runs. The invocation is sound; no invocation change was justified, and `--skip-trust` stays out.
    - Nonzero Gemini exits are now classified into fixed allowlisted codes (`gemini-exit-quota`, `-auth`, `-model-unavailable`, `-usage`); raw output never leaves the adapter. The smoke's summary recorded `gemini-exit-quota`, confirming the classification live.
 
-## Next Action (the release gate)
+## Release-Gate Smoke Result (2026-08-26, run `17a197aa`)
 
-Run one bounded, read-only Full Council smoke against `C:\Projects\postcrisp-phase-0-containment` **after the Gemini daily quota resets**. Expected: Architect completes (redaction fix), Auditor completes or self-explains, Visionary completes. If the Architect still fails, the diagnostic now distinguishes `openai-receipt-missing` / `openai-receipt-mismatch` / `openai-stream-invalid-json` (mid-stream), which locates the next task exactly. Only after a clean smoke may release preparation resume.
+The authorized smoke ran read-only with `--whole-repository` (a `--path`-scoped request is
+refused fail-closed: configured provider command surfaces cannot enforce a narrower manifest).
+
+- **Architect (openai/gpt-5.5): COMPLETED live** with a full evidence-cited analysis. The
+  redaction fix (`f262ad2`) is validated end to end — no `openai-stream-invalid-json`.
+- **Visionary (openai/gpt-5.6-sol): COMPLETED live**, full analysis.
+- **Auditor (google-gemini/gemini-3.5-flash): failed** (`provider-invocation-failed`). Root
+  cause chain, from captured CLI output (Gemini CLI 0.55.1, same argv as the adapter):
+  1. Google answered with live 502/503 (`Bad Gateway`, `UNAVAILABLE` / "high demand") plus
+     undici `fetch failed` transport errors; the CLI retried with backoff for ~9 minutes and
+     exited nonzero. Those texts matched no allowlisted class — fixed in `8a9c999`
+     (`gemini-exit-unavailable`, `gemini-exit-network`).
+  2. The terminal state of a full retry cycle is HTTP 429: **the API key is on the Gemini
+     free tier — `generate_content_free_tier_requests`, limit 20/day for gemini-3.5-flash.**
+     One council invocation's internal retries can consume the whole daily budget. This is
+     why the Auditor has NEVER completed a live council call in any recorded run (Aug 20,
+     Aug 24 ×3, Aug 26) while tiny init probes verify fine within the limit.
+
+## Next Action (the release gate, blocked on a user decision)
+
+The Auditor cannot reliably complete on a 20-request/day free-tier key. Options (model and
+configuration changes are the user's call; the no-silent-fallback rule stands): enable paid
+billing for the Gemini API key, switch the Gemini CLI to an OAuth plan with real capacity,
+or reconfigure the Auditor role. After capacity exists, run the release-gate smoke again —
+the Architect and Visionary legs are already proven, and an Auditor failure will now
+self-explain (`gemini-exit-quota` / `-unavailable` / `-network`). Only after a clean smoke
+may release preparation resume.
 
 ## Claude Handoff Requirements
 

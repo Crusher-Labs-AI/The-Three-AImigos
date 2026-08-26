@@ -839,6 +839,84 @@ describe("Google adapters", () => {
     });
   });
 
+  // Captured verbatim from a live Gemini CLI 0.55.1 `--output-format json` run on 2026-08-26
+  // (gemini-3.5-flash-lite, api-key auth, Windows). Pins the invoke parse path to real CLI
+  // output: envelope shape, identity inspection, response extraction, and exact usage. The
+  // 15,275 input tokens for a ~90-byte prompt are real: the user's global lean-ctx layer
+  // injects its instruction blob into every Gemini session on this machine.
+  const capturedGeminiJsonEnvelope = `{
+  "session_id": "8599938e-35dc-4b3f-983c-b9ceb0656b73",
+  "response": "{\\"role\\":\\"auditor\\",\\"status\\":\\"ok\\"}",
+  "stats": {
+    "models": {
+      "gemini-3.5-flash-lite": {
+        "api": {
+          "totalRequests": 1,
+          "totalErrors": 0,
+          "totalLatencyMs": 1018,
+          "errorsByType": {}
+        },
+        "tokens": {
+          "input": 15275,
+          "prompt": 15275,
+          "candidates": 10,
+          "total": 15285,
+          "cached": 0,
+          "thoughts": 0,
+          "tool": 0
+        },
+        "roles": {
+          "main": {
+            "totalRequests": 1,
+            "totalErrors": 0,
+            "totalLatencyMs": 1018,
+            "tokens": {
+              "input": 15275,
+              "prompt": 15275,
+              "candidates": 10,
+              "total": 15285,
+              "cached": 0,
+              "thoughts": 0,
+              "tool": 0
+            }
+          }
+        }
+      }
+    },
+    "tools": {
+      "totalCalls": 0,
+      "totalSuccess": 0,
+      "totalFail": 0,
+      "totalDurationMs": 0,
+      "totalDecisions": {
+        "accept": 0,
+        "reject": 0,
+        "modify": 0,
+        "auto_accept": 0
+      },
+      "byName": {}
+    },
+    "files": {
+      "totalLinesAdded": 0,
+      "totalLinesRemoved": 0
+    }
+  }
+}`;
+
+  it("completes a real captured Gemini CLI 0.55.1 json envelope", async () => {
+    const h = harness([ok(capturedGeminiJsonEnvelope)]);
+    await expect(createGoogleGeminiAdapter(h.run).invoke({ role: "auditor", modelId: "gemini-3.5-flash-lite", cwd: "C:/repo", prompt: 'Respond with only this exact JSON object and nothing else: {"role":"auditor","status":"ok"}', timeoutMs: 120_000, readOnly: true }))
+      .resolves.toEqual({
+        provider: "google-gemini",
+        role: "auditor",
+        modelId: "gemini-3.5-flash-lite",
+        state: "completed",
+        output: '{"role":"auditor","status":"ok"}',
+        usage: { inputTokens: 15275, cachedInputTokens: 0, outputTokens: 10, totalTokens: 15285, reporting: "exact" },
+        recovery: []
+      });
+  });
+
   it.each([
     ["a primitive", '"not-an-envelope"'],
     ["an array", '[]'],

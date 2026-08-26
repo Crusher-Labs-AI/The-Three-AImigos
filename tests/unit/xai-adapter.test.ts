@@ -467,7 +467,6 @@ const messagesUsageOwnedFieldCases: readonly OwnedFieldCase[] = [
   { name: "assistant.usage.output_tokens", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message", "usage"], field: "output_tokens", inheritedValue: 4, diagnostics: "xai-stream-terminal-invalid" },
   { name: "assistant.usage.cache_read_input_tokens", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message", "usage"], field: "cache_read_input_tokens", inheritedValue: 2, diagnostics: "xai-stream-terminal-invalid" },
   { name: "assistant.usage.cache_creation_input_tokens", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message", "usage"], field: "cache_creation_input_tokens", inheritedValue: 0, diagnostics: "xai-stream-terminal-invalid" },
-  { name: "assistant.usage.server_tool_use", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message", "usage"], field: "server_tool_use", inheritedValue: { web_search_requests: 0 }, diagnostics: "xai-stream-terminal-invalid" },
   { name: "assistant.usage.server_tool_use.web_search_requests", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message", "usage", "server_tool_use"], field: "web_search_requests", inheritedValue: 0, diagnostics: "xai-stream-terminal-invalid" },
   { name: "result.usage.input_tokens", stream: () => grokStream(), lineIndex: 2, ownerPath: ["usage"], field: "input_tokens", inheritedValue: 10, diagnostics: "xai-stream-usage-invalid" },
   { name: "result.usage.output_tokens", stream: () => grokStream(), lineIndex: 2, ownerPath: ["usage"], field: "output_tokens", inheritedValue: 4, diagnostics: "xai-stream-usage-invalid" },
@@ -879,6 +878,29 @@ describe("xAI adapter and default registry", () => {
     await withParsedInheritedField(testCase, stdout, async () => {
       await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
         .resolves.toMatchObject({ state: "malformed-response", diagnostics: testCase.diagnostics });
+    });
+  });
+
+  // Captured Grok Build 1.0.5 output omits server_tool_use from the assistant frame's usage,
+  // so absence completes; a value reachable only through the prototype is still a hostile
+  // shape, not an omission, and stays rejected.
+  const assistantServerToolUseCase: OwnedFieldCase =
+    { name: "assistant.usage.server_tool_use", stream: () => grokStream(), lineIndex: 1, ownerPath: ["message", "usage"], field: "server_tool_use", inheritedValue: { web_search_requests: 0 }, diagnostics: "xai-stream-terminal-invalid" };
+
+  it("completes when the assistant frame's usage omits server_tool_use", async () => {
+    const h = harness([ok(grokHelp), ok(withoutOwnedField(assistantServerToolUseCase))]);
+
+    await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+      .resolves.toMatchObject({ state: "completed", output: "answer" });
+  });
+
+  it("rejects an inherited assistant.usage.server_tool_use field", async () => {
+    const stdout = withoutOwnedField(assistantServerToolUseCase);
+    const h = harness([ok(grokHelp), ok(stdout)]);
+
+    await withParsedInheritedField(assistantServerToolUseCase, stdout, async () => {
+      await expect(createXAIAdapter(h.run).invoke({ role: "visionary", modelId: "grok-4.6", cwd: "C:/repo", prompt: "think", timeoutMs: 50, readOnly: true }))
+        .resolves.toMatchObject({ state: "malformed-response", diagnostics: "xai-stream-terminal-invalid" });
     });
   });
 

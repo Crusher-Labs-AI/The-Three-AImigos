@@ -184,7 +184,7 @@ function isNonNegativeSafeInteger(value: unknown): value is number {
   return isNonNegativeFiniteNumber(value) && Number.isSafeInteger(value);
 }
 
-function validMessagesUsage(value: unknown): value is Record<string, unknown> {
+function validMessagesUsage(value: unknown, serverToolUse: "required" | "optional"): value is Record<string, unknown> {
   if (!isPlainRecord(value)) return false;
   if (
     !hasOwn(value, "input_tokens")
@@ -195,10 +195,13 @@ function validMessagesUsage(value: unknown): value is Record<string, unknown> {
     || !isNonNegativeSafeInteger(value.cache_read_input_tokens)
     || !hasOwn(value, "cache_creation_input_tokens")
     || !isNonNegativeSafeInteger(value.cache_creation_input_tokens)
-    || !hasOwn(value, "server_tool_use")
-    || !isPlainRecord(value.server_tool_use)
   ) return false;
-  return hasOwn(value.server_tool_use, "web_search_requests")
+  // Captured Grok Build 1.0.5 output omits server_tool_use from the assistant frame's usage
+  // and always carries it on the result frame's usage. Only a truly absent field is an
+  // omission; a reachable but non-own value is a hostile shape and never counts as either.
+  if (!hasOwn(value, "server_tool_use")) return serverToolUse === "optional" && !("server_tool_use" in value);
+  return isPlainRecord(value.server_tool_use)
+    && hasOwn(value.server_tool_use, "web_search_requests")
     && isNonNegativeSafeInteger(value.server_tool_use.web_search_requests);
 }
 
@@ -301,7 +304,7 @@ function textFromAssistant(record: Record<string, unknown>, modelId: string, ses
       ? !isNonBlankString(messageRecord.stop_sequence)
       : messageRecord.stop_sequence !== null)
     || !hasOwn(messageRecord, "usage")
-    || !validMessagesUsage(messageRecord.usage)
+    || !validMessagesUsage(messageRecord.usage, "optional")
   ) return { diagnostics: "xai-stream-terminal-invalid" };
   if (messageRecord.content.length === 0) return { diagnostics: "xai-stream-terminal-invalid" };
   let text = "";
@@ -538,7 +541,7 @@ function parseGrokStream(stdout: string, modelId: string): StreamParseResult {
   if (!hasOwn(resultRecord, "result") || typeof resultRecord.result !== "string" || resultRecord.result.trim() === "" || terminalAssistantText !== resultRecord.result) {
     return { diagnostics: "xai-stream-output-mismatch" };
   }
-  if (!hasOwn(resultRecord, "usage") || !validMessagesUsage(resultRecord.usage)) return { diagnostics: "xai-stream-usage-invalid" };
+  if (!hasOwn(resultRecord, "usage") || !validMessagesUsage(resultRecord.usage, "required")) return { diagnostics: "xai-stream-usage-invalid" };
   const usage = parseTokenUsage(resultRecord.usage);
   if (usage === undefined) return { diagnostics: "xai-stream-usage-invalid" };
   return { parsed: { output: resultRecord.result, observedModelId: modelId, usage } };

@@ -806,11 +806,18 @@ describe("Google adapters", () => {
       ["a sign-in failure", "Error: You are not authenticated. Please sign in to continue.", "gemini-exit-auth"],
       ["a retired or unknown model", "ModelNotFoundError: This model models/gemini-x is no longer available to new users.", "gemini-exit-model-unavailable"],
       ["a command usage error", "No input provided via stdin. Input can be provided by piping data into gemini or using the --prompt option.", "gemini-exit-usage"],
-      ["an unknown argument error", "Unknown argument: frobnicate", "gemini-exit-usage"]
+      ["an unknown argument error", "Unknown argument: frobnicate", "gemini-exit-usage"],
+      // The next three were captured verbatim from Gemini CLI 0.55.1 on 2026-08-26 (the 502
+      // row's embedded Google HTML error page is shortened). The CLI retries with backoff and
+      // exits nonzero; classifyGeminiExit must name the server-unavailability and transport
+      // classes instead of falling through to the generic invocation diagnostic.
+      ["a server 503 high-demand failure", 'Attempt 1 failed with status 503. Retrying with backoff... _ApiError: {"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}', "gemini-exit-unavailable"],
+      ["a server 502 failure", 'Attempt 2 failed with status 502. Retrying with backoff... _ApiError: {"error":{"message":"<!DOCTYPE html>\\n<html lang=en>\\n  <title>Error 502 (Server Error)!!1</title>\\n  <p><b>502.</b> <ins>That\u2019s an error.</ins>\\n  <p>The server encountered a temporary error and could not complete your request.<p>Please try again in 30 seconds.","code":502,"status":"Bad Gateway"}}', "gemini-exit-unavailable"],
+      ["a network transport failure", "Attempt 1 failed. Retrying with backoff... Error: exception TypeError: fetch failed sending request\n    at file:///C:/Users/u/AppData/Roaming/npm/node_modules/@google/gemini-cli/bundle/chunk-32XQ54AJ.js:267078:13", "gemini-exit-network"]
     ] as const)("classifies %s without persisting output", async (_label, stderr, expected) => {
       const result = await invoke({ ...ok("stdout-must-not-leak"), stderr, exitCode: 1 });
       expect(result).toEqual({ provider: "google-gemini", role: "auditor", modelId: "gemini-3.5-flash", state: "failed", diagnostics: expected, recovery: ["retry"] });
-      expect(JSON.stringify(result)).not.toMatch(/must-not-leak|TerminalQuotaError|exhausted|authenticated|ModelNotFoundError|stdin|frobnicate|gemini-client-error/);
+      expect(JSON.stringify(result)).not.toMatch(/must-not-leak|TerminalQuotaError|exhausted|authenticated|ModelNotFoundError|stdin|frobnicate|gemini-client-error|fetch failed|Bad Gateway|high demand|Retrying|_ApiError/);
     });
 
     it("leaves an unclassifiable nonzero exit on the generic invocation diagnostic", async () => {

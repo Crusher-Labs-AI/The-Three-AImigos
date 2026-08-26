@@ -22,7 +22,14 @@ const geminiExitClasses: readonly { code: ProviderDiagnosticCode; pattern: RegEx
   { code: "gemini-exit-quota", pattern: /TerminalQuotaError|exhausted your daily quota|RESOURCE_EXHAUSTED|Quota exceeded/i },
   { code: "gemini-exit-auth", pattern: /not authenticated|please sign in|login required|credentials have expired/i },
   { code: "gemini-exit-model-unavailable", pattern: /ModelNotFoundError|no longer available|is not found for API version/i },
-  { code: "gemini-exit-usage", pattern: /No input provided via stdin|Unknown argument|Invalid values:|Missing required argument/i }
+  { code: "gemini-exit-usage", pattern: /No input provided via stdin|Unknown argument|Invalid values:|Missing required argument/i },
+  // Captured 2026-08-26 from Gemini CLI 0.55.1 against a live outage: Google answers 502/503
+  // with an _ApiError naming the outage ("Bad Gateway", "Service Unavailable", "high demand")
+  // and the CLI retries with backoff before exiting nonzero. Quota stays ahead of these in
+  // the list so a run that ends in daily-quota exhaustion classifies as quota, not outage.
+  { code: "gemini-exit-unavailable", pattern: /failed with status 50\d|"Bad Gateway"|"Service Unavailable"|experiencing high demand/i },
+  // Captured the same day: undici transport failures ("fetch failed") never reach the API.
+  { code: "gemini-exit-network", pattern: /fetch failed/i }
 ];
 
 function classifyGeminiExit(result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderDiagnosticCode | undefined {

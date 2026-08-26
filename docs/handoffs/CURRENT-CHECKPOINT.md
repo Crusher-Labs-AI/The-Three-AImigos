@@ -1,6 +1,6 @@
 # The Three AImigos Development Checkpoint
 
-Updated: 2026-08-24
+Updated: 2026-08-24 (evening — both live adapter failures root-caused; awaiting one validation smoke)
 
 ## Resume Here
 
@@ -8,32 +8,38 @@ Updated: 2026-08-24
 - Branch: `codex/integrate-beta16-main` (local only; do not push, merge, publish, tag, or create a new beta)
 - Base package version: `1.1.0-beta.16`; no package-version or lockfile change is pending
 - Latest commits:
-  - `6ec272d fix: accept provider terminal warning preambles`
-  - `d0e5828 refactor: remove Antigravity provider`
+  - `8e54978 docs: record stdout-corruption root cause and resolution`
+  - `0b1339b fix: compare receipts after identical redaction`
+  - `f262ad2 fix: keep redaction from corrupting provider streams`
+  - `e2f59c1 fix: name a requested receipt that was never written`
+  - `db2b601 fix: classify Gemini exit failures safely`
+  - `b4f3dd0 fix: accept receipted turns behind stdout preambles`
 - Selected target-project roles remain unchanged: Architect `openai/gpt-5.5`, Auditor `google-gemini/gemini-3.5-flash`, Visionary `openai/gpt-5.6-sol`.
 
-The current branch is intentionally not release-ready. Do not create another beta until the two live provider failures below are corrected and a single bounded Full Council smoke passes.
+The branch is not release-ready until one bounded Full Council smoke passes cleanly. Both live failures are root-caused and fixed at the unit level; the full evidence chain is in `docs/handoffs/grok-openai-stdout-evidence.md`.
 
 ## Verified State
 
-- `npm run verify` passed on this branch: typecheck, lint, build, and 1,802 tests.
-- `npm pack --dry-run` passed after the Antigravity removal.
-- Google Antigravity is fully removed from the selectable configuration, provider registry, Doctor report, dashboard, documentation, and packaged source. A regression test retains the old identifier only to prove it is rejected.
+- `npm run verify` passed on this branch: typecheck, lint, build, and 1,828 tests.
+- Google Antigravity remains fully removed; a regression test retains the old identifier only to prove it is rejected.
 - No push, merge, tag, publication, package-version change, or model-selection change has occurred.
+- A second bounded Full Council smoke ran after `db2b601`/`e2f59c1` (run `c12d0290`): the Visionary completed, the Auditor recorded the new `gemini-exit-quota` classification (verified live), and the Architect still failed `openai-stream-invalid-json` — which led to the redaction root cause below. The per-fix smoke allowance is consumed; the next smoke is the release-gate validation run.
 
-## Live Failure Evidence
+## Live Failure Resolution
 
-One bounded Full Council, read-only health-check run against `C:\Projects\postcrisp-phase-0-containment` is the current diagnostic evidence. Do not repeat it until an implementation change addresses a named failure.
+1. **OpenAI / Architect — `openai-stream-invalid-json`: root cause found and fixed (`f262ad2`), pending live validation.**
+   - The contaminant was never Codex: byte-exact capture confirmed Codex 0.148.0 keeps `--json` stdout as pure JSONL (tracing goes to stderr and is filtered off by default).
+   - `redactSensitiveText` runs on stdout before the adapter parses it, and several patterns consumed to end-of-line or across unescaped quotes. Command output merely mentioning `Authorization: Bearer ...` or ending in a `*_TOKEN=...` assignment destroyed the JSONL line's structure. Content-dependent, hence intermittent; reproduced with the real function.
+   - Redaction spans now stop at `"` and `\`: secrets still mask, structure always survives, all providers benefit. The receipt is redacted identically before byte-comparison (`0b1339b`), closing a latent false `openai-receipt-mismatch`.
+   - Receipt precedence over leading preambles (`b4f3dd0`) and the `openai-receipt-missing` code (`e2f59c1`) remain as defense-in-depth and triage precision.
 
-1. **OpenAI / Architect — `openai-stream-invalid-json`**
-   - The underlying Codex session produced a valid schema-shaped final Architect response, but `src/providers/openai.ts` rejected stdout before accepting it.
-   - The adapter already requests Codex's owned `--output-last-message` receipt when an output schema is present. It currently calls `codexOutput(result.stdout, ...)` before it can use that receipt.
-   - Investigate a narrowly safe receipt-precedence path for an otherwise completed Codex turn with a valid owned receipt and a benign non-JSON stdout preamble. Do not broadly ignore arbitrary stdout or weaken failed/timeout/cancel handling.
+2. **Gemini / Auditor — resolved and verified live (`db2b601`).**
+   - Root cause was external: `TerminalQuotaError` ("You have exhausted your daily quota on this model"), proven by the CLI's own crash reports mapped 1:1 to the failing runs. The invocation is sound; no invocation change was justified, and `--skip-trust` stays out.
+   - Nonzero Gemini exits are now classified into fixed allowlisted codes (`gemini-exit-quota`, `-auth`, `-model-unavailable`, `-usage`); raw output never leaves the adapter. The smoke's summary recorded `gemini-exit-quota`, confirming the classification live.
 
-2. **Gemini / Auditor — `provider-invocation-failed`**
-   - The configured Gemini command starts, but the retained local Gemini session has no model event before the process exits nonzero.
-   - An experiment adding `--skip-trust` did not resolve it and was removed; do not reintroduce it without a reproducing test and captured error evidence.
-   - The dashboard deliberately redacts process output, leaving no actionable exit detail. Add a narrowly redacted diagnostic category or retained safe failure metadata before changing invocation flags or provider selection.
+## Next Action (the release gate)
+
+Run one bounded, read-only Full Council smoke against `C:\Projects\postcrisp-phase-0-containment` **after the Gemini daily quota resets**. Expected: Architect completes (redaction fix), Auditor completes or self-explains, Visionary completes. If the Architect still fails, the diagnostic now distinguishes `openai-receipt-missing` / `openai-receipt-mismatch` / `openai-stream-invalid-json` (mid-stream), which locates the next task exactly. Only after a clean smoke may release preparation resume.
 
 ## Claude Handoff Requirements
 

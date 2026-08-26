@@ -1,28 +1,32 @@
 # The Three AImigos Development Checkpoint
 
-Updated: 2026-08-24 (evening — both live adapter failures root-caused; awaiting one validation smoke)
+Updated: 2026-08-26 (probe-reason work merged from fix/xai-grok-cli; branch pushed to GitHub as the working branch)
 
 ## Resume Here
 
 - Repository: `https://github.com/iambigd60/The-Three-AImigos`
-- Branch: `codex/integrate-beta16-main` (local only; do not push, merge, publish, tag, or create a new beta)
+- Branch: `codex/integrate-beta16-main` (pushed to GitHub; work continues here — do not merge, publish, tag, bump the version, or create a new beta until the release gate passes)
+- Canonical local checkout: `C:\Projects\The-Three-AImigos` on this branch. The OneDrive worktree `...\ThreeAImigos\.worktrees\integrate-beta16-main` holds the same history; `...\.worktrees\three-aimigos-v1` and branch `fix/xai-grok-cli` are fully merged/superseded.
 - Base package version: `1.1.0-beta.16`; no package-version or lockfile change is pending
 - Latest commits:
+  - `dfdcbcf fix(xai): accept captured assistant usage without server_tool_use`
+  - `04ffe5b fix: harden probe outcome interpretation` (cherry-picked from fix/xai-grok-cli)
+  - `f12ee26 fix: name the local cause of verification failures` (cherry-picked)
+  - `387781b test: cover configure probe failures end to end` (cherry-picked)
   - `8e54978 docs: record stdout-corruption root cause and resolution`
   - `0b1339b fix: compare receipts after identical redaction`
   - `f262ad2 fix: keep redaction from corrupting provider streams`
-  - `e2f59c1 fix: name a requested receipt that was never written`
-  - `db2b601 fix: classify Gemini exit failures safely`
-  - `b4f3dd0 fix: accept receipted turns behind stdout preambles`
+
+The cherry-picked captured-output tests exposed that the xAI usage validator demanded `server_tool_use` on the assistant frame, which real Grok Build 1.0.5 output omits (synthetic-fixture assumption — the recurring disease). Fixed in `dfdcbcf`; the field stays required on the result frame and prototype-reachable values still fail closed.
 - Selected target-project roles remain unchanged: Architect `openai/gpt-5.5`, Auditor `google-gemini/gemini-3.5-flash`, Visionary `openai/gpt-5.6-sol`.
 
 The branch is not release-ready until one bounded Full Council smoke passes cleanly. Both live failures are root-caused and fixed at the unit level; the full evidence chain is in `docs/handoffs/grok-openai-stdout-evidence.md`.
 
 ## Verified State
 
-- `npm run verify` passed on this branch: typecheck, lint, build, and 1,828 tests.
+- `npm run verify` passed on this branch after the cherry-picks and the xAI usage fix: typecheck, lint, build, and 1,858 tests.
 - Google Antigravity remains fully removed; a regression test retains the old identifier only to prove it is rejected.
-- No push, merge, tag, publication, package-version change, or model-selection change has occurred.
+- The branch itself is pushed to GitHub (2026-08-26, user-directed). No merge, tag, publication, package-version change, or model-selection change has occurred.
 - A second bounded Full Council smoke ran after `db2b601`/`e2f59c1` (run `c12d0290`): the Visionary completed, the Auditor recorded the new `gemini-exit-quota` classification (verified live), and the Architect still failed `openai-stream-invalid-json` — which led to the redaction root cause below. The per-fix smoke allowance is consumed; the next smoke is the release-gate validation run.
 
 ## Live Failure Resolution

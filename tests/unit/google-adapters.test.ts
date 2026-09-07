@@ -807,6 +807,7 @@ describe("Google adapters", () => {
       ["a retired or unknown model", "ModelNotFoundError: This model models/gemini-x is no longer available to new users.", "gemini-exit-model-unavailable"],
       ["a command usage error", "No input provided via stdin. Input can be provided by piping data into gemini or using the --prompt option.", "gemini-exit-usage"],
       ["an unknown argument error", "Unknown argument: frobnicate", "gemini-exit-usage"],
+      ["an untrusted workspace", "Gemini CLI is not running in a trusted directory. To proceed, trust this directory in interactive mode.", "gemini-exit-untrusted-workspace"],
       // The next three were captured verbatim from Gemini CLI 0.55.1 on 2026-08-26 (the 502
       // row's embedded Google HTML error page is shortened). The CLI retries with backoff and
       // exits nonzero; classifyGeminiExit must name the server-unavailability and transport
@@ -816,7 +817,11 @@ describe("Google adapters", () => {
       ["a network transport failure", "Attempt 1 failed. Retrying with backoff... Error: exception TypeError: fetch failed sending request\n    at file:///C:/Users/u/AppData/Roaming/npm/node_modules/@google/gemini-cli/bundle/chunk-32XQ54AJ.js:267078:13", "gemini-exit-network"]
     ] as const)("classifies %s without persisting output", async (_label, stderr, expected) => {
       const result = await invoke({ ...ok("stdout-must-not-leak"), stderr, exitCode: 1 });
-      expect(result).toEqual({ provider: "google-gemini", role: "auditor", modelId: "gemini-3.5-flash", state: "failed", diagnostics: expected, recovery: ["retry"] });
+      const recovery = expected === "gemini-exit-quota" ? ["stop", "reconfigure-role"]
+        : expected === "gemini-exit-auth" ? ["authenticate"]
+        : expected === "gemini-exit-model-unavailable" ? ["choose-model"]
+        : expected === "gemini-exit-usage" || expected === "gemini-exit-untrusted-workspace" ? ["stop"] : ["retry"];
+      expect(result).toEqual({ provider: "google-gemini", role: "auditor", modelId: "gemini-3.5-flash", state: "failed", diagnostics: expected, recovery });
       expect(JSON.stringify(result)).not.toMatch(/must-not-leak|TerminalQuotaError|exhausted|authenticated|ModelNotFoundError|stdin|frobnicate|gemini-client-error|fetch failed|Bad Gateway|high demand|Retrying|_ApiError/);
     });
 

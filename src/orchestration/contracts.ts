@@ -6,6 +6,7 @@ import {
   RoleIdSchema
 } from "../config/schema.js";
 import { recoveryStates } from "../providers/types.js";
+import { ProviderDiagnosticCodeSchema } from "../providers/diagnostics.js";
 
 export const CapabilityNeedSchema = z.enum([
   "research",
@@ -304,6 +305,15 @@ export const DisagreementSchema = z.object({
   if (!roles.includes("auditor")) context.addIssue({ code: "custom", path: ["positions"], message: "Council positions require an Auditor verdict" });
 });
 
+export const WorkflowDiagnosticSchema = z.object({
+  role: RoleIdSchema,
+  provider: ProviderIdSchema,
+  model: z.string().min(1),
+  phase: WorkflowPhaseSchema,
+  state: z.enum(["failed", "timed-out", "malformed-response", "canceled", "unsupported-command-surface", "permission-denied"]),
+  code: ProviderDiagnosticCodeSchema
+}).strict();
+
 export const WorkflowResultSchema = z.object({
   runId: z.string().min(1),
   profile: z.enum(["focused", "standard", "full-council"]),
@@ -312,7 +322,8 @@ export const WorkflowResultSchema = z.object({
   responses: z.array(RoleResponseSchema),
   disagreements: z.array(DisagreementSchema),
   providerCalls: z.array(ExpectedProviderCallSchema),
-  recovery: z.array(z.enum(recoveryStates))
+  recovery: z.array(z.enum(recoveryStates)),
+  diagnostics: z.array(WorkflowDiagnosticSchema).max(100).optional()
 }).strict().superRefine((result, context) => {
   if (result.state === "completed" && result.responses.length === 0) {
     context.addIssue({ code: "custom", path: ["responses"], message: "Completed workflows require a normalized response" });

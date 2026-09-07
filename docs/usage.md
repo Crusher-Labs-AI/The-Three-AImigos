@@ -12,7 +12,7 @@ three-aimigos doctor [--json]
 three-aimigos prerequisites [--json]
 three-aimigos models refresh [--allow-probe]
 three-aimigos dashboard [--port <port>] [--no-open]
-three-aimigos start <objective> [--acceptance <criterion>] [--path <path>] [--capability <need>] [--role <role>] [--material] [--whole-repository]
+three-aimigos start <objective> [--acceptance <criterion>] [--path <path>] [--capability <need>] [--role <role>] [--material] [--whole-repository] [--timeout-seconds <seconds>]
 three-aimigos status [--json]
 three-aimigos uninstall [--dry-run] [--remove-project-config]
 ```
@@ -77,6 +77,10 @@ three-aimigos start "Implement the approved release fix" --whole-repository --ac
 `--acceptance`, `--path`, and `--capability` are repeatable in the CLI interface. Valid capability needs are `research`, `multimodal`, `long-context`, and `alternatives`. A media path must be accessible and included in permitted context; Three AImigos does not claim to watch inaccessible media.
 
 Use `--role architect`, `--role auditor`, or `--role visionary` only when the configured profile is Focused. Standard and Full Council own their role selection, so do not pass `--role` with those profiles.
+
+Each provider call has a five-minute timeout by default. Use `--timeout-seconds 900` for work that needs up to fifteen minutes per call (valid range: 1–86400 seconds). This requests termination of each model process, including its internal retries; a workflow with multiple phases can take longer overall. Windows exit/stdio cleanup may outlast the termination trigger, so it is not a guaranteed wall-clock ceiling. A timeout reports `timed-out` and does not substitute another model.
+
+Failed runs display the affected role, provider, model, and safe diagnostic code, even with retention set to `none`. Gemini quota failures direct you to restore capacity or explicitly reconfigure the role; repeatedly retrying an exhausted quota is not a recovery strategy.
 
 ## Invoke The Three AImigos
 

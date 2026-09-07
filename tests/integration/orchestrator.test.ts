@@ -415,6 +415,60 @@ describe("workflow orchestration", () => {
     });
   });
 
+  it("shows the failed role and quota cause through start even when retention is disabled", async () => {
+    const projectConfig = config("focused", { retention: "none" });
+    const workflow = request(projectConfig, { focusedRole: "visionary" });
+    const invoke = vi.fn((provider: ProviderId, invocation: ProviderInvocation) => Promise.resolve({
+      provider, role: invocation.role, modelId: invocation.modelId,
+      state: "failed" as const, diagnostics: "gemini-exit-quota" as const,
+      recovery: ["stop", "reconfigure-role"] as const
+    }));
+    const result = await runStart(workflow.projectRoot, {
+      objective: "Check readiness", acceptanceCriteria: [], paths: [], capabilityNeeds: [],
+      materialDeliverable: false, wholeRepository: true, focusedRole: "visionary"
+    }, {
+      loadConfig: () => Promise.resolve(projectConfig), registry: registryFor(invoke), disclose: vi.fn()
+    });
+    expect(result).toMatchObject({ diagnostics: [{
+      role: "visionary", provider: "google-gemini", model: "gemini-3.5-flash",
+      phase: "analysis", state: "failed", code: "gemini-exit-quota"
+    }] });
+    const output: string[] = [];
+    expect(await runCli(["start", "Check readiness", "--whole-repository", "--role", "visionary"], {
+      services: { start: () => Promise.resolve(result) } as unknown as CliServices,
+      writeOut: value => output.push(value)
+    })).toBe(1);
+    expect(output.join("")).toContain("Visionary: google-gemini / gemini-3.5-flash (analysis): gemini-exit-quota");
+    expect(output.join("")).toContain("Quota exhausted. Restore quota or use three-aimigos configure to choose an available model before retrying.");
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[undefined, 300_000], [90, 90_000]] as const)("bounds provider calls with timeout %s", async (timeoutSeconds, expectedMs) => {
+    const projectConfig = config("focused", { retention: "none" });
+    const workflow = request(projectConfig, { focusedRole: "visionary" });
+    const invoke = vi.fn((provider: ProviderId, invocation: ProviderInvocation) => Promise.resolve({
+      provider, role: invocation.role, modelId: invocation.modelId,
+      state: "timed-out" as const, recovery: ["stop"] as const
+    }));
+    const services = { start: (input: unknown) => runStart(workflow.projectRoot, input, {
+      loadConfig: () => Promise.resolve(projectConfig), registry: registryFor(invoke), disclose: vi.fn()
+    }) } as unknown as CliServices;
+    const args = ["start", "Check readiness", "--whole-repository", "--role", "visionary",
+      ...(timeoutSeconds === undefined ? [] : ["--timeout-seconds", String(timeoutSeconds)])];
+    expect(await runCli(args, { services, writeOut: vi.fn() })).toBe(1);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls[0]?.[1].timeoutMs).toBe(expectedMs);
+  });
+
+  it.each(["0", "-1", "NaN", "1.5", "86401"])("rejects invalid timeout %s before provider dispatch", async timeout => {
+    const start = vi.fn();
+    const services = { start } as unknown as CliServices;
+    expect(await runCli(["start", "Check", "--whole-repository", "--timeout-seconds", timeout], {
+      services, writeOut: vi.fn()
+    })).toBe(2);
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("retains an allowlisted provider diagnostic in failed dashboard activity and the summary", async () => {
     const summaries: unknown[] = [];
     const workflow = request(config("focused"), { focusedRole: "architect" });

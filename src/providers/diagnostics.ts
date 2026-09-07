@@ -29,7 +29,8 @@ export const ProviderDiagnosticCodeSchema = z.enum([
   "gemini-exit-model-unavailable",
   "gemini-exit-usage",
   "gemini-exit-unavailable",
-  "gemini-exit-network"
+  "gemini-exit-network",
+  "gemini-exit-untrusted-workspace"
 ]);
 
 export type ProviderDiagnosticCode = z.infer<typeof ProviderDiagnosticCodeSchema>;

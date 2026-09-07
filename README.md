@@ -4,7 +4,7 @@
 
 The Three AImigos coordinates several provider-owned AI command-line tools through three deliberately different roles: the Architect, the Auditor, and the Visionary. One shared Agent Skill teaches Codex, Claude Code, or Gemini CLI when to use the workflow; the `three-aimigos` CLI owns project configuration, model selection, context boundaries, provider invocation, handoffs, and recovery reporting.
 
-> **Release status:** `v1.1.0-beta.16` is available as a private GitHub prerelease for authorized collaborators. This repository is still private, so the release is not available to the general public. The npm package is not published.
+> **Release status:** `v1.1.0-beta.17` is available as a private GitHub prerelease for authorized collaborators. This repository is still private, so the release is not available to the general public. The npm package is not published.
 
 **[Install the beta from start to finish on Windows](docs/quick-install.md)**
 
@@ -21,14 +21,14 @@ The profiles scale that separation from one selected role to all three. Provider
 Authorized collaborators install the private GitHub prerelease with an authenticated GitHub CLI session:
 
 ```powershell
-gh release download v1.1.0-beta.16 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.16.tgz" --pattern "SHA256SUMS.txt"
-npm install -g .\the-three-aimigos-1.1.0-beta.16.tgz
+gh release download v1.1.0-beta.17 --repo iambigd60/The-Three-AImigos --pattern "the-three-aimigos-1.1.0-beta.17.tgz" --pattern "SHA256SUMS.txt"
+npm install -g .\the-three-aimigos-1.1.0-beta.17.tgz
 ```
 
 Verify the tarball against `SHA256SUMS.txt` before installation. The complete [Quick Install](docs/quick-install.md) provides the exact checksum and PATH steps. The direct public GitHub command works only after the repository is public:
 
 ```powershell
-npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.16/the-three-aimigos-1.1.0-beta.16.tgz
+npm install -g https://github.com/iambigd60/The-Three-AImigos/releases/download/v1.1.0-beta.17/the-three-aimigos-1.1.0-beta.17.tgz
 ```
 
 Contributors working from an authorized source checkout must build and link from that checkout, not from the project where they intend to use the skill:
@@ -105,7 +105,7 @@ The Three AImigos project is independent and is not affiliated with Anthropic, O
 - [Model catalog](docs/model-catalog.md)
 - [Security and privacy](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
-- [Release notes for 1.1.0-beta.16](docs/release-notes-v1.1.0-beta.16.md)
+- [Release notes for 1.1.0-beta.17](docs/release-notes-v1.1.0-beta.17.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)

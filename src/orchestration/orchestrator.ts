@@ -1004,7 +1004,17 @@ export async function runWorkflow(
   const usages: ProviderTokenUsage[] = [];
   const diagnostics: RunDiagnosticRecord[] = [];
   const startedAt = safeTimestamp(now);
-  const result = await executeWorkflow(request, dependencies, observer, usages, diagnostics);
+  const executed = await executeWorkflow(request, dependencies, observer, usages, diagnostics);
+  const roleOrder = { architect: 0, auditor: 1, visionary: 2 } as const;
+  const result = WorkflowResultSchema.parse({
+    ...executed,
+    ...(diagnostics.length === 0 ? {} : { diagnostics: [...diagnostics].sort((left, right) =>
+      roleOrder[left.role] - roleOrder[right.role]
+      || left.phase.localeCompare(right.phase)
+      || left.state.localeCompare(right.state)
+      || left.code.localeCompare(right.code)
+    ) })
+  });
 
   const terminalDetails = {
     runId: request.runId,

@@ -2,7 +2,7 @@ import { runProcess as defaultRunProcess } from "../runtime/process-runner.js";
 import { isOfficialModel } from "../catalog/official-models.js";
 import { estimateVisibleTextUsage, parseTokenUsage, type ProviderTokenUsage } from "./token-usage.js";
 import type { ProviderDiagnosticCode } from "./diagnostics.js";
-import type { ModelAccess, ProviderAdapter, ProviderContext, ProviderInvocation, ProviderInvocationResult, ProviderProcessRunner, ProviderStatus } from "./types.js";
+import type { ModelAccess, ProviderAdapter, ProviderContext, ProviderInvocation, ProviderInvocationResult, ProviderProcessRunner, ProviderStatus, RecoveryState } from "./types.js";
 
 const timeoutMs = 5_000;
 const verificationTimeoutMs = 60_000;
@@ -19,6 +19,7 @@ const invocationState = (result: Awaited<ReturnType<ProviderProcessRunner>>): Pr
 // classes observed from real Gemini CLI runs, and an unmatched exit stays on the generic
 // invocation diagnostic rather than guessing.
 const geminiExitClasses: readonly { code: ProviderDiagnosticCode; pattern: RegExp }[] = [
+  { code: "gemini-exit-untrusted-workspace", pattern: /Gemini CLI is not running in a trusted directory|FatalUntrustedWorkspaceError/i },
   { code: "gemini-exit-quota", pattern: /TerminalQuotaError|exhausted your daily quota|RESOURCE_EXHAUSTED|Quota exceeded/i },
   { code: "gemini-exit-auth", pattern: /not authenticated|please sign in|login required|credentials have expired/i },
   { code: "gemini-exit-model-unavailable", pattern: /ModelNotFoundError|no longer available|is not found for API version/i },
@@ -35,6 +36,17 @@ const geminiExitClasses: readonly { code: ProviderDiagnosticCode; pattern: RegEx
 function classifyGeminiExit(result: Awaited<ReturnType<ProviderProcessRunner>>): ProviderDiagnosticCode | undefined {
   const evidence = `${result.stderr}\n${result.stdout}`;
   return geminiExitClasses.find(entry => entry.pattern.test(evidence))?.code;
+}
+
+function geminiExitRecovery(code: ProviderDiagnosticCode | undefined): readonly RecoveryState[] {
+  switch (code) {
+    case "gemini-exit-quota": return ["stop", "reconfigure-role"];
+    case "gemini-exit-auth": return ["authenticate"];
+    case "gemini-exit-model-unavailable": return ["choose-model"];
+    case "gemini-exit-usage": return ["stop"];
+    case "gemini-exit-untrusted-workspace": return ["stop"];
+    default: return ["retry"];
+  }
 }
 const hasOwn = (value: object, key: PropertyKey): boolean => Object.prototype.hasOwnProperty.call(value, key);
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
@@ -286,7 +298,7 @@ export function createGoogleGeminiAdapter(invokeProcess: ProviderProcessRunner =
       const state = invocationState(result);
       if (state !== undefined) {
         const exitClass = state === "failed" ? classifyGeminiExit(result) : undefined;
-        return { ...base, state, ...(exitClass === undefined ? {} : { diagnostics: exitClass }), recovery: ["retry"] };
+        return { ...base, state, ...(exitClass === undefined ? {} : { diagnostics: exitClass }), recovery: geminiExitRecovery(exitClass) };
       }
       try {
         const parsed = parseGeminiJsonEnvelope(result.stdout);

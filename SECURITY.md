@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The project is available to authorized collaborators as the private `1.1.0-beta.16` GitHub prerelease. No npm version is currently published or supported for general use. Security fixes are made on the active development branch until a public prerelease policy is announced.
+The project is available to authorized collaborators as the private `1.1.0-beta.17` GitHub prerelease. No npm version is currently published or supported for general use. Security fixes are made on the active development branch until a public prerelease policy is announced.
 
 ## Report a vulnerability privately
 

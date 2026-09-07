@@ -2,11 +2,18 @@
 
 All notable project changes will be recorded here.
 
-## Unreleased
+## [1.1.0-beta.17] - 2026-09-06
 
 - Added allowlisted, privacy-safe provider diagnostics with deterministic persistence for actionable recovery.
 - Hardened OpenAI, Anthropic, Gemini, and xAI adapter and prerequisite validation.
-- These are unreleased source changes after the already-published `1.1.0-beta.16` asset; that asset and its checksum are unchanged and are not altered or relabeled.
+- Fixed structured-output redaction and OpenAI receipt comparison so credential masking does not corrupt valid JSON or create false mismatches.
+- Exposed safe failure causes and recovery advice in normal CLI output, including when run retention is disabled.
+- Added a five-minute per-provider-call timeout and the explicit `--timeout-seconds` override.
+- Classified Gemini quota, authentication, trust, model, outage, and transport failures without silently substituting a model.
+- Removed Google Antigravity; Gemini CLI remains the Google provider. Explicit role/model selection is preserved.
+- Updated the package, plugin manifests, Windows/macOS install guides, and release tests to beta.17.
+- This is a private GitHub prerelease; npm remains unpublished. The beta.16 asset and checksum remain unchanged.
+- See [release notes](docs/release-notes-v1.1.0-beta.17.md) for verification evidence and remaining limits.
 
 ## [1.1.0-beta.16] - 2026-08-18
 

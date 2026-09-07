@@ -17,7 +17,7 @@ Both commands sanitize their output. Do not attach run records or provider outpu
 
 ## `three-aimigos` is not found
 
-The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.16.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.16`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
+The npm package is not published and the source repository is private. Authorized collaborators should download `the-three-aimigos-1.1.0-beta.17.tgz` and `SHA256SUMS.txt` with `gh release download v1.1.0-beta.17`, verify the hash, and install the local tarball as described in [Quick Install](quick-install.md).
 
 If installation succeeded but command discovery fails, use the helper packaged with the installed release:
 

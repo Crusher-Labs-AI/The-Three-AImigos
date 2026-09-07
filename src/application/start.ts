@@ -30,7 +30,8 @@ export const StartRequestSchema = z.object({
   capabilityNeeds: z.array(CapabilityNeedSchema),
   materialDeliverable: z.boolean(),
   wholeRepository: z.boolean(),
-  focusedRole: RoleIdSchema.optional()
+  focusedRole: RoleIdSchema.optional(),
+  timeoutSeconds: z.number().int().min(1).max(86_400).optional()
 }).strict().superRefine((request, context) => {
   if (!request.wholeRepository && request.paths.length === 0) {
     context.addIssue({ code: "custom", path: ["paths"], message: "A permitted path or whole-repository request is required" });
@@ -231,6 +232,20 @@ export function presentWorkflowDisclosure(disclosure: WorkflowDisclosure): strin
 }
 
 export function presentWorkflowResult(result: WorkflowResult): string {
+  const diagnosticAdvice: Partial<Record<NonNullable<WorkflowResult["diagnostics"]>[number]["code"], string>> = {
+    "gemini-exit-untrusted-workspace": "Gemini has not trusted this project. Open Gemini in this project and review its workspace trust prompt before retrying.",
+    "gemini-exit-quota": "Quota exhausted. Restore quota or use three-aimigos configure to choose an available model before retrying.",
+    "gemini-exit-auth": "Gemini authentication failed. Sign in to Gemini before retrying.",
+    "gemini-exit-model-unavailable": "The selected model is unavailable. Use three-aimigos configure to choose an available model.",
+    "gemini-exit-usage": "Gemini rejected the command arguments. Check CLI compatibility before retrying.",
+    "gemini-exit-unavailable": "Gemini reported a service outage. Retry after the service recovers.",
+    "gemini-exit-network": "Gemini could not reach the service. Check the connection before retrying."
+  };
+  const diagnostics = (result.diagnostics ?? []).map(item => {
+    const advice = diagnosticAdvice[item.code];
+    return `- ${presentRole(item.role)}: ${presentResponseText(item.provider)} / ${presentResponseText(item.model)} (${presentResponseText(item.phase)}): ${presentResponseText(item.code)}${advice === undefined ? "" : `\n  ${advice}`}`;
+  });
+  const failures = diagnostics.length === 0 ? "" : `Provider failures:\n${diagnostics.join("\n")}\n`;
   const recovery = result.recovery.length === 0
     ? ""
     : `Recovery: ${presentResponseList(result.recovery, ", ")}\n`;
@@ -261,7 +276,7 @@ export function presentWorkflowResult(result: WorkflowResult): string {
         `- ${presentRole(position.role)}: ${presentResponseText(position.result)} | Evidence: ${presentResponseList(position.evidence)}${position.role === "auditor" ? ` | Verdict: ${presentResponseText(position.verdict)}` : ""}`
       )
     ]).join("\n")}\n`;
-  return `Workflow state: ${presentResponseText(result.state)}\nProfile: ${presentResponseText(result.profile)}\n${providerCalls}${responses.join("\n")}${responses.length === 0 ? "" : "\n"}${councilPerspectives}${recovery}`;
+  return `Workflow state: ${presentResponseText(result.state)}\nProfile: ${presentResponseText(result.profile)}\n${providerCalls}${failures}${responses.join("\n")}${responses.length === 0 ? "" : "\n"}${councilPerspectives}${recovery}`;
 }
 
 export function workflowExitCode(result: WorkflowResult): 0 | 1 | 2 {
@@ -300,7 +315,7 @@ export async function runStart(
     materialDeliverable: startRequest.materialDeliverable,
     ...(startRequest.focusedRole === undefined ? {} : { focusedRole: startRequest.focusedRole }),
     wholeRepository: startRequest.wholeRepository,
-    deadlineMs: null,
+    deadlineMs: (startRequest.timeoutSeconds ?? 300) * 1_000,
     retryBudget: 0
   }));
   let onEvent: DashboardObserver | undefined;

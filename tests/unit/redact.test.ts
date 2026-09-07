@@ -129,4 +129,49 @@ describe("sensitive diagnostic redaction", () => {
     expect(redacted).not.toContain("person@example.com");
     expect(() => JSON.parse(redacted) as unknown).not.toThrow();
   });
+
+  it.each([42, true, null, ["fixture-secret"], { nested: "fixture-secret" }])("preserves JSON events with a sensitive field containing %j", secret => {
+    const event = { type: "item.completed", item: { type: "mcp_tool_call", arguments: { user_id: secret, limit: 3 } } };
+    expect(JSON.parse(redactSensitiveText(JSON.stringify(event)))).toEqual({
+      type: "item.completed", item: { type: "mcp_tool_call", arguments: { user_id: "[REDACTED]", limit: 3 } }
+    });
+  });
+
+  it("redacts escaped credentials at the same depth as an unescaped receipt", () => {
+    const receipt = JSON.stringify({ role: "architect", result: { token: "fixture-secret" } });
+    const event = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: receipt } });
+    const redacted = redactSensitiveText(event);
+    expect(redacted).not.toContain("fixture-secret");
+    expect((JSON.parse(redacted) as { item: { text: string } }).item.text).toBe(redactSensitiveText(receipt));
+  });
+
+  it("masks quoted assignments inside escaped output without losing line boundaries", () => {
+    const output = 'OPENAI_API_KEY="first;second"\nstatus=failed';
+    const event = JSON.stringify({ output });
+    const redacted = redactSensitiveText(`warning preamble\r\n${event}\r\n`);
+    expect(redacted).toBe(`warning preamble\r\n${JSON.stringify({ output: 'OPENAI_API_KEY="[REDACTED]"\nstatus=failed' })}\r\n`);
+    expect(redactSensitiveText(redacted)).toBe(redacted);
+  });
+
+  it("preserves untouched JSON formatting used by final-message receipts", () => {
+    const receipt = '{\n  "role": "architect",\n  "result": "complete"\n}\n';
+    expect(redactSensitiveText(receipt)).toBe(receipt);
+  });
+
+  it.each([
+    ['{"token":"fixture-secret","token":"[REDACTED]"}', { token: "[REDACTED]" }],
+    ['{"message":"token=fixture-secret","message":"safe"}', { message: "safe" }],
+    ['{"to\\u006ben":"fixture-secret","token":"[REDACTED]"}', { token: "[REDACTED]" }],
+    ['{"details":{"password":"fixture-secret"},"details":null}', { details: null }]
+  ])("does not expose sensitive bytes from discarded duplicate JSON members: %s", (input, expected) => {
+    const text = input;
+    const redacted = redactSensitiveText(text);
+    expect(redacted).not.toContain("fixture-secret");
+    expect(JSON.parse(redacted)).toEqual(expected);
+    const event = JSON.stringify({ result: text });
+    const redactedEvent = redactSensitiveText(event);
+    expect(redactedEvent).not.toContain("fixture-secret");
+    expect(JSON.parse((JSON.parse(redactedEvent) as { result: string }).result)).toEqual(expected);
+    expect(redactSensitiveText(redactedEvent)).toBe(redactedEvent);
+  });
 });

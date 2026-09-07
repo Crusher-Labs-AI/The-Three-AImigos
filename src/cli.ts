@@ -469,6 +469,7 @@ export function createProgram(options: CliOptions, state: { exitCode: number; ac
     .option("--role <role>", "Focused workflow role")
     .option("--material", "Treat the result as a material deliverable")
     .option("--whole-repository", "Allow whole-repository context")
+    .option("--timeout-seconds <seconds>", "Maximum duration per provider call (default: 300)")
     .action(async (objective: string, _commandOptions: unknown, command: Command) => {
       state.actionStarted = true;
       if (options.services.start === undefined) throw new Error("Workflow start unavailable");
@@ -479,6 +480,7 @@ export function createProgram(options: CliOptions, state: { exitCode: number; ac
         role?: unknown;
         material?: unknown;
         wholeRepository?: unknown;
+        timeoutSeconds?: unknown;
       }>();
       const candidate = StartRequestSchema.parse({
         objective,
@@ -487,7 +489,8 @@ export function createProgram(options: CliOptions, state: { exitCode: number; ac
         capabilityNeeds: snapshotStrings(parsed.capability),
         materialDeliverable: parsed.material === true,
         wholeRepository: parsed.wholeRepository === true,
-        ...(typeof parsed.role === "string" ? { focusedRole: parsed.role } : {})
+        ...(typeof parsed.role === "string" ? { focusedRole: parsed.role } : {}),
+        ...(parsed.timeoutSeconds === undefined ? {} : { timeoutSeconds: Number(parsed.timeoutSeconds) })
       });
       const request: StartRequest = {
         ...candidate,

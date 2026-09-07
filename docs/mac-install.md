@@ -1,6 +1,6 @@
 # The Three AImigos: macOS Installation
 
-This guide installs The Three AImigos `v1.1.0-beta.16` on macOS from the private GitHub prerelease.
+This guide installs The Three AImigos `v1.1.0-beta.17` on macOS from the private GitHub prerelease.
 
 Use macOS Terminal or the VS Code terminal. Run the machine setup commands from your home directory. Run initialization, diagnostics, the dashboard, and workflows from the root of the project where you want to use The Three AImigos.
 
@@ -138,14 +138,14 @@ gh auth status
 Download the release tarball and checksum file:
 
 ```bash
-gh release download v1.1.0-beta.16 \
+gh release download v1.1.0-beta.17 \
   --repo iambigd60/The-Three-AImigos \
-  --pattern 'the-three-aimigos-1.1.0-beta.16.tgz' \
+  --pattern 'the-three-aimigos-1.1.0-beta.17.tgz' \
   --pattern 'SHA256SUMS.txt' \
   --clobber
 ```
 
-The release is available at [v1.1.0-beta.16](https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.16). Because the repository is private, the page and assets require an authorized GitHub account.
+The release is available at [v1.1.0-beta.17](https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.17). Because the repository is private, the page and assets require an authorized GitHub account.
 
 ## 7. Verify and Install the Release
 
@@ -158,7 +158,7 @@ shasum -a 256 -c SHA256SUMS.txt
 Expected result:
 
 ```text
-the-three-aimigos-1.1.0-beta.16.tgz: OK
+the-three-aimigos-1.1.0-beta.17.tgz: OK
 ```
 
 The expected tarball SHA-256 is:
@@ -170,14 +170,14 @@ The expected tarball SHA-256 is:
 Install the verified local tarball:
 
 ```bash
-npm install -g ./the-three-aimigos-1.1.0-beta.16.tgz
+npm install -g ./the-three-aimigos-1.1.0-beta.17.tgz
 three-aimigos --version
 ```
 
 Expected version:
 
 ```text
-1.1.0-beta.16
+1.1.0-beta.17
 ```
 
 ## 8. Check Prerequisites and Install Host Skills

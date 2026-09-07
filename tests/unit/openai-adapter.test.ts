@@ -1098,6 +1098,23 @@ describe("OpenAI adapter", () => {
         .resolves.toMatchObject({ state: "completed", output: redactedFinal });
     }));
 
+    it.each([
+      { token: "example-token-secret" },
+      { user: "example-account-secret" },
+      { password: "example-password-secret" }
+    ])("redacts decoded final-message fields before comparing the receipt: %j", async fields => withTempDirectory(async cwd => {
+      const rawFinal = JSON.stringify({ role: "architect", result: fields });
+      const redactedFinal = redactSensitiveText(rawFinal);
+      const rawStdout = [
+        JSON.stringify({ type: "item.completed", item: { id: "item_final", type: "agent_message", text: rawFinal } }),
+        JSON.stringify({ type: "turn.completed", model: "gpt-5.5", usage: codexUsage })
+      ].join("\n");
+      const run = runWith(redactSensitiveText(rawStdout), rawFinal);
+      const result = await createOpenAIAdapter(run).invoke(invocation(cwd));
+      expect(result).toMatchObject({ state: "completed", output: redactedFinal });
+      expect(JSON.stringify(result)).not.toMatch(/example-(?:token|account|password)-secret/);
+    }));
+
     it("does not extend preamble tolerance to schemaless invocations", async () => withTempDirectory(async cwd => {
       const schemaless: ProviderInvocation = { role: "auditor", modelId: "gpt-5.5", cwd, prompt: "audit", timeoutMs: 100, readOnly: true };
       const run = runWith([preambleLine, ...completedStream].join("\n"), finalOutput);

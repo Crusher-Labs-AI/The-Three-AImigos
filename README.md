@@ -4,7 +4,7 @@
 
 The Three AImigos coordinates several provider-owned AI command-line tools through three deliberately different roles: the Architect, the Auditor, and the Visionary. One shared Agent Skill teaches Codex, Claude Code, or Gemini CLI when to use the workflow; the `three-aimigos` CLI owns project configuration, model selection, context boundaries, provider invocation, handoffs, and recovery reporting.
 
-> **Release status:** `v1.1.0-beta.17` is available as a private GitHub prerelease for authorized collaborators. This repository is still private, so the release is not available to the general public. The npm package is not published.
+> **Release status:** `v1.1.0-beta.17` is built, committed, and tagged; its private GitHub prerelease upload awaits explicit publication approval. The beta.17 download commands below are staged for that upload and are not live yet. `v1.1.0-beta.16` remains the latest downloadable private prerelease. The npm package is not published.
 
 **[Install the beta from start to finish on Windows](docs/quick-install.md)**
 

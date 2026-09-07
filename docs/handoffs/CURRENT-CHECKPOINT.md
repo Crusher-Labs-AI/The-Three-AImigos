@@ -1,20 +1,31 @@
 # The Three AImigos Development Checkpoint
 
-Updated: 2026-09-06 (beta.17 release authorized; current release state below)
+Updated: 2026-09-06 (beta.17 built, committed, and synced; private release upload awaits explicit approval)
 
 ## Resume Here - beta.17 release
 
-The user explicitly requested a new beta, commit, save, sync, and tracker update after the
-Gemini transport check passed. This supersedes the earlier no-beta/no-push restriction for
-this private beta only. It does not authorize a merge to main, public npm publication, or
-more model calls. No provider calls are part of the release verification.
+The user requested a new beta, commit, save, sync, and tracker update after the Gemini
+transport check passed. Beta preparation and branch/tag sync are complete. Automatic approval
+review separately rejected the private GitHub release upload because it requires explicit
+publication approval beyond the earlier no-publish restriction. The upload process never
+started; a subsequent GitHub read confirmed `release not found`. No workaround was attempted.
+No merge to main, npm publication, or further provider call was performed.
 
 - Repository: https://github.com/iambigd60/The-Three-AImigos (private).
-- Branch: `codex/integrate-beta16-main`; starting tip `78b7405`, matching the freshly fetched remote.
+- Branch: `codex/integrate-beta16-main`; release source `3364e73fd4432c03e9860cafcb61b113f0e9303d`.
+  The branch and annotated beta.17 tag were pushed and their exact remote SHAs verified.
+  This later checkpoint/README-status-only commit does not change the tagged release archive.
 - Working checkout: `C:\Users\iambi\OneDrive\Documents\ThreeAImigos\.worktrees\integrate-beta16-main`.
 - Canonical checkout and local installed-command link: `C:\Projects\The-Three-AImigos`.
 - Release version/tag: `1.1.0-beta.17` / `v1.1.0-beta.17`.
-- Status: beta.17 verified and packaged locally; commit, branch/tag sync, and private prerelease publication follow. The final publication checkpoint will record the exact release SHA and URL.
+- Status: beta.17 verified, packaged, committed, and synced. Private prerelease upload and
+  fresh release-download checksum verification are BLOCKED BY EXPLICIT PUBLICATION APPROVAL.
+- Next authorized action after approval: create the private prerelease from the existing tag
+  and the two verified assets, then download and compare SHA-256. Do not rebuild, retag, or
+  rerun model calls just to finish publication. Planned release URL (not live yet):
+  https://github.com/iambigd60/The-Three-AImigos/releases/tag/v1.1.0-beta.17.
+- Beta.17 install guides are staged for that publication; their release-download commands
+  cannot work until approval and upload. Beta.16 remains the last downloadable prerelease.
 - Package/model changes: beta metadata and install guides aligned; selected models preserved.
 - Release assets: `the-three-aimigos-1.1.0-beta.17.tgz` and `SHA256SUMS.txt`; beta.16 assets stay unchanged.
 - Remaining acceptance limits: representative real-project task and historical Full Council
@@ -46,9 +57,16 @@ more model calls. No provider calls are part of the release verification.
 - Archive SHA-256: `8b2c14b5059c1124300fef6fe321caf9eea1eea727376ffee321aa49651f8691`.
 - Local archive/checksum directory:
   `C:\Users\iambi\OneDrive\Documents\ThreeAImigos\.worktrees\integrate-beta16-main\.superpowers\sdd\2026-09-06-reliability\beta.17`.
-- Rollback: the beta.16 private release remains untouched. Download and verify its existing
-  archive before reinstalling if needed; do not overwrite or move its tag. The canonical
-  pre-sync repair copy will be preserved in a named Git stash before fast-forwarding.
+- Canonical archive/checksum copy: `C:\Projects\The-Three-AImigos\.superpowers\releases\v1.1.0-beta.17`.
+  Both copies match the SHA-256 above. The locally linked installed command was rebuilt
+  from the synced canonical checkout and reports `1.1.0-beta.17`.
+- Installed bundle SHA-256: `708e2fba3d2743955315dc0ada736b4b7db21abde0bb975da2fe7981d8a29f1f`.
+  Standard / maxAuditRounds 0 and all three selected models were rechecked unchanged.
+- Rollback: beta.16 assets/tag remain untouched. Download and verify its existing archive
+  before reinstalling if needed. Canonical pre-sync repairs are preserved in stash commit
+  `9cef4110ca891cbfb4c102abf14ab3e07b3b4f0e`, named
+  `backup: pre-beta17 verified local repairs 2026-09-06`. They are already incorporated into
+  beta.17; do not blindly reapply the stash over this release.
 
 This section supersedes the working-copy, release-permission, and next-action statements in
 the historical investigation below. The beta is for further validation, not a production signoff.
